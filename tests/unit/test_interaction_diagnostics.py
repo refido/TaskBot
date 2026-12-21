@@ -1,13 +1,26 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 from typing import cast
+from zipfile import ZipFile
 
 import pytest
+from PIL import Image
 from playwright.sync_api import BrowserContext, Page
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-import src.infrastructure.interaction_diagnostics as diagnostics_module
-from src.infrastructure.interaction_diagnostics import (
+import src.web_automation.page_observation.interaction_diagnostics as diagnostics_module
+from src.shared.privacy import set_nik_masking
+from src.web_automation.page_observation import (
+    interaction_network_recording,
+    interaction_page_probing,
+)
+from src.web_automation.page_observation.interaction_diagnostics import (
     InteractionDiagnostics,
     get_page_diagnostics,
     interaction_debug_enabled,
@@ -15,7 +28,6 @@ from src.infrastructure.interaction_diagnostics import (
     sanitize_diagnostic_text,
     sanitize_diagnostic_url,
 )
-from src.privacy import set_nik_masking
 
 
 class RecordingLogger:
@@ -107,7 +119,7 @@ class FakeTarget:
                 "id": "overlay",
                 "role": None,
                 "class_name": "mantine-overlay",
-                "text": "NIK 3573051108720003",
+                "text": "NIK 3573051412869999",
             },
         }
 
@@ -151,7 +163,12 @@ class FakeClock:
 @pytest.fixture
 def recording_logger(monkeypatch):
     observed = RecordingLogger()
-    monkeypatch.setattr(diagnostics_module, "logger", observed)
+    for module in (
+        diagnostics_module,
+        interaction_network_recording,
+        interaction_page_probing,
+    ):
+        monkeypatch.setattr(module, "logger", observed)
     return observed
 
 
@@ -171,6 +188,203 @@ def build_diagnostics(
         pause_enabled=pause_enabled,
         monotonic=monotonic or FakeClock(),
     )
+
+
+@pytest.fixture
+def diagnostic_origin(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "harness"))
+    from loopback import HOST, LoopbackHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path == "/":
+                status, body = 200, b"<title>Synthetic diagnostic page</title>"
+            elif path == "/event":
+                status, body = 202, b"synthetic response"
+            else:
+                status, body = 404, b""
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, _format: str, *_args: object) -> None:
+            pass
+
+    with LoopbackHTTPServer((HOST, 0), Handler) as server:
+        thread = Thread(
+            target=server.serve_forever, name="test-diagnostic-http", daemon=True
+        )
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+
+
+def test_browser_network_diagnostics_sanitizes_loopback_fetch_events(
+    synthetic_page: Page,
+    diagnostic_origin: str,
+    tmp_path: Path,
+    recording_logger: RecordingLogger,
+) -> None:
+    page = synthetic_page
+    # Grant narrow exceptions to the shared fixture's outbound deny rule.
+    page.route(f"{diagnostic_origin}/", lambda route: route.continue_())
+    page.route(f"{diagnostic_origin}/event?**", lambda route: route.continue_())
+    page.goto(f"{diagnostic_origin}/")
+    diagnostics = InteractionDiagnostics(
+        page=page, context=page.context, run_dir=tmp_path, operator_id="synthetic"
+    )
+    diagnostics.start()
+    try:
+        diagnostics.mark_phase("fixture_fetch")
+        with page.expect_event(
+            "requestfinished", lambda request: "/event?" in request.url
+        ):
+            result = page.evaluate(
+                """async () => {
+                    const response = await fetch('/event?token=fictional-query-marker');
+                    return [response.status, await response.text()];
+                }"""
+            )
+        assert result == [202, "synthetic response"]
+        with page.expect_event(
+            "requestfailed", lambda request: "/blocked?" in request.url
+        ):
+            assert (
+                page.evaluate(
+                    """async () => fetch('/blocked?secret=fictional-failure-marker').then(
+                    () => 'unexpected response', () => 'aborted'
+                )"""
+                )
+                == "aborted"
+            )
+    finally:
+        diagnostics.stop(context_manager_failed=False)
+
+    network = [record for record in recording_logger.records if "request_id" in record]
+    prefix = "playwright.interaction.network."
+    assert [record["event"] for record in network] == [
+        prefix + suffix
+        for suffix in ["request", "response", "finished", "request", "failed"]
+    ]
+    assert [record["request_id"] for record in network] == [1, 1, 1, 2, 2]
+    assert [record["url"] for record in network] == [
+        f"{diagnostic_origin}/event?<redacted>"
+    ] * 3 + [f"{diagnostic_origin}/blocked?<redacted>"] * 2
+    assert {record["phase"] for record in network} == {"fixture_fetch"}
+    assert {record["resource_type"] for record in network} == {"fetch"}
+    assert {record["method"] for record in network} == {"GET"}
+    assert network[1]["status"] == network[2]["status"] == 202
+    assert network[2]["total_elapsed_ms"] >= 0
+    assert network[2]["playwright_timing"]["responseEnd"] >= 0
+    assert network[4]["failure"]
+    rendered_records = repr(recording_logger.records)
+    assert "fictional-query-marker" not in rendered_records
+    assert "fictional-failure-marker" not in rendered_records
+    assert get_page_diagnostics(page) is None
+
+    before = len(recording_logger.records)
+    with page.expect_event("requestfinished", lambda request: "/event?" in request.url):
+        assert (
+            page.evaluate("async () => (await fetch('/event?after=stop')).text()")
+            == "synthetic response"
+        )
+    assert len(recording_logger.records) == before
+
+
+def test_browser_failed_click_trace_preserves_probes_and_finalizes(
+    synthetic_page: Page, tmp_path: Path, recording_logger: RecordingLogger
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <section hidden role="dialog"><button>Stale control</button></section>
+        <section role="dialog">
+          <h2>Jenis Pelanggan</h2>
+          <label><input type="radio" name="kind" checked>Rumah Tangga</label>
+          <div style="position:relative; width:max-content">
+            <button id="continue" onclick="window.clicked = true">LANJUTKAN PENJUALAN</button>
+            <div id="overlay" style="position:absolute; inset:0; background:white"></div>
+          </div>
+          <input id="masked" value="synthetic input">
+        </section>
+        """
+    )
+    diagnostics = InteractionDiagnostics(
+        page=page, context=page.context, run_dir=tmp_path, operator_id="synthetic"
+    )
+    button = page.locator("#continue")
+    diagnostics.start()
+    try:
+        assert get_page_diagnostics(page) is diagnostics
+        diagnostics.debug_interaction_state("before_click")
+        diagnostics.debug_target_locator("before_click", "Continue", button)
+        screenshot = diagnostics.screenshot("token=fictional-label-marker")
+        assert screenshot is not None
+        assert "fictional-label-marker" not in screenshot.name
+        bounds = page.locator("#masked").bounding_box()
+        assert bounds is not None
+        with Image.open(screenshot) as image:
+            center = (
+                int(bounds["x"] + bounds["width"] / 2),
+                int(bounds["y"] + bounds["height"] / 2),
+            )
+            assert image.convert("RGB").getpixel(center) == (0, 0, 0)
+        with pytest.raises(PlaywrightTimeoutError, match="intercepts pointer events"):
+            button.click(timeout=750)
+        assert page.evaluate("window.clicked === undefined")
+    finally:
+        diagnostics.stop(context_manager_failed=True)
+
+    records = {
+        record["event"].removeprefix("playwright.interaction."): record
+        for record in recording_logger.records
+    }
+    assert records["state"]["visible_dialog_count"] == 1
+    assert records["state"]["visible_button_count"] == 1
+    assert records["state"]["customer_type_radio_count"] == 1
+    assert records["radio"]["checked"] is True
+    match = records["target_match"]
+    assert records["target"]["locator_count"] == 1
+    assert match["node_debug_id"] == records["button"]["node_debug_id"]
+    assert match["attached"] and match["visible"] and match["enabled"]
+    hit = match["element_from_point"]
+    assert hit["target_or_descendant_at_center"] is False
+    assert hit["top_element"]["id"] == "overlay"
+    assert records["trace.saved"]["context_manager_failed"] is True
+    assert "fictional-label-marker" not in repr(recording_logger.records)
+    assert get_page_diagnostics(page) is None
+
+    with ZipFile(diagnostics.trace_path) as archive:
+        assert archive.testzip() is None
+        events = [
+            json.loads(line)
+            for name in archive.namelist()
+            if name.endswith(".trace")
+            for line in archive.read(name).splitlines()
+        ]
+    click_ids = {
+        event["callId"]
+        for event in events
+        if event.get("method") == "click"
+        and event.get("params", {}).get("selector") == "#continue"
+    }
+    assert len(click_ids) == 1
+    assert any(
+        event.get("type") == "after"
+        and event.get("callId") in click_ids
+        and event.get("error")
+        for event in events
+    )
+    # A new trace can start on the same live context once finalization returns.
+    page.context.tracing.start()
+    page.context.tracing.stop()
 
 
 @pytest.mark.parametrize(
@@ -198,19 +412,19 @@ def test_diagnostic_sanitizers_always_remove_secrets_when_mask_is_disabled():
     set_nik_masking(False)
     try:
         text = sanitize_diagnostic_text(
-            "NIK 3573051108720003 email user@example.com "
+            "NIK 3573051412869999 email user@example.com "
             "PIN=123456 token=top-secret abcdefgh.ijklmnop.qrstuvwx"
         )
         url = sanitize_diagnostic_url(
-            "https://user:password@app.test/customer/3573051108720003"
-            "?nik=3573051108720003&token=top-secret#fragment"
+            "https://user:password@app.test/customer/3573051412869999"
+            "?nik=3573051412869999&token=top-secret#fragment"
         )
     finally:
         set_nik_masking(True)
 
     combined = f"{text} {url}"
     for secret in (
-        "3573051108720003",
+        "3573051412869999",
         "user@example.com",
         "123456",
         "top-secret",
@@ -238,8 +452,8 @@ def test_diagnostic_url_sanitizer_is_total_and_redacts_unsafe_urls(unsafe_url: s
 
 
 def test_diagnostic_text_redacts_formatted_nik_and_opaque_url_segments():
-    assert "3573-0511-0872-0003" not in sanitize_diagnostic_text(
-        "NIK 3573-0511-0872-0003"
+    assert "3573-0514-1286-9999" not in sanitize_diagnostic_text(
+        "NIK 3573-0514-1286-9999"
     )
     url = sanitize_diagnostic_url(
         "https://app.test/api/auth/eyJhbGciOiJIUzI1NiJ9abcdefghi"
@@ -256,7 +470,7 @@ def test_dom_state_logs_every_required_control_without_raw_secrets(
             "dialogs": [
                 {
                     "node_debug_id": "node-1",
-                    "text": "Jenis Pelanggan untuk 3573051108720003",
+                    "text": "Jenis Pelanggan untuk 3573051412869999",
                     "visible": True,
                 }
             ],
@@ -282,7 +496,7 @@ def test_dom_state_logs_every_required_control_without_raw_secrets(
                     "text": "Rumah Tangga",
                     "checked": True,
                     "disabled": False,
-                    "value": "3573051108720003",
+                    "value": "3573051412869999",
                     "name": "customer-type",
                 }
             ],
@@ -307,7 +521,7 @@ def test_dom_state_logs_every_required_control_without_raw_secrets(
     assert state_record["visible_dialog_count"] == 1
     assert state_record["visible_button_count"] == 1
     assert state_record["customer_type_radio_count"] == 1
-    assert "3573051108720003" not in repr(recording_logger.records)
+    assert "3573051412869999" not in repr(recording_logger.records)
     assert "token=secret" not in repr(recording_logger.records)
 
 
@@ -347,7 +561,7 @@ def test_target_logging_captures_count_node_identity_and_center_hit_test(
     }
     assert target.hit_test_points == [{"x": 60.0, "y": 40.0}]
     assert match["element_from_point"]["target_or_descendant_at_center"] is False
-    assert "3573051108720003" not in repr(match)
+    assert "3573051412869999" not in repr(match)
 
 
 def test_polling_observes_full_twenty_seconds_and_logs_only_transitions(
@@ -406,6 +620,14 @@ def test_repeated_probe_failure_is_logged_once_per_unchanged_error(
     ]
     assert len(probe_failures) == 1
     assert sum(page.waits) == 20_000
+    assert [
+        record["event"]
+        for record in recording_logger.records
+        if record["event"].startswith("playwright.interaction.poll.")
+    ] == [
+        "playwright.interaction.poll.started",
+        "playwright.interaction.poll.finished",
+    ]
 
 
 def test_screenshots_use_unique_safe_paths_mask_inputs_and_pause_when_enabled(
@@ -464,8 +686,8 @@ def test_network_diagnostics_log_only_sanitized_metadata_and_timing(
         resource_type="fetch",
         method="POST",
         url=(
-            "https://app.test/customer/3573051108720003"
-            "?nik=3573051108720003&token=top-secret"
+            "https://app.test/customer/3573051412869999"
+            "?nik=3573051412869999&token=top-secret"
         ),
         timing={
             "startTime": 1.0,
@@ -502,7 +724,7 @@ def test_network_diagnostics_log_only_sanitized_metadata_and_timing(
     ]
     rendered = repr(network_records)
     for secret in (
-        "3573051108720003",
+        "3573051412869999",
         "top-secret",
         "failed-secret",
         "never-log-this",

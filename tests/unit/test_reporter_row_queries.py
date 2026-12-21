@@ -7,11 +7,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from src import privacy
-from src.infrastructure.reporting import row_queries
-from src.infrastructure.reporting.models import TransactionRow
-from src.privacy import nik_masking_enabled, set_nik_masking
-from src.web.reporter import TransactionReporter
+from src.reporting.report_files.models import TransactionRow
+from src.reporting.run_summaries import row_queries
+from src.reporting.transaction_report_coordinator import TransactionReporter
+from src.shared import privacy
+from src.shared.privacy import nik_masking_enabled, set_nik_masking
 
 N1 = "1111111234222222"
 N2 = "3333335678444444"

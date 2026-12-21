@@ -8,8 +8,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.infrastructure.database import OperatorDatabaseManager
-from src.logging_utils import configure_logging, logger
+from src.database.operator_quota_store.operator_store import OperatorDatabaseManager
+from src.shared.logging_utils import configure_logging, logger
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -12,12 +12,12 @@ from typing import Any
 
 from playwright.sync_api import Page, sync_playwright
 
-from src.config import Config
-from src.infrastructure.browser.page_objects.dashboard_page import Dashboard
-from src.infrastructure.browser.page_objects.login_page import Login
 from src.infrastructure.sessions.xhr_tracker import XHRTracker
-from src.logging_utils import log_print, logger
-from src.privacy import sanitize_public_value
+from src.shared.config import Config
+from src.shared.logging_utils import log_print, logger
+from src.shared.privacy import sanitize_public_value
+from src.web_automation.pages.dashboard_page import Dashboard
+from src.web_automation.pages.login_page import Login
 
 CHROMIUM_EPOCH = datetime(1601, 1, 1, tzinfo=UTC)
 DEFAULT_NETWORK_WAIT_MS = 3000
@@ -474,7 +474,8 @@ def export_account_session(config: Config, output_dir: Path) -> SessionArtifacts
 
             dashboard = Dashboard(page)
             profile_name = dashboard.get_profile_name()
-            dashboard.assert_profile_name_is(profile_name)
+            if profile_name is not None:
+                dashboard.assert_profile_name_is(profile_name)
             current_stock = dashboard.get_current_stock()
             page.wait_for_timeout(DEFAULT_NETWORK_WAIT_MS)
 
@@ -494,7 +495,7 @@ def export_account_session(config: Config, output_dir: Path) -> SessionArtifacts
                 "application_url": config.url_application,
                 "final_url": page.url,
                 "page_title": page.title(),
-                "profile_name": profile_name,
+                "profile_name": profile_name if profile_name is not None else "-",
                 "current_stock": current_stock,
                 "cookie_count_playwright": len(playwright_cookies),
                 "cookie_count_cdp": len(cdp_cookies),

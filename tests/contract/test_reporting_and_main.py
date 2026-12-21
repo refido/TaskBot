@@ -7,8 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 import main as taskbot_main
-import src.web.reporter as reporter_module
-from src.privacy import register_private_values, set_nik_masking
+import src.reporting.transaction_report_coordinator as reporter_module
+from src.shared.privacy import register_private_values, set_nik_masking
 
 
 @pytest.mark.parametrize("summary_failure", ["write", "analytics"])
@@ -815,7 +815,7 @@ def test_workflow_events_append_immediately_without_creating_terminal_rows(tmp_p
     reporter = reporter_module.TransactionReporter(
         out_dir=str(tmp_path), operator_id="operator_01"
     )
-    nik = "3573051108720003"
+    nik = "3573051412869999"
     reporter.record_workflow_event(nik, event="consent_detected", stage="precheck")
     reporter.record_workflow_event(
         nik, event="customer_update_success", stage="precheck"
@@ -836,7 +836,7 @@ def test_workflow_events_append_immediately_without_creating_terminal_rows(tmp_p
         "customer_update_success",
         "same_nik_restart_after_update",
     ]
-    assert {event["nik"] for event in events} == {"357305****720003"}
+    assert {event["nik"] for event in events} == {"357305****869999"}
     assert {event["operator"] for event in events} == {"operator_01"}
     assert {event["operator_id"] for event in events} == {"operator_01"}
     assert {event["run_id"] for event in events} == {reporter.run_id}
@@ -846,7 +846,7 @@ def test_workflow_events_append_immediately_without_creating_terminal_rows(tmp_p
 
 
 def test_mask_setting_controls_reported_nik_but_never_exposes_email(tmp_path):
-    nik = "3573051108720003"
+    nik = "3573051412869999"
     try:
         set_nik_masking(False)
         reporter = reporter_module.TransactionReporter(
@@ -864,7 +864,7 @@ def test_mask_setting_controls_reported_nik_but_never_exposes_email(tmp_path):
         )
         reporter.complete(nik, reporter.start_item(nik))
         masked_item = json.loads(reporter.jsonl_path.read_text(encoding="utf-8"))
-        assert masked_item["nik"] == "357305****720003"
+        assert masked_item["nik"] == "357305****869999"
         assert masked_item["operator"] == "operator_01"
         assert masked_item["operator_id"] == "operator_01"
     finally:
@@ -916,7 +916,7 @@ def test_report_text_never_persists_registered_credentials(tmp_path):
         out_dir=str(tmp_path),
         operator_id="operator_01",
     )
-    nik = "3573051108720003"
+    nik = "3573051412869999"
 
     try:
         raise RuntimeError(f"login failed for {email}; PIN={pin}; token={token}")
@@ -961,7 +961,7 @@ def test_database_sync_rejects_a_skipped_per_nik_row(tmp_path):
         def sync_report_payloads(self, payloads, *, source, connection):
             payload_list = list(payloads)
             assert len(payload_list) == 1
-            assert payload_list[0]["nik"] == "3573051108720003"
+            assert payload_list[0]["nik"] == "3573051412869999"
             assert "db-private-pin" not in payload_list[0]["reason"]
             assert connection is not None
             return SimpleNamespace(
@@ -977,7 +977,7 @@ def test_database_sync_rejects_a_skipped_per_nik_row(tmp_path):
     syncer._connection = FakeConnection()
     reporter = SimpleNamespace(jsonl_path=tmp_path / "items.jsonl")
     row = reporter_module.TransactionRow(
-        nik="3573051108720003",
+        nik="3573051412869999",
         status="completed",
         run_id="20260820_202115_4821",
         operator_id="operator_01",

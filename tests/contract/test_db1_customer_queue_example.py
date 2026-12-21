@@ -10,7 +10,8 @@ import psycopg2
 import pytest
 
 EXAMPLE = (
-    Path(__file__).resolve().parents[2] / "db_query/db1-customer-queue-example.sql"
+    Path(__file__).resolve().parents[2]
+    / "db_query/examples/db1-customer-queue-example.sql"
 )
 EXPECTED_QUEUES = {
     "same day": "CEF",

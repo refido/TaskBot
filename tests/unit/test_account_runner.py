@@ -6,15 +6,12 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from src.application.services.account_runner import AccountRunner
-from src.application.use_cases.process_account import process_account, process_accounts
-from src.infrastructure.browser.playwright_session import (
-    BrowserSession as InfrastructureBrowserSession,
+from src.business_workflow.operator_run.account_runner import AccountRunner
+from src.business_workflow.operator_run.process_account import (
+    process_account,
+    process_accounts,
 )
-from src.orchestration.browser_session import (
-    BrowserSession as OrchestrationBrowserSession,
-)
-from src.web.reporter import TransactionReporter
+from src.reporting.transaction_report_coordinator import TransactionReporter
 
 
 class FakeBoundLogger:
@@ -553,10 +550,6 @@ def test_transaction_error_does_not_suppress_primary_finalization_exception(
     case.syncer.close.assert_called_once_with()
 
 
-def test_browser_session_shim_reexports_infrastructure_session():
-    assert OrchestrationBrowserSession is InfrastructureBrowserSession
-
-
 def test_account_runner_runs_single_account_and_writes_reports() -> None:
     log_sink: list[tuple[str, dict, str]] = []
     logger = FakeBoundLogger(log_sink)
@@ -773,3 +766,150 @@ def test_process_accounts_runs_multiple_accounts_and_logs_thread_completion() ->
         if entry[1].get("event") == "account.thread.finished"
     ]
     assert len(thread_finish_events) == 2
+
+
+class StoppableProcessor(FakeProcessor):
+    """Takes one customer, unless the stop came first; the owner stops during a sale."""
+
+    def __init__(self, stop, *args) -> None:
+        super().__init__(*args)
+        self.stop = stop
+
+    def process_all_niks(self, *, should_stop):
+        assert not should_stop()
+        self.stop.append(True)
+        self.reporter.rows.append(SimpleNamespace(nik="1", status="completed"))
+        return "stopped_by_owner"
+
+
+def _stoppable_runner(stop, sessions, reporters, **options):
+    def open_session(config, **_kwargs):
+        sessions.append(config.operator_id)
+        return FakeSession(config)
+
+    def build_reporter(*, operator):
+        reporters[operator] = FakeReporter(operator=operator)
+        reporters[operator].rows = []
+        return reporters[operator]
+
+    return AccountRunner(
+        reporter_factory=build_reporter,
+        limiter_factory=FakeLimiter,
+        browser_session_factory=open_session,
+        transaction_processor_factory=lambda *args: StoppableProcessor(stop, *args),
+        logger=MagicMock(),
+        should_stop=lambda: bool(stop),
+        **options,
+    )
+
+
+def test_account_waiting_for_a_thread_is_not_logged_in_after_stop():
+    # F745: one thread, two accounts; the owner stops while the first one sells.
+    stop: list[bool] = []
+    sessions: list[str] = []
+    reporters: dict[str, FakeReporter] = {}
+    outcomes: dict[str, dict] = {"operator_01": {}, "operator_02": {}}
+    configs = [
+        SimpleNamespace(operator_id=operator, nik=["1", "2"]) for operator in outcomes
+    ]
+
+    results = process_accounts(
+        configs,
+        run_account=lambda config: _stoppable_runner(
+            stop, sessions, reporters, outcome=outcomes[config.operator_id]
+        ).run(config),
+        log=MagicMock(),
+        outcomes=outcomes,
+        max_concurrent_accounts=1,
+    )
+
+    assert sessions == ["operator_01"]
+    assert results == [("operator_01", False), ("operator_02", False)]
+    for operator, remaining in (("operator_01", 1), ("operator_02", 2)):
+        outcome = outcomes[operator]
+        assert outcome["status"] == "completed_with_errors"
+        assert outcome["status_reason"] == "stopped_by_owner"
+        assert outcome["execution_status"] == "completed"
+        assert outcome["persistence_status"] == "successful"
+        assert outcome["remaining_nik_count"] == remaining
+        assert reporters[operator].write_files_calls == 1
+    assert outcomes["operator_01"]["counts"]["completed"] == 1
+    assert outcomes["operator_02"]["counts"] == {"total": 0}
+
+
+def test_stop_before_preparation_neither_delivers_nor_selects():
+    syncer = Mock()
+    sessions: list[str] = []
+    runner = _stoppable_runner([True], sessions, {}, report_syncer=syncer)
+    config = SimpleNamespace(
+        operator_id="operator_01", nik=[], use_database_customers=True
+    )
+    runner.reporter_factory = lambda *, operator: BatchingFakeReporter(
+        operator=operator
+    )
+
+    assert runner.run(config) == ("operator_01", False)
+
+    syncer.prepare_delivery.assert_not_called()
+    syncer.select_customer_numbers.assert_not_called()
+    syncer.close.assert_called_once_with()
+    assert sessions == []
+    assert runner.outcome["status_reason"] == "stopped_by_owner"
+
+
+def test_stop_during_selection_does_not_open_a_session():
+    stop: list[bool] = []
+    sessions: list[str] = []
+    syncer = Mock()
+    syncer.prepare_delivery.return_value = False
+
+    def select(_operator, **_options):
+        stop.append(True)
+        return ["1", "2"]
+
+    syncer.select_customer_numbers.side_effect = select
+    runner = _stoppable_runner(stop, sessions, {}, report_syncer=syncer)
+    runner.reporter_factory = lambda *, operator: BatchingFakeReporter(
+        operator=operator
+    )
+    config = SimpleNamespace(
+        operator_id="operator_01", nik=[], use_database_customers=True
+    )
+
+    assert runner.run(config) == ("operator_01", False)
+
+    assert sessions == []
+    assert runner.outcome["status"] == "completed_with_errors"
+    assert runner.outcome["status_reason"] == "stopped_by_owner"
+    assert runner.outcome["remaining_nik_count"] == 2
+
+
+def test_stop_while_the_browser_opens_closes_it_without_login():
+    stop: list[bool] = []
+    used: list[str] = []
+
+    class SlowSession(FakeSession):
+        def __enter__(self):
+            stop.append(True)
+            return self
+
+        def __exit__(self, *_args) -> Literal[False]:
+            used.append("closed")
+            return False
+
+        def initialize_session(self) -> None:
+            used.append("login")
+
+    processor = Mock()
+    runner = _stoppable_runner(stop, [], {})
+    runner.browser_session_factory = SlowSession
+    runner.transaction_processor_factory = processor
+    config = SimpleNamespace(operator_id="operator_01", nik=["1", "2"])
+
+    assert runner.run(config) == ("operator_01", False)
+
+    assert used == ["closed"]
+    processor.assert_not_called()
+    assert runner.outcome["status"] == "completed_with_errors"
+    assert runner.outcome["status_reason"] == "stopped_by_owner"
+    assert runner.outcome["remaining_nik_count"] == 2

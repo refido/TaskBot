@@ -163,18 +163,84 @@ cython_debug/
 reports*
 data_puzzle
 *.png
+# The reviewed GUI mascot sizes are published, one line per file.
+!/gui/assets/mascot-32.png
+!/gui/assets/mascot-48.png
+!/gui/assets/mascot-64.png
+!/gui/assets/mascot-256.png
 *.jpg
 .pytest_tmp/
 pytest-cache-files-*/
 tmp*/
-db_query/
+# Raw SQL anywhere is private by default (saved lookups, exports). Only the exact
+# db_query paths below are published, one line per reviewed file.
+*.sql
+/db_query/**
+!/db_query/README.md
+!/db_query/migrations/
+!/db_query/queries/
+!/db_query/examples/
+!/db_query/maintenance/
+!/db_query/examples/db1-customer-queue-example.sql
+!/db_query/maintenance/.gitattributes
+!/db_query/maintenance/activate-recovery.sql
+!/db_query/maintenance/deduplicate.sql
+!/db_query/migrations/003-customer-selection-copy.sql
+!/db_query/migrations/003-customer-selection-copy.undo.sql
+!/db_query/migrations/004-taskbot-app-grants.sql
+!/db_query/migrations/004-taskbot-app.sql
+!/db_query/migrations/004-taskbot-app.undo.sql
+!/db_query/migrations/005-run-area.sql
+!/db_query/migrations/005-run-area.undo.sql
+!/db_query/migrations/006-deduplication.sql
+!/db_query/migrations/006-deduplication.undo.sql
+!/db_query/migrations/007-rekap-settlement.sql
+!/db_query/migrations/007-rekap-settlement.undo.sql
+!/db_query/migrations/008-recovery-actions.sql
+!/db_query/migrations/008-recovery-actions.undo.sql
+!/db_query/migrations/009-recovery-correction.sql
+!/db_query/migrations/009-recovery-correction.undo.sql
+!/db_query/queries/db2-customer-selection-preview.sql
 .ruff_cache
 .pytest*
 .vscode/
 backup/
-.env.test
-.env.local
-AGENTS.md
-CLAUDE.md
+# Private artifacts. Templates and test fixtures are re-included explicitly.
+# Dotenv variants: only the shape template is published.
+.env.*
+*.env
+!/.env.example
+# Database dumps, backups and saved query results.
+*.dump
+*.pgdump
+*.backup
+*.bak
+*.sql.gz
+*.sql.zip
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.sqlite
+*.sqlite3
+*.db
+!/tests/fixtures/quota/legacy.sqlite3
+# Browser and session state exports (normally under reports/).
+*storage_state*
+*storage-state*
+*storageState*
+*.har
+cookies*.json
+# Credentials and keys.
+pgpass.conf
+.pgpass
+*pgpass
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+secrets*.json
+.claude/settings.local.json
 # Node dev tools (package.json / package-lock.json are tracked)
 node_modules/

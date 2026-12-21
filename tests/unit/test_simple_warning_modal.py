@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from playwright.sync_api import Error, TimeoutError
+from playwright.sync_api import Error, Page, TimeoutError, expect
 
-from src.infrastructure.browser.page_objects import base_page, dashboard_page
-from src.web.session_state import SessionExpiredError
+from src.web_automation.browser_session.session_state import SessionExpiredError
+from src.web_automation.pages import base_page, dashboard_page
 
 DOMAINS = ("invalid_registered_nik", "unusual_transaction", "cannot_transact_at_base")
 FALLBACKS = {
@@ -15,6 +15,76 @@ FALLBACKS = {
     "unusual_transaction": "NIK pelanggan terindikasi transaksi tidak wajar di pangkalan lain dengan jarak tidak wajar dan waktu berdekatan.",
     "cannot_transact_at_base": "Pelanggan Tidak Dapat Transaksi di Pangkalan Ini",
 }
+
+
+@pytest.mark.parametrize("kind", DOMAINS)
+@pytest.mark.parametrize("content", ["standard", "title-or-reason-fallback"])
+def test_browser_warning_reads_closes_and_resets_once(
+    synthetic_page: Page, monkeypatch: pytest.MonkeyPatch, kind: str, content: str
+) -> None:
+    page = synthetic_page
+    titles = {
+        "invalid_registered_nik": "Tidak Dapat Melakukan Transaksi",
+        "unusual_transaction": "Tidak Dapat Melanjutkan Transaksi",
+        "cannot_transact_at_base": FALLBACKS["cannot_transact_at_base"].lower(),
+    }
+    fallback = content == "title-or-reason-fallback"
+    dialogs = []
+    for domain in DOMAINS:
+        title_class = "mantine-Text-root mantine-Title-root"
+        message_class = "mantine-Text-root"
+        if fallback and domain == kind:
+            if kind == "cannot_transact_at_base":
+                title_class = ""
+            else:
+                message_class = ""
+        dialogs.append(
+            f'<section role="dialog" id="{domain}">'
+            f'<h6 class="{title_class}">{titles[domain]}</h6>'
+            f'<div class="{message_class}">{FALLBACKS[domain]}</div>'
+            "<button data-close>TUTUP</button></section>"
+        )
+    page.set_content(
+        '<input placeholder="Masukkan 16 digit NIK Pelanggan" value="0000000000000000">'
+        '<button data-close id="unrelated">TUTUP</button>'
+        + "".join(dialogs)
+        + """
+        <script>
+          window.actions = [];
+          document.querySelector('input').oninput = () => window.actions.push('reset');
+          for (const button of document.querySelectorAll('[data-close]')) {
+            button.onclick = () => {
+              const dialog = button.closest('section');
+              window.actions.push(dialog ? dialog.id : button.id);
+              if (dialog) dialog.hidden = true;
+            };
+          }
+        </script>
+        """
+    )
+    dashboard = dashboard_page.Dashboard(page)
+    close = getattr(dashboard, f"close_{kind}_if_needed")
+    base_restriction = kind == "cannot_transact_at_base"
+    reads_title = not fallback if base_restriction else fallback
+    expected_reason = titles[kind] if reads_title else FALLBACKS[kind]
+    messages: list[str] = []
+    monkeypatch.setattr(dashboard_page, "log_print", messages.append)
+
+    assert close(detect_timeout=500) == expected_reason
+    if base_restriction:
+        if fallback:
+            assert (
+                "Base-restriction modal became visible without the expected title."
+                in messages
+            )
+        else:
+            assert f"Detected base-restriction modal title: {titles[kind]}" in messages
+    expect(page.locator(f"#{kind}")).to_be_hidden()
+    expect(dashboard.nik_input).to_have_value("")
+    for other in set(DOMAINS) - {kind}:
+        expect(page.locator(f"#{other}")).to_be_visible()
+    assert close(detect_timeout=100) is None
+    assert page.evaluate("window.actions") == [kind, "reset"]
 
 
 @pytest.fixture(params=DOMAINS)
@@ -227,9 +297,7 @@ def test_reset_failure_preserves_existing_exception(ui):
     "scenario", ["absent", "text", "blank", "missing", "unexpected"]
 )
 def test_component_read_without_dashboard_workflow(ui, scenario):
-    from src.infrastructure.browser.page_objects.simple_warning_modal import (
-        SimpleWarningModal,
-    )
+    from src.web_automation.dialogs.simple_warning_modal import SimpleWarningModal
 
     ui.visible[ui.kind] = scenario != "absent"
     if scenario == "blank":
@@ -273,9 +341,7 @@ def test_component_read_without_dashboard_workflow(ui, scenario):
 @pytest.mark.parametrize("ui", ["invalid_registered_nik"], indirect=True)
 @pytest.mark.parametrize("scenario", ["success", "visible", "click_error", "session"])
 def test_component_dismiss_preserves_session_aware_action(ui, scenario):
-    from src.infrastructure.browser.page_objects.simple_warning_modal import (
-        SimpleWarningModal,
-    )
+    from src.web_automation.dialogs.simple_warning_modal import SimpleWarningModal
 
     ui.visible[ui.kind] = True
     ui.stays = scenario == "visible"

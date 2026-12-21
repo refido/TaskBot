@@ -1,19 +1,14 @@
 from __future__ import annotations
 
-from src.application.models.customer_workflow import CustomerUpdateData
-from src.infrastructure.browser.page_objects.consent_page import ConsentPage
-from src.infrastructure.browser.page_objects.customer_update_page import (
-    CustomerUpdatePage,
-)
-from src.infrastructure.browser.page_objects.update_confirmation_modal import (
-    UpdateConfirmationModal,
-)
-from src.infrastructure.browser.page_objects.update_required_modal import (
-    UpdateRequiredModal,
-)
-from src.infrastructure.browser.page_objects.update_success_modal import (
-    UpdateSuccessModal,
-)
+import pytest
+from playwright.sync_api import Page, expect
+
+from src.shared.customer_workflow import CustomerUpdateData
+from src.web_automation.dialogs.update_confirmation_modal import UpdateConfirmationModal
+from src.web_automation.dialogs.update_required_modal import UpdateRequiredModal
+from src.web_automation.dialogs.update_success_modal import UpdateSuccessModal
+from src.web_automation.pages.consent_page import ConsentPage
+from src.web_automation.pages.customer_update_page import CustomerUpdatePage
 
 
 class FakeLocator:
@@ -73,7 +68,7 @@ class FakePage:
 def test_customer_update_form_maps_fields_and_submits_exactly_once():
     page = FakePage()
     customer = CustomerUpdateData(
-        nik="3573051108720003",
+        nik="3573051412869999",
         city="KOTA MALANG",
         birth_day=11,
         birth_month=8,
@@ -135,3 +130,81 @@ def test_update_success_returns_home_once():
 
     button = page.get_by_role("button", name="KEMBALI KE HALAMAN UTAMA", exact=True)
     assert button.clicks == 1
+
+
+@pytest.mark.parametrize("remaining_form", ["hidden", "detached"])
+def test_browser_update_form_maps_state_and_submits_once(
+    synthetic_page: Page, remaining_form: str
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <form>
+          <h1>Lengkapi Data Pelanggan di Formulir</h1>
+          <input aria-label="Kota" data-testid="input-component">
+          <input type="search" aria-label="Tgl" readonly>
+          <div role="listbox" hidden>
+            <button type="button" role="option">21</button>
+            <button type="button" role="option">1</button>
+          </div>
+          <input type="search" aria-label="Bln" readonly>
+          <div role="listbox" hidden>
+            <button type="button" role="option">Agustus</button>
+          </div>
+          <input type="search" aria-label="Thn" readonly>
+          <div role="listbox" hidden>
+            <button type="button" role="option">2000</button>
+          </div>
+          <button data-testid="btnSubmitUpdate">Perbarui</button>
+        </form>
+        <section role="dialog" hidden>
+          <p>Pastikan semua data sudah benar</p>
+          <output id="submitted"></output>
+          <button id="confirm">YA, Perbarui DATA PELANGGAN</button>
+        </section>
+        <script>
+          window.actions = [];
+          const form = document.querySelector('form');
+          for (const field of form.querySelectorAll('[type=search]')) {
+            const list = field.nextElementSibling;
+            field.onclick = () => { list.hidden = false; };
+            for (const option of list.children) {
+              option.onclick = () => {
+                field.value = option.textContent;
+                window.actions.push(option.textContent);
+                list.hidden = true;
+              };
+            }
+          }
+          form.onsubmit = event => {
+            event.preventDefault();
+            window.actions.push('submit');
+            document.querySelector('#submitted').textContent =
+              Array.from(form.querySelectorAll('input'), input => input.value).join('/');
+            form.hidden = true;
+            document.querySelector('[role=dialog]').hidden = false;
+          };
+          document.querySelector('#confirm').onclick = () => window.actions.push('confirm');
+        </script>
+        """
+    )
+    customer = CustomerUpdateData(
+        nik="0000000000000000",
+        city="KOTA UJI",
+        birth_day=1,
+        birth_month=8,
+        birth_year=2000,
+    )
+    form = CustomerUpdatePage(page)
+    assert form.is_visible()
+
+    form.fill_and_submit(customer)
+
+    expect(page.get_by_role("dialog")).to_be_visible()
+    expect(page.locator("#submitted")).to_have_text("KOTA UJI/1/Agustus/2000")
+    if remaining_form == "detached":
+        page.locator("form").evaluate("(form) => form.remove()")
+    assert not form.is_visible()
+    with pytest.raises(RuntimeError, match="Customer update form is not visible"):
+        form.fill_and_submit(customer)
+    assert page.evaluate("window.actions") == ["1", "Agustus", "2000", "submit"]

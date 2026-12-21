@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 import main as taskbot_main
-from src.infrastructure.database import operator_store
+from src.database.operator_quota_store import operator_store, operator_table_setup
 
 
 @pytest.mark.parametrize(
@@ -141,6 +141,7 @@ def quota_case(monkeypatch):
     monkeypatch.setattr(operator_store.psycopg2, "connect", case.connect)
     case.log = Mock()
     monkeypatch.setattr(operator_store, "logger", case.log)
+    monkeypatch.setattr(operator_table_setup, "logger", case.log)
     case.manager = operator_store.OperatorDatabaseManager(
         operator_store.DatabaseConfig(
             host="localhost",
@@ -352,6 +353,12 @@ def test_full_setup_owns_three_temporary_connections_separate_from_syncer(quota_
     case = quota_case
     syncer = taskbot_main.DatabaseReportSyncer()
     syncer._ensure_database(case.manager)
+    assert {
+        "database.ensure.started",
+        "database.database_check.started",
+        "database.tables.ensure.started",
+        "database.monthly_quota_reset.started",
+    } <= {call.kwargs["event"] for call in case.log.bind.call_args_list}
     assert len(case.connections) == 3
     maintenance, tables, quotas = case.connections
     assert [connection.database for connection in case.connections] == [

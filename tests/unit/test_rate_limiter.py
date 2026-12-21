@@ -5,7 +5,7 @@ from threading import Barrier
 
 import pytest
 
-from src.web.rate_limiter import (
+from src.business_workflow.pacing.rate_limiter import (
     CustomerUpdateRateLimiter,
     LoginRetryRateLimiter,
     SkipRateLimiter,

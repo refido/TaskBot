@@ -82,7 +82,7 @@ The two unformatted files are older docs ([F160](#f160--verified--ruff-format-al
 
 ## F157 · VERIFIED · The glossary has 70 entries, each with a source
 
-**Claim.** The [glossary](../guides/glossary.md) explains the terms named in R0 (`NIK`, `KUOTA`, page titles) and the other shop, owner and TaskBot terms a reader meets. Each entry links to the code line that uses it, or to the owner answer for terms the code does not use yet (Lowokwaru, WIB, Rekap Penjualan).
+**Claim.** The [glossary](../guides/glossary.md) explains the terms named in R0 (customer number, `KUOTA`, page titles) and the other shop, owner and TaskBot terms a reader meets. Each entry links to the code line that uses it, or to the owner answer for terms the code does not use yet (Lowokwaru, WIB, Rekap Penjualan).
 
 **Evidence.** Rows per section, counted by a PowerShell loop over the table rows under each `##` heading:
 
@@ -171,6 +171,8 @@ Ruff 0.17.6, mypy 2.4.1, markdownlint-cli2 0.24.2.
 - A reader who has not seen the code answers the five questions with only the guide. The owner, or someone the owner picks, can do this, as for the [Phase 5 operator guide](2026-11-25-operator-quick-guide.md).
 - The English meanings in the glossary are the agent’s translations of the Indonesian shop texts. The code proves the exact Indonesian text, not its meaning. The owner should confirm them.
 
+Superseded by [F163](#f163--verified--the-owner-approved-phase-r0): the owner approved R0.
+
 ## F162 · VERIFIED · Twelve plan links to db_query point at a folder that does not exist
 
 **Claim.** Twelve links in two plans use the form `(<../db_query/…>)`. From `docs/plans/` this resolves to `docs/db_query/`, which does not exist. The target files are also git-ignored, so even a corrected path works only on the owner’s machine.
@@ -188,9 +190,17 @@ $ git check-ignore -v 'db_query/basic query.sql'
 
 Eight are in the [database plan](../plans/2026-11-25-plan-database-customer-selection.md) and four in the [modernization plan](../plans/2026-11-23-plan-modernization.md) (`grep … | cut -d: -f1 | sort | uniq -c`). The [docs move](2026-11-25-docs-folder-layout.md) rewrote `../src/…` links. Whether its script skipped the `<…>` link form is **UNVERIFIED**. This task did not change those links.
 
+## F163 · VERIFIED · The owner approved Phase R0
+
+Supersedes [F161](#f161--partial--a-new-reader-still-has-to-try-the-guide-and-the-owner-has-to-check-the-translations).
+
+**Claim.** The owner accepted the glossary and the where-to-look guide, and released Phase R1.
+
+**Evidence.** Owner message on 2026-11-26, after the branches were merged into `forge` (`254bfbf`): “oke, R0 is good, R1 can start.” The guides were unchanged since `183f816`; `git diff --stat 183f816 254bfbf -- docs/guides` prints nothing.
+
 ## Open items
 
-- **Owner approval of R0 (F161).** Try the guide’s five questions, and check the English meanings in the glossary. R1 starts after approval.
+- **Owner approval of R0.** Done ([F163](#f163--verified--the-owner-approved-phase-r0)). R1 runs on branch `structure/r1-safety-rails`.
 - **Modernization Q11 (F160).** Choose how Ruff treats Python blocks in Markdown. [Question](../plans/2026-11-26-plan-owner-questions-and-answers.md#modernization-plan-questions)
 - **F162.** Fixing the twelve `db_query` links is a separate `docs:` task. It needs a decision on linking to git-ignored files.
 - **Agent rules §9.** The rules require a glossary entry for each domain term but do not say where the glossary is. `AGENTS.md` and `CLAUDE.md` are not tracked (`.gitignore:177-178`), so this task did not edit them. Tracking them is approved (Agent rules Q1) and still to be done.

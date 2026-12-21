@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from src.application.dto.run_context import RunContext
-from src.config import AccountConfig, Config
-from src.infrastructure.config.settings import AppSettings
+from src.shared.config import AccountConfig, Config
+from src.shared.run_context import RunContext
+from src.shared.settings import AppSettings
 
 
 def test_numbered_input_preserves_each_operators_queue_and_ignores_single_input():

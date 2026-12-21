@@ -1,0 +1,40 @@
+[package]
+name = "taskbot-gui"
+version = "0.1.0"
+edition = "2024"
+default-run = "taskbot-gui"
+
+[features]
+bench = ["windows-sys/Win32_System_Performance"]
+fixture = ["dep:axum"]
+
+[[bin]]
+name = "taskbot-fixture"
+path = "src/bin/taskbot-fixture.rs"
+required-features = ["fixture"]
+
+[dependencies]
+chrono = { version = "=0.4.42", features = ["serde"] }
+eframe = { version = "=0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "x11", "wayland"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.149"
+tokio = { version = "=1.49.0", features = ["macros", "net", "rt", "sync", "time"] }
+uuid = { version = "=1.20.0", features = ["serde", "v4"] }
+zeroize = "=1.8.2"
+axum = { version = "=0.8.8", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "=5.4.3"
+raw-window-handle = "=0.6.2"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+axum = "=0.8.8"
+egui_kittest = "=0.33.3"
+
+[profile.release]
+opt-level = 'z'
+lto = 'thin'
+strip = true

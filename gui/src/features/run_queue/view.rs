@@ -1,0 +1,421 @@
+use eframe::egui::{self, Ui};
+
+use crate::{
+    controller::Intent,
+    model::{Model, RunStatus, wib},
+    read::Run,
+    run_queue::{Action, Draft, Mode, Review, Setup},
+    status::{Tone, dot},
+};
+
+pub fn panel(ui: &mut Ui, model: &Model, draft: &mut Draft, intents: &mut Vec<Intent>) {
+    let state = &model.run_queue;
+    let can_write = model.can_write();
+    let mut action = None;
+    if let Some(notice) = &state.notice {
+        ui.label(notice);
+    }
+    if let Some(ids) = &model.browse.submitted_runs {
+        ui.horizontal(|ui| {
+            ui.label(format!("Submitted runs ({})", ids.len()));
+            if ui.button("Show all runs").clicked() {
+                action = Some(Action::ClearFilter);
+            }
+        });
+        if let Some(result) = &state.result {
+            ui.label(format!(
+                "{} · {}",
+                result.mode.label(),
+                if result.replayed {
+                    "200 · Existing runs"
+                } else {
+                    "202 · Queued"
+                }
+            ));
+            if model.read.is_none() {
+                for (id, operator, status) in result.runs.iter().take(crate::read::PAGE_SIZE) {
+                    ui.label(format!("{operator} · {} · {id}", status.label()));
+                }
+            }
+            for (operator, reason) in &result.skipped {
+                ui.label(format!("{operator} · Skipped · {reason}"));
+            }
+            if result.replayed {
+                ui.weak("The replay response can omit operators skipped by the original request.");
+            }
+        }
+    }
+
+    if state.retry.is_some() || state.reconcile {
+        ui.group(|ui| {
+            ui.label("A run submission may have succeeded. Check the Runs list before starting new work.");
+            ui.horizontal_wrapped(|ui| {
+                if state.retry.is_some() && ui.add_enabled(can_write, egui::Button::new("Replay exact request")).clicked() {
+                    action = Some(Action::Replay);
+                }
+                if ui.add_enabled(can_write, egui::Button::new("I checked Runs. Allow a new request")).clicked() {
+                    action = Some(Action::Reconcile);
+                }
+            });
+        });
+    } else if model.browse.run.is_none() {
+        if let Some(setup) = &state.setup {
+            crate::theme::card(ui, |ui| {
+                ui.heading("Start a run");
+                ui.add_enabled_ui(!model.editor.busy && state.review.is_none(), |ui| {
+                    if ui.available_width() >= 860. {
+                        ui.columns(2, |cols| {
+                            form(&mut cols[0], setup, draft);
+                            summary(&mut cols[1], setup, draft);
+                        });
+                    } else {
+                        form(ui, setup, draft);
+                        summary(ui, setup, draft);
+                    }
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(can_write, crate::action::primary("Review live run"))
+                            .clicked()
+                        {
+                            action = Some(Action::Review);
+                        }
+                        if ui.button("Close form").clicked() {
+                            action = Some(Action::Dismiss);
+                        }
+                        crate::action::blocked(ui, model.run_block());
+                    });
+                });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(can_write, crate::action::primary("Start a run"))
+                    .clicked()
+                {
+                    action = Some(Action::Open);
+                }
+                crate::action::blocked(ui, model.run_block());
+            });
+        }
+    }
+    if model.editor.busy && state.review.is_none() {
+        ui.spinner();
+    }
+    if let Some(review) = &state.review {
+        let modal = crate::theme::modal(ui, "review_live_run").show(ui.ctx(), |ui| {
+            let window = ui.ctx().content_rect().size();
+            ui.set_width((window.x - 88.).clamp(240., 560.));
+            ui.heading("Review live run");
+            crate::theme::warning_banner(ui, "This can make real sales at the configured shop.");
+            // The body scrolls so that both choices stay on screen in a short window.
+            // A fixed limit also stops the modal from growing step by step as it opens.
+            let body = (window.y - 270.).max(80.);
+            egui::ScrollArea::vertical()
+                .id_salt("review-body")
+                .max_height(body)
+                .min_scrolled_height(body)
+                .show(ui, |ui| show_review(ui, review));
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                let dismiss = ui.add(egui::Button::new("Dismiss").min_size(egui::vec2(96., 32.)));
+                if just_opened(ui) {
+                    dismiss.request_focus();
+                }
+                if dismiss.clicked() {
+                    action = Some(Action::Dismiss);
+                }
+                if ui
+                    .add_enabled(can_write, crate::action::primary("Start live run"))
+                    .clicked()
+                {
+                    action = Some(Action::Confirm);
+                }
+                crate::action::blocked(ui, model.write_block());
+            });
+        });
+        if action.is_none() && modal.should_close() {
+            action = Some(Action::Dismiss);
+        }
+    }
+    if let Some(id) = state.cancel {
+        let modal = crate::theme::modal(ui, "cancel_queued_run").show(ui.ctx(), |ui| {
+            ui.heading("Cancel queued run?");
+            ui.label(id.to_string());
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(can_write, egui::Button::new("Cancel queued run"))
+                    .clicked()
+                {
+                    action = Some(Action::Cancel);
+                }
+                if ui.button("Keep run").clicked() {
+                    action = Some(Action::Dismiss);
+                }
+            });
+        });
+        if action.is_none() && modal.should_close() {
+            action = Some(Action::Dismiss);
+        }
+    }
+    if let Some(action) = action {
+        intents.push(Intent::RunQueue(action));
+    }
+}
+
+fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
+    ui.horizontal_wrapped(|ui| {
+        crate::theme::option_value(ui, &mut draft.single, false, "Multi-operator");
+        if crate::theme::option_value(ui, &mut draft.single, true, "Single operator").changed()
+            && draft.selected.len() > 1
+        {
+            draft.selected.clear();
+            draft.batch_id = None;
+        }
+    });
+    if !draft.single {
+        ui.checkbox(
+            &mut draft.server_all,
+            "Let the API select across all registered operators",
+        );
+        if draft.server_all {
+            ui.weak("The API can skip ineligible operators. Explicitly selected operators must all be eligible.");
+        }
+    }
+    let selection_changed = ui
+        .add_enabled_ui(draft.single || !draft.server_all, |ui| {
+            let mut changed = false;
+            egui::ScrollArea::vertical()
+                .max_height(138.0)
+                .min_scrolled_height(138.0)
+                .id_salt("queue_operators")
+                .show(ui, |ui| {
+                    for operator in setup.operators.iter().filter(|row| row.active) {
+                        let id = &operator.operator_id;
+                        let mut selected = draft.selected.contains(id);
+                        if ui
+                            .checkbox(&mut selected, format!("{} ({id})", operator.display_name))
+                            .changed()
+                        {
+                            if selected {
+                                if draft.single {
+                                    draft.selected.clear();
+                                }
+                                draft.selected.insert(id.clone());
+                            } else {
+                                draft.selected.remove(id);
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+            changed
+        })
+        .inner;
+    if selection_changed {
+        draft.batch_id = None;
+        draft
+            .numbers
+            .retain(|id, _| draft.selected.contains(id) || draft.server_all);
+    }
+    if draft.single {
+        ui.horizontal(|ui| {
+            crate::theme::option_value(ui, &mut draft.batch_source, false, "Database queue");
+            crate::theme::option_value(ui, &mut draft.batch_source, true, "Batch");
+        });
+    }
+    let mode = setup.mode(draft);
+    ui.label(mode.label());
+    if mode == Mode::Batch
+        && !setup
+            .batches
+            .iter()
+            .any(|batch| draft.selected.contains(&batch.operator_id) && batch.pending_count > 0)
+    {
+        ui.weak(if draft.selected.is_empty() {
+            "Select an operator to see its open batches."
+        } else {
+            "This operator has no batch with pending items. Paste one in Batches first."
+        });
+    } else if mode == Mode::Batch {
+        let picked = draft
+            .batch_id
+            .map_or_else(|| "Select an open batch".into(), |id| id.to_string());
+        egui::ComboBox::from_id_salt("run_batch")
+            .selected_text(picked)
+            .show_ui(ui, |ui| {
+                for batch in setup.batches.iter().filter(|batch| {
+                    draft.selected.contains(&batch.operator_id) && batch.pending_count > 0
+                }) {
+                    ui.selectable_value(
+                        &mut draft.batch_id,
+                        Some(batch.batch_id),
+                        format!("{} · {} pending", batch.batch_id, batch.pending_count),
+                    );
+                }
+            });
+    }
+    input(ui, "Item cap (blank for all)", &mut draft.cap);
+    if mode == Mode::Database {
+        crate::theme::bar(ui, |ui| {
+            ui.label("Area");
+            crate::theme::option_value(ui, &mut draft.outside, false, "Inside");
+            crate::theme::option_value(ui, &mut draft.outside, true, "Outside");
+        });
+        ui.checkbox(&mut draft.first_day, "First processing day");
+    }
+    let targets: Vec<_> = setup
+        .target(draft)
+        .map(|row| row.operator_id.clone())
+        .collect();
+    if mode == Mode::Database && draft.outside {
+        ui.label("Confirmed sales for the current WIB month");
+        for id in &targets {
+            ui.push_id(id, |ui| {
+                ui.label(id);
+                let sale = draft.sales.entry(id.clone()).or_default();
+                input(ui, "Inside", &mut sale.inside);
+                input(ui, "Outside", &mut sale.outside);
+                ui.checkbox(&mut sale.closed, "Outside selection closed");
+            });
+        }
+    }
+    if mode == Mode::Input {
+        for id in &targets {
+            let numbers = draft.numbers.entry(id.clone()).or_default();
+            ui.push_id(id, |ui| {
+                let label = ui.label(format!(
+                    "{} · Inline customer numbers (blank to use an open batch)",
+                    id
+                ));
+                ui.add(
+                    egui::TextEdit::singleline(&mut **numbers)
+                        .password(true)
+                        .char_limit(900_000),
+                )
+                .labelled_by(label.id);
+            });
+        }
+    }
+}
+
+fn input(ui: &mut Ui, label: &str, value: &mut String) {
+    ui.horizontal(|ui| {
+        let label = ui.label(label);
+        ui.add(
+            egui::TextEdit::singleline(value)
+                .char_limit(20)
+                .desired_width(110.0),
+        )
+        .labelled_by(label.id);
+    });
+}
+
+/// True on the first pass that draws the review, so the safe choice starts with the focus.
+fn just_opened(ui: &Ui) -> bool {
+    let id = egui::Id::new("review-live-run-pass");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let previous = ui.data_mut(|data| {
+        let previous = data.get_temp::<u64>(id);
+        data.insert_temp(id, pass);
+        previous
+    });
+    previous.is_none_or(|previous| previous + 1 < pass)
+}
+
+fn fact(ui: &mut Ui, label: &str, value: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(label);
+        ui.add(egui::Label::new(egui::RichText::new(value).strong()).wrap());
+    });
+}
+
+fn at(time: chrono::DateTime<chrono::Utc>) -> String {
+    format!("{} WIB", wib(time).format("%d %b %Y %H:%M:%S"))
+}
+
+/// The form's choices in one place while the owner edits. It is not the review: nothing here
+/// has been checked with the API since the form was opened.
+fn summary(ui: &mut Ui, setup: &Setup, draft: &Draft) {
+    crate::theme::strong(ui, "Draft");
+    ui.weak("Not checked yet. Review live run reads the current state before anything starts.");
+    for (label, value) in setup.summary(draft) {
+        fact(ui, label, &value);
+    }
+    fact(ui, "Form data read", &at(setup.read_at));
+}
+
+fn show_review(ui: &mut Ui, review: &Review) {
+    let preview = &review.preview;
+    let request = &review.request;
+    fact(ui, "Shop", &preview.shop);
+    ui.weak("The worker reads the shop setting again when it starts.");
+    fact(ui, "Checked", &at(review.checked_at));
+    fact(ui, "Customers from", preview.mode.label());
+    if preview.mode == Mode::Database {
+        let area = if request.outside { "Outside" } else { "Inside" };
+        fact(ui, "Area", area);
+        let first = if request.first_day { "Yes" } else { "No" };
+        fact(ui, "First processing day", first);
+    }
+    let cap = request
+        .cap
+        .map_or_else(|| "All".into(), |cap| format!("{cap} per run"));
+    fact(ui, "Item cap", &cap);
+    ui.separator();
+    let attention = preview.attention.len();
+    if attention > 0 {
+        dot(
+            ui,
+            Tone::Warning,
+            format!(
+                "{attention} operator{} with a needs-review run or open recovery",
+                if attention == 1 { "" } else { "s" }
+            ),
+        );
+        ui.label("Check outstanding sales in Rekap Penjualan before starting more work.");
+    } else if preview.recovery_complete {
+        ui.label("No operator here has a needs-review run or open recovery.");
+    }
+    if !preview.recovery_complete {
+        dot(ui, Tone::Warning, "Recovery inventory is incomplete");
+        ui.label("The count covers visible records only, so zero does not mean there is nothing to check.");
+    }
+    crate::theme::strong(ui, format!("Operators ({})", preview.operators.len()));
+    for (id, name) in &preview.operators {
+        crate::theme::card(ui, |ui| {
+            crate::theme::strong(ui, format!("{name} ({id})"));
+            if preview.attention.contains(id) {
+                dot(ui, Tone::Warning, "Check this operator first");
+            }
+            if let Some(sales) = request.sales.get(id) {
+                let closed = if sales.closed { "closed" } else { "open" };
+                ui.label(format!(
+                    "Sales this month: {} inside, {} outside. Outside selection {closed}.",
+                    sales.inside, sales.outside
+                ));
+            }
+            if request.inline.contains(id) {
+                ui.label("Inline customer numbers");
+            }
+            for (_, batch, pending) in preview
+                .batches
+                .iter()
+                .filter(|(operator, _, _)| operator == id)
+            {
+                ui.label(format!("{pending} pending"));
+                ui.monospace(batch.to_string());
+            }
+        });
+    }
+}
+
+pub fn cancel_button(ui: &mut Ui, model: &Model, run: &Run, intents: &mut Vec<Intent>) {
+    if matches!(run.status, RunStatus::Queued)
+        && ui
+            .add_enabled(model.can_write(), egui::Button::new("Cancel…"))
+            .clicked()
+    {
+        intents.push(Intent::RunQueue(Action::AskCancel(run.id)));
+    }
+}

@@ -1,0 +1,420 @@
+diff --git a/gui/README.md b/gui/README.md
+index e5a53d9..1dbdc32 100644
+--- a/gui/README.md
++++ b/gui/README.md
+@@ -155,6 +155,12 @@ Lock, navigation and filter changes clear the reveal. The model drops customer
+ rows when you leave either screen. Customer rows and reveal preferences are
+ never written to disk. [GUI user guide](../docs/guides/gui-user-guide.md)
+ 
++When the backend runs with `TASKBOT_API_DB2_PREVIEW=1`, Queue preview has a
++second tab, **DB2 preview**: the database queue's customer selection for either
++area, with a manual-list comparison and a same-day comparison. It is read-only.
++With the switch off the tab is not shown and one line on Queue preview names the
++switch. The desktop asks the backend once per unlock whether the route exists.
++
+ The **Setup** page is a read-only first-run checklist that opens the screen
+ for each step; see
+ [GUI first run](../docs/guides/gui-first-run.md).
+diff --git a/gui/src/app.rs b/gui/src/app.rs
+index c44cbb1..4ec7982 100644
+--- a/gui/src/app.rs
++++ b/gui/src/app.rs
+@@ -23,6 +23,8 @@ struct App {
+     start: Instant,
+     backend: crate::backend_view::Panel,
+     docs_probe: Option<crate::read_transport::docs::DocsProbe>,
++    db2_probe: Option<crate::db2_preview::transport::Task>,
++    db2_task: Option<crate::db2_preview::transport::Task>,
+     #[cfg(all(feature = "bench", windows))]
+     bench: crate::bench::Bench,
+ }
+@@ -78,6 +80,8 @@ pub fn run() -> eframe::Result {
+                 start,
+                 backend: crate::backend_view::Panel::new(&cc.egui_ctx),
+                 docs_probe: None,
++                db2_probe: None,
++                db2_task: None,
+                 #[cfg(all(feature = "bench", windows))]
+                 bench: crate::bench::Bench::new(&origin),
+             }))
+@@ -175,6 +179,7 @@ impl eframe::App for App {
+         self.backend
+             .render(ctx, self.origin.as_ref().ok(), &self.controller);
+         self.poll_api_docs(ctx);
++        self.poll_db2(ctx);
+ 
+         // Render the model with scoped draft access.
+         let intents = view::render(
+@@ -269,6 +274,50 @@ impl App {
+         }
+     }
+ 
++    /// The DB2 preview's route check and requests run on their own threads, outside the
++    /// read poll: a preview read can take longer than the poll's timeout.
++    fn poll_db2(&mut self, ctx: &egui::Context) {
++        use crate::db2_preview::transport::{Done, Task};
++        if let Some(task) = &self.db2_probe
++            && let Some(done) = task.poll()
++        {
++            let answer = match done {
++                Some(Done::Probe(answer)) => answer,
++                _ => None,
++            };
++            self.controller.db2_probe_done(task.session(), answer);
++            self.db2_probe = None;
++        }
++        if let Some(task) = &self.db2_task
++            && let Some(done) = task.poll()
++        {
++            let reply = match done {
++                Some(Done::Reply(reply)) => Some(reply),
++                _ => None,
++            };
++            self.controller.db2_reply(task.session(), reply);
++            self.db2_task = None;
++        }
++        let Ok(origin) = self.origin.clone() else {
++            return;
++        };
++        let api = || Api::from_origin(origin.clone()).ok();
++        let repaint = || {
++            let context = ctx.clone();
++            move || context.request_repaint()
++        };
++        if let Some((session, token)) = self.controller.db2_probe_wanted()
++            && let Some(api) = api()
++        {
++            self.db2_probe = Some(Task::probe(api, token, session, repaint()));
++        }
++        if let Some((session, token, request)) = self.controller.db2_take_request()
++            && let Some(api) = api()
++        {
++            self.db2_task = Some(Task::run(api, token, request, session, repaint()));
++        }
++    }
++
+     /// Probe `/v1/docs` while Help is open, again after an origin change or "Check again".
+     fn poll_api_docs(&mut self, ctx: &egui::Context) {
+         use crate::read_transport::docs::{DocsAvailability, DocsProbe};
+diff --git a/gui/src/client.rs b/gui/src/client.rs
+index 202a34e..2402969 100644
+--- a/gui/src/client.rs
++++ b/gui/src/client.rs
+@@ -213,10 +213,6 @@ impl Api {
+     }
+ 
+     /// A request with its own timeout, for the DB2 preview reads that can take seconds (P9).
+-    #[allow(
+-        dead_code,
+-        reason = "used by the DB2 preview screen (P9) once the integrator registers it"
+-    )]
+     pub(crate) async fn timed<B: Serialize + ?Sized>(
+         &self,
+         method: Method,
+@@ -238,10 +234,6 @@ impl Api {
+         Self::checked(request).await
+     }
+ 
+-    #[allow(
+-        dead_code,
+-        reason = "used by the DB2 preview screen (P9) once the integrator registers it"
+-    )]
+     pub(crate) async fn timed_json<T: DeserializeOwned, B: Serialize + ?Sized>(
+         &self,
+         method: Method,
+diff --git a/gui/src/controller.rs b/gui/src/controller.rs
+index a468381..5350f89 100644
+--- a/gui/src/controller.rs
++++ b/gui/src/controller.rs
+@@ -2,6 +2,7 @@ mod write;
+ pub use write::{EditIntent, WriteAction, WriteCompletion, WriteIssue, WriteJob, WriteSuccess};
+ mod browse;
+ mod customers;
++mod db2_shell;
+ mod dedupe;
+ mod recovery;
+ mod run_queue;
+@@ -43,6 +44,7 @@ pub enum Intent {
+     Search(crate::search::Action),
+     Dedupe(crate::dedupe::Action),
+     Recovery(crate::recovery::Action),
++    Db2(crate::db2_preview::Action),
+     Summary(crate::run_summary::Action),
+     RunQueue(crate::run_queue::Action),
+     UseSaved,
+@@ -96,6 +98,7 @@ pub struct Controller {
+     customer_pending: bool,
+     search_pending: Option<crate::search::Query>,
+     dedupe_pending: Option<crate::dedupe::Query>,
++    db2_request: Option<crate::db2_preview::Request>,
+     dedupe_active: Option<crate::dedupe::Query>,
+     dedupe_verified: Option<Duration>,
+     dedupe_confirmation: Option<(uuid::Uuid, uuid::Uuid)>,
+@@ -176,6 +179,8 @@ impl Controller {
+                 self.reset_search();
+                 self.reset_dedupe(true);
+                 self.model.recovery = Default::default();
++                self.drafts.db2.leave();
++                self.db2_request = None;
+                 self.model.browse = crate::read::Browse::default();
+                 self.model.paste = PasteDraft::default();
+                 self.query_changed(true, clock);
+@@ -185,6 +190,7 @@ impl Controller {
+             Intent::Search(action) => self.search_action(action, clock),
+             Intent::Dedupe(action) => self.dedupe_action(action, clock),
+             Intent::Recovery(action) => self.recovery_action(action, clock),
++            Intent::Db2(action) => self.db2_action(action),
+             Intent::Summary(action) => {
+                 use crate::run_summary::{Action, Selection};
+                 if self.model.browse.run.is_none() {
+@@ -284,6 +290,8 @@ impl Controller {
+         self.reset_search();
+         self.reset_dedupe(false);
+         self.model.recovery = Default::default();
++        self.drafts.db2.lock();
++        self.db2_request = None;
+         self.close_editor();
+         self.queued_write = None;
+         self.retained_batch = None;
+@@ -311,6 +319,9 @@ impl Controller {
+ 
+     pub fn advance(&mut self, clock: &Clock, visible: bool) -> Option<Poll> {
+         self.tick_dedupe(clock, visible);
++        if !visible {
++            self.drafts.db2.reveal = false;
++        }
+         if !visible
+             || self
+                 .model
+diff --git a/gui/src/controller/db2_shell.rs b/gui/src/controller/db2_shell.rs
+new file mode 100644
+index 0000000..9d7cfbf
+--- /dev/null
++++ b/gui/src/controller/db2_shell.rs
+@@ -0,0 +1,155 @@
++//! Shell wiring of the DB2 preview tab on Queue preview (parity P9). The screen keeps its
++//! own state; the controller adds the session, the token and the one pending request.
++
++use std::sync::Arc;
++
++use zeroize::Zeroizing;
++
++use super::Controller;
++use crate::{
++    db2_preview::{Action, Request, Response},
++    model::Page,
++};
++
++type Token = Arc<Zeroizing<String>>;
++
++impl Controller {
++    pub(super) fn db2_action(&mut self, action: Action) {
++        if !self.model.unlocked || self.model.page != Page::QueuePreview {
++            return;
++        }
++        if let Some(request) = self.drafts.db2.dispatch(action) {
++            self.db2_request = Some(request);
++        }
++    }
++
++    /// The session and token for the one route check of this unlock, on Queue preview only.
++    pub fn db2_probe_wanted(&mut self) -> Option<(u64, Token)> {
++        if !self.model.unlocked || self.model.page != Page::QueuePreview {
++            return None;
++        }
++        let token = self.token.clone()?;
++        self.drafts
++            .db2
++            .probe_wanted()
++            .then_some((self.session, token))
++    }
++
++    /// An answer from an earlier unlock is dropped.
++    pub fn db2_probe_done(&mut self, session: u64, answer: Option<bool>) {
++        if session == self.session && self.model.unlocked {
++            self.drafts.db2.probe_done(answer);
++        }
++    }
++
++    pub fn db2_take_request(&mut self) -> Option<(u64, Token, Request)> {
++        let token = self.token.clone()?;
++        let request = self.db2_request.take()?;
++        Some((self.session, token, request))
++    }
++
++    /// `None` means the background request ended without a reply.
++    pub fn db2_reply(&mut self, session: u64, reply: Option<Box<Response>>) {
++        if session != self.session || !self.model.unlocked {
++            return;
++        }
++        match reply {
++            Some(reply) => self.drafts.db2.complete(*reply),
++            None => self.drafts.db2.abandon(),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::time::Duration;
++
++    use chrono::Utc;
++    use eframe::egui;
++    use egui_kittest::{Harness, kittest::Queryable};
++    use zeroize::Zeroizing;
++
++    use crate::{
++        controller::{Clock, Controller, Intent},
++        db2_preview::{Action, SWITCH_OFF},
++        model::Page,
++    };
++
++    fn clock() -> Clock {
++        Clock {
++            elapsed: Duration::ZERO,
++            utc: Utc::now(),
++        }
++    }
++
++    fn unlocked() -> Controller {
++        let mut controller = Controller::default();
++        controller.drafts.token = Zeroizing::new("synthetic-token".into());
++        controller.dispatch(Intent::Unlock, &clock());
++        controller
++    }
++
++    #[test]
++    fn the_route_is_checked_once_and_only_on_queue_preview() {
++        let mut controller = unlocked();
++        assert!(controller.db2_probe_wanted().is_none(), "not on Dashboard");
++        controller.dispatch(Intent::Navigate(Page::QueuePreview), &clock());
++        let (session, _) = controller.db2_probe_wanted().unwrap();
++        assert!(controller.db2_probe_wanted().is_none());
++        controller.db2_probe_done(session + 1, Some(true));
++        assert_eq!(controller.drafts.db2.available, None, "another session");
++        controller.db2_probe_done(session, Some(true));
++        assert_eq!(controller.drafts.db2.available, Some(true));
++    }
++
++    #[test]
++    fn a_request_is_handed_out_once_and_navigation_and_lock_drop_it() {
++        let mut controller = unlocked();
++        controller.dispatch(Intent::Navigate(Page::QueuePreview), &clock());
++        let (session, _) = controller.db2_probe_wanted().unwrap();
++        controller.db2_probe_done(session, Some(true));
++        controller.dispatch(Intent::Db2(Action::Show), &clock());
++        assert!(controller.db2_take_request().is_some());
++        assert!(controller.db2_take_request().is_none());
++        controller.db2_reply(session, None);
++        assert!(!controller.drafts.db2.busy);
++
++        controller.dispatch(Intent::Db2(Action::Load), &clock());
++        controller.dispatch(Intent::Navigate(Page::Dashboard), &clock());
++        assert!(controller.db2_take_request().is_none());
++        assert!(!controller.drafts.db2.active);
++        controller.dispatch(Intent::Db2(Action::Show), &clock());
++        assert!(controller.db2_take_request().is_none(), "another page");
++
++        controller.dispatch(Intent::Lock, &clock());
++        assert_eq!(controller.drafts.db2.available, None);
++    }
++
++    #[test]
++    fn queue_preview_shows_the_tab_or_names_the_switch() {
++        for answer in [None, Some(true), Some(false)] {
++            let mut controller = unlocked();
++            controller.dispatch(Intent::Navigate(Page::QueuePreview), &clock());
++            let (session, _) = controller.db2_probe_wanted().unwrap();
++            controller.db2_probe_done(session, answer);
++            let mut harness = Harness::builder()
++                .with_size(egui::vec2(1100.0, 760.0))
++                .build_state(
++                    |ctx, controller: &mut Controller| {
++                        crate::view::render(ctx, &controller.model, &mut controller.drafts, None);
++                    },
++                    controller,
++                );
++            harness.run();
++            harness.get_by_label("Upcoming queue");
++            assert_eq!(
++                harness.query_by_label("DB2 preview").is_some(),
++                answer == Some(true)
++            );
++            assert_eq!(
++                harness.query_by_label(SWITCH_OFF).is_some(),
++                answer == Some(false)
++            );
++        }
++    }
++}
+diff --git a/gui/src/fixture.rs b/gui/src/fixture.rs
+index bc87d17..5e263f2 100644
+--- a/gui/src/fixture.rs
++++ b/gui/src/fixture.rs
+@@ -270,6 +270,10 @@ fn router(scenario: Scenario, now: DateTime<Utc>) -> Router {
+         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+         .layer(middleware::from_fn_with_state(state.clone(), guard))
+         .with_state(state)
++        // The preview routes check the bearer token themselves.
++        .merge(crate::db2_preview::fixture::routes(
++            crate::db2_preview::fixture::state(crate::db2_preview::fixture::Scenario::Masked),
++        ))
+ }
+ 
+ async fn guard(State(state): State<Fixture>, request: Request, next: Next) -> Response {
+diff --git a/gui/src/lib.rs b/gui/src/lib.rs
+index d8f52a2..9ca732a 100644
+--- a/gui/src/lib.rs
++++ b/gui/src/lib.rs
+@@ -10,7 +10,6 @@ mod customer;
+ mod customer_tests;
+ mod customer_transport;
+ mod customer_view;
+-#[cfg(test)]
+ mod db2_preview;
+ mod dedupe;
+ #[cfg(test)]
+diff --git a/gui/src/model.rs b/gui/src/model.rs
+index 80db606..46aa105 100644
+--- a/gui/src/model.rs
++++ b/gui/src/model.rs
+@@ -269,4 +269,6 @@ pub struct Drafts {
+     pub incoming_paste: Option<Zeroizing<String>>,
+     pub search: crate::search::Draft,
+     pub search_paste: Option<Zeroizing<String>>,
++    /// The DB2 preview tab of Queue preview. Its view edits its own inputs.
++    pub db2: crate::db2_preview::Screen,
+ }
+diff --git a/gui/src/view.rs b/gui/src/view.rs
+index 2679d59..d0be7cc 100644
+--- a/gui/src/view.rs
++++ b/gui/src/view.rs
+@@ -140,9 +140,26 @@ pub fn render(
+             }
+             page_status(ui, model);
+             match model.page {
+-                Page::QueuePreview | Page::DailyList => {
+-                    crate::customer_view::show(ui, model, drafts, &mut intents)
++                Page::QueuePreview => {
++                    let mut actions = Vec::new();
++                    crate::db2_preview::view::tabs(ui, &drafts.db2, &mut actions);
++                    if drafts.db2.active {
++                        egui::ScrollArea::vertical()
++                            .id_salt("db2-preview")
++                            .show(ui, |ui| {
++                                crate::db2_preview::view::show(
++                                    ui,
++                                    &mut drafts.db2,
++                                    chrono::Utc::now(),
++                                    &mut actions,
++                                );
++                            });
++                    } else {
++                        crate::customer_view::show(ui, model, drafts, &mut intents);
++                    }
++                    intents.extend(actions.into_iter().map(Intent::Db2));
+                 }
++                Page::DailyList => crate::customer_view::show(ui, model, drafts, &mut intents),
+                 Page::CustomerSearch => crate::search_view::show(ui, model, drafts, &mut intents),
+                 Page::Recovery => crate::recovery_view::show(ui, &model.recovery, &mut intents),
+                 Page::Deduplication => crate::dedupe_view::show(ui, model, &mut intents),

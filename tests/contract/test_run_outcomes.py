@@ -9,11 +9,11 @@ from unittest.mock import Mock
 import pytest
 
 import main as taskbot_main
-from src.orchestration.transaction_processor import (
+from src.business_workflow.customer_transaction.transaction_processor import (
     OutOfSellableStockError,
     TransactionProcessor,
 )
-from src.web.reporter import TransactionReporter
+from src.reporting.transaction_report_coordinator import TransactionReporter
 
 
 @pytest.fixture
@@ -102,6 +102,7 @@ def run_scenarios(monkeypatch, tmp_path):
                     processor.config = config
                     processor.operator_id = config.operator_id
                     processor.process_single_nik = process_nik
+                    processor._unconfirmed_transaction_niks = set()
                     processor.process_all_niks()
                 else:
                     for nik in config.nik[: len(config.spec["rows"])]:
@@ -120,6 +121,7 @@ def run_scenarios(monkeypatch, tmp_path):
                         retry_number=1,
                         max_retries=2,
                     )
+                return config.spec.get("stop_reason")
 
             return SimpleNamespace(process_all_niks=Mock(side_effect=process))
 
@@ -278,6 +280,17 @@ def test_account_and_main_status_follow_terminal_outcomes(
         "requested", len(spec["rows"])
     ) - len(spec["rows"])
     assert outcome["transaction_error_count"] == spec["rows"].count("error")
+
+
+def test_dashboard_stop_is_recorded_in_run_metadata(run_scenarios):
+    run = run_scenarios(
+        [{"rows": ["error"] * 3, "requested": 4, "stop_reason": "dashboard_unusable"}]
+    )
+    outcome = run.meta["account_outcomes"]["operator_01"]
+    assert run.meta["status"] == "completed_with_errors"
+    assert outcome["execution_status"] == "completed"
+    assert outcome["status_reason"] == "dashboard_unusable"
+    assert outcome["remaining_nik_count"] == 1
 
 
 @pytest.mark.parametrize(

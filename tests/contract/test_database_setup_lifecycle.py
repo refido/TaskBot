@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 import main as taskbot_main
-from src.infrastructure.database import operator_store
+from src.database.operator_quota_store import operator_store, operator_table_setup
 
 
 @pytest.mark.parametrize(
@@ -123,6 +123,7 @@ def setup_case(monkeypatch):
     monkeypatch.setattr(operator_store.psycopg2, "connect", case.connect)
     case.log = Mock()
     monkeypatch.setattr(operator_store, "logger", case.log)
+    monkeypatch.setattr(operator_table_setup, "logger", case.log)
     case.manager = operator_store.OperatorDatabaseManager(
         operator_store.DatabaseConfig(
             host="localhost",
@@ -311,6 +312,11 @@ def test_setup_and_persistent_syncer_own_separate_connections(setup_case):
     case.manager.reset_monthly_quotas = Mock()
     syncer = taskbot_main.DatabaseReportSyncer()
     syncer._ensure_database(case.manager)
+    assert {
+        "database.ensure.started",
+        "database.tables.ensure.started",
+        "database.connection.opening",
+    } <= {call.kwargs["event"] for call in case.log.bind.call_args_list}
     (temporary,) = case.connections
     assert_setup_connection_released(temporary)
     persistent = syncer._get_connection(case.manager)

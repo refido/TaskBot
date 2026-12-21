@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from src import logging_utils
-from src.logging_utils import configure_logging, logger, operator_logging_context
-from src.privacy import register_private_values, set_nik_masking
+from src.shared import logging_utils
+from src.shared.logging_utils import configure_logging, logger, operator_logging_context
+from src.shared.privacy import register_private_values, set_nik_masking
 
 
 def _jsonl_events(path: Path) -> list[str]:
@@ -76,23 +76,23 @@ def test_logs_obey_mask_and_always_redact_credentials(tmp_path):
         )
         logger.bind(
             event="privacy.test",
-            nik="3573051108720003",
+            nik="3573051412869999",
             operator="tester@example.com",
             operator_id="operator_01",
             pin="123456",
             session_cookie="private-cookie-value",
-        ).info("NIK 3573051108720003 for tester@example.com")
+        ).info("NIK 3573051412869999 for tester@example.com")
         logger.complete()
         payload = json.loads(
             Path(metadata["json_log_path"]).read_text(encoding="utf-8").splitlines()[-1]
         )["record"]
-        assert payload["extra"]["nik"] == "3573051108720003"
+        assert payload["extra"]["nik"] == "3573051412869999"
         assert payload["extra"]["operator"] == "<redacted-email>"
         assert payload["extra"]["pin"] == "<redacted>"
         assert payload["extra"]["session_cookie"] == "<redacted>"
         assert payload["extra"]["operator_id"] == "operator_01"
         assert "tester@example.com" not in payload["message"]
-        assert "3573051108720003" in payload["message"]
+        assert "3573051412869999" in payload["message"]
     finally:
         set_nik_masking(True)
 

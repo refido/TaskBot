@@ -10,9 +10,10 @@ from unittest.mock import Mock
 
 import pytest
 
-import src.infrastructure.reporting.analytics as analytics_module
-import src.web.reporter as reporting
-from src.privacy import set_nik_masking
+import src.reporting.run_summaries.analytics as analytics_module
+import src.reporting.transaction_report_coordinator as reporting
+from src.reporting import transaction_report_queries
+from src.shared.privacy import set_nik_masking
 
 START = "2026-08-20T12:00:00+00:00"
 END = "2026-08-20T12:02:00+00:00"
@@ -368,6 +369,8 @@ def test_event_indexing_is_incremental(frozen_reports, tmp_path, monkeypatch):
     original_asdict = reporting.asdict
     serializations = Mock(wraps=original_asdict)
     monkeypatch.setattr(reporting, "asdict", serializations)
+    retry_projection = Mock(wraps=transaction_report_queries.asdict)
+    monkeypatch.setattr(transaction_report_queries, "asdict", retry_projection)
     for i in range(20):
         reporter.record_retry(
             str(i % 7),
@@ -383,11 +386,12 @@ def test_event_indexing_is_incremental(frozen_reports, tmp_path, monkeypatch):
     assert reporter.workflow_events.reads == 20
     assert reporter.retry_events.visits == reporter.workflow_events.visits == 0
     assert serializations.call_count == 40  # Only immediate JSONL event writes.
-    assert reporter._compact_retry_report() == {
-        key: value
-        for key, value in reporter.get_retry_report().items()
-        if key != "events"
-    }
+    compact = reporter._compact_retry_report()
+    retry_projection.assert_not_called()
+
+    full = reporter.get_retry_report()
+    assert retry_projection.call_count == len(reporter.retry_events)
+    assert compact == {key: value for key, value in full.items() if key != "events"}
     assert reporter._meta_workflow_report() == reporter.get_workflow_event_report()
 
 

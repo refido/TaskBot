@@ -1,30 +1,206 @@
 import pytest
+from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from src.application.models.customer_workflow import PrecheckAction
-from src.application.services.transaction_prechecks import TransactionPrechecksService
-from src.infrastructure.browser.page_objects import (
-    BasePage as NewBasePage,
+from src.business_workflow.customer_transaction.transaction_prechecks import (
+    TransactionPrechecksService,
 )
-from src.infrastructure.browser.page_objects import (
-    CekPenjualan as NewCekPenjualan,
-)
-from src.infrastructure.browser.page_objects import (
-    Dashboard as NewDashboard,
-)
-from src.infrastructure.browser.page_objects import (
-    Login as NewLogin,
-)
-from src.infrastructure.browser.page_objects import (
-    Penjualan as NewPenjualan,
-)
-from src.infrastructure.browser.page_objects import dashboard_page as dashboard_module
-from src.infrastructure.browser.page_objects import penjualan_page as penjualan_module
-from src.web.pages.base_page import BasePage
-from src.web.pages.cek_penjualan import CekPenjualan
-from src.web.pages.dashboard import Dashboard
-from src.web.pages.login import Login
-from src.web.pages.penjualan import Penjualan
+from src.shared.customer_workflow import PrecheckAction
+from src.web_automation.browser_session.session_state import SessionExpiredError
+from src.web_automation.pages import dashboard_customer_entry, dashboard_customer_type
+from src.web_automation.pages import dashboard_page as dashboard_module
+from src.web_automation.pages import sales_page as penjualan_module
+from src.web_automation.pages.base_page import ClickNotSentError
+from src.web_automation.pages.dashboard_page import Dashboard
+from src.web_automation.pages.sales_check_page import CekPenjualan
+from src.web_automation.pages.sales_page import Penjualan
+
+
+def test_browser_sale_entry_dismisses_autocomplete_before_continue(
+    synthetic_page: Page,
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <button id="tile">Catat Penjualan</button>
+        <main id="entry" hidden>
+          <input id="nik" placeholder="Masukkan 16 digit NIK Pelanggan">
+          <div style="position:relative; width:max-content">
+            <button id="continue">LANJUTKAN PENJUALAN</button>
+            <div id="suggestion" hidden
+                 style="position:absolute; inset:0; background:white">
+              Synthetic suggestion
+            </div>
+          </div>
+        </main>
+        <button id="order" hidden>CEK PESANAN</button>
+        <script>
+          const nik = document.querySelector('#nik');
+          const suggestion = document.querySelector('#suggestion');
+          window.actions = [];
+          document.querySelector('#tile').onclick = () => {
+              window.actions.push('tile');
+              setTimeout(() => document.querySelector('#entry').hidden = false, 100);
+          };
+          nik.oninput = () => {
+              if (suggestion.hidden) {
+                  window.actions.push('suggestion');
+                  suggestion.hidden = false;
+              }
+          };
+          nik.onkeydown = event => {
+              if (event.key === 'Escape' && !suggestion.hidden) {
+                  window.actions.push('escape');
+                  suggestion.hidden = true;
+              }
+          };
+          document.querySelector('#continue').onclick = () => {
+              window.actions.push('continue');
+              document.querySelector('#order').hidden = false;
+          };
+        </script>
+        """
+    )
+
+    dashboard = Dashboard(page)
+    synthetic_nik = "0" * 16
+    assert dashboard.catat_penjualan(synthetic_nik) == "ready"
+    assert dashboard.resolve_customer_entry(500) == "transaction_ready"
+    assert page.locator("#nik").input_value() == synthetic_nik
+    assert not page.locator("#suggestion").is_visible()
+    assert page.evaluate("window.actions") == [
+        "tile",
+        "suggestion",
+        "escape",
+        "continue",
+    ]
+
+
+def test_browser_registration_blocker_defers_sale_and_closes_exact_target(
+    synthetic_page: Page,
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <button id="tile">Catat Penjualan</button>
+        <input id="nik" placeholder="Masukkan 16 digit NIK Pelanggan">
+        <button id="continue">LANJUTKAN PENJUALAN</button>
+        <button id="wrong">Tutup</button>
+        <section id="customer" role="dialog">
+          <div class="mantine-Text-root">Perbarui Data Pelanggan</div>
+          <button id="customer-close">Tutup</button>
+        </section>
+        <div aria-hidden="true">
+          <section id="limited">
+            <h6>Tidak Dapat Melanjutkan Pendaftaran Pelanggan</h6>
+            <div class="mantine-Text-root">
+              Terlalu banyak melakukan permintaan pendaftaran untuk NIK
+              pelanggan ini. Silakan coba lagi di hari berikutnya.
+            </div>
+            <button id="limited-hidden" hidden>Tutup</button>
+            <button id="limited-inexact">Tutup Lain</button>
+            <button id="limited-close" onclick="this.closest('section').remove()">Tutup</button>
+          </section>
+        </div>
+        <script>
+          window.actions = [];
+          document.addEventListener('click', event => window.actions.push(event.target.id));
+          document.querySelector('#nik').oninput = () => window.actions.push('input');
+        </script>
+        """
+    )
+
+    dashboard = Dashboard(page)
+    assert dashboard.catat_penjualan("0" * 16) == "registration_request_limited"
+    assert dashboard.get_visible_precheck_modal() == "registration_request_limited"
+    assert page.evaluate("window.actions") == []
+    dashboard.dismiss_registration_request_limited_modal()
+    assert page.evaluate("window.actions") == ["limited-close"]
+    assert not page.locator("#limited").is_visible()
+    assert dashboard.get_visible_precheck_modal() == "perbarui"
+
+
+@pytest.mark.parametrize("live_heading", [True, False], ids=["visible", "missing"])
+def test_browser_customer_information_uses_only_the_visible_card(
+    synthetic_page: Page, live_heading: bool
+) -> None:
+    page = synthetic_page
+    heading = "Informasi Pelanggan" if live_heading else "Informasi Pesanan"
+    page.set_content(
+        f"""
+        <div hidden><header><h2>Informasi Pelanggan</h2></header>
+          <div class="mantine-Text-root"><div class="mantine-Text-root">Stale</div></div>
+        </div>
+        <div class="mantine-Text-root"><div class="mantine-Text-root">Outside</div></div>
+        <div><header><h2>{heading}</h2></header>
+          <div class="mantine-Text-root">
+            <div class="mantine-Text-root" hidden>Hidden value</div>
+            <div class="mantine-Text-root">  Synthetic    Customer  </div>
+            <div class="mantine-Text-root"> RUMAH<br>TANGGA </div>
+          </div>
+        </div>
+        """
+    )
+    expected = (
+        penjualan_module.CustomerInformation("Synthetic Customer", "RUMAH TANGGA")
+        if live_heading
+        else penjualan_module.CustomerInformation()
+    )
+    assert Penjualan(page).read_customer_information(timeout=500) == expected
+
+
+def test_browser_customer_type_pause_observes_checked_radio_before_continue(
+    synthetic_page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <section id="type-dialog" role="dialog">
+          <h2>Jenis Pelanggan</h2>
+          <label><input id="household" type="radio" name="type"
+                        value="Rumah Tangga">Rumah Tangga</label>
+          <button onclick="this.closest('section').remove(); window.continued += 1">
+            LANJUTKAN PENJUALAN
+          </button>
+        </section>
+        <script>window.continued = 0;</script>
+        """
+    )
+    dashboard = Dashboard(page)
+    observed: list[tuple[str, bool, int]] = []
+
+    def pause(label: str) -> None:
+        observed.append(
+            (
+                label,
+                page.locator("#household").is_checked(),
+                page.evaluate("window.continued"),
+            )
+        )
+
+    monkeypatch.setattr(dashboard, "_debug_pause", pause)
+    dashboard.select_jenis_pelanggan()
+    assert observed == [("customer_type_radio_confirmed_before_continue", True, 0)]
+    assert page.evaluate("window.continued") == 1
+    assert not page.locator("#type-dialog").is_visible()
+
+
+def test_browser_inline_blocker_precedes_visible_order_form(
+    synthetic_page: Page,
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <button>CEK PESANAN</button>
+        <div class="mantine-Text-root" id="blocker">
+          Tidak dapat transaksi karena telah melebihi batas kewajaran pembelian LPG 3 kg bulan ini.
+        </div>
+        """
+    )
+    dashboard = Dashboard(page)
+    assert dashboard.resolve_customer_entry(500) == "transaction_blocked"
+    page.locator("#blocker").evaluate("(element) => element.hidden = true")
+    assert dashboard.resolve_customer_entry(500) == "transaction_ready"
 
 
 class FakePage:
@@ -230,14 +406,6 @@ class FakePenjualanBlocker:
         self.ganti_calls += 1
 
 
-def test_legacy_page_object_modules_reexport_infrastructure_classes():
-    assert BasePage is NewBasePage
-    assert Dashboard is NewDashboard
-    assert Login is NewLogin
-    assert Penjualan is NewPenjualan
-    assert CekPenjualan is NewCekPenjualan
-
-
 @pytest.mark.parametrize(
     ("action", "expected_reason"),
     [
@@ -321,9 +489,11 @@ def test_catat_penjualan_clicks_wait_for_ui_states_not_network_idle(monkeypatch)
         events.append(("click", locator)),
     )
     dashboard.fill_input = lambda *_args, **_kwargs: events.append(("fill", None))
-    monkeypatch.setattr(dashboard_module, "expect", lambda _locator: Expectation())
+    monkeypatch.setattr(
+        dashboard_customer_entry, "expect", lambda _locator: Expectation()
+    )
 
-    outcome = dashboard.catat_penjualan("3573051108720003")
+    outcome = dashboard.catat_penjualan("3573051412869999")
 
     assert outcome == "ready"
     assert [click["load_state"] for click in clicks] == [None, None]
@@ -345,7 +515,7 @@ def test_catat_penjualan_defers_existing_registration_limit_without_clicking():
     )
 
     assert (
-        dashboard.catat_penjualan("3573051108720003") == "registration_request_limited"
+        dashboard.catat_penjualan("3573051412869999") == "registration_request_limited"
     )
 
 
@@ -745,7 +915,9 @@ def test_customer_type_pause_is_after_confirmed_selection_and_before_continue(
         "_continue_jenis_pelanggan_with_confirmation",
         lambda option: events.append(("continue", option)),
     )
-    monkeypatch.setattr(dashboard_module, "expect", lambda _locator: Expectation())
+    monkeypatch.setattr(
+        dashboard_customer_type, "expect", lambda _locator: Expectation()
+    )
 
     dashboard.select_jenis_pelanggan()
 
@@ -963,3 +1135,82 @@ def test_prechecks_service_handles_zero_stock_from_combined_blocker():
             },
         )
     ]
+
+
+_SALE_BUTTON = """
+<button id="sale" {state}>PROSES PENJUALAN</button>
+<script>
+  window.clicks = 0;
+  document.querySelector('#sale').onclick = () => {{ window.clicks += 1; {click} }};
+</script>
+"""
+
+
+def _sale_page(page: Page, monkeypatch, *, state: str = "", click: str = ""):
+    """The real sale page object on a synthetic button, with short waits."""
+    page.set_content(_SALE_BUTTON.format(state=state, click=click))
+    sale = CekPenjualan(page)
+    for name in ("_require_clickable", "_click_ready"):
+        step = getattr(sale, name)
+        monkeypatch.setattr(
+            sale,
+            name,
+            lambda *args, step=step, **kwargs: step(
+                *args, **{**kwargs, "timeout_ms": 300}
+            ),
+        )
+    return sale
+
+
+def test_browser_sale_click_is_sent_once(synthetic_page: Page, monkeypatch) -> None:
+    sale = _sale_page(synthetic_page, monkeypatch)
+
+    sale.proses_penjualan()
+
+    assert synthetic_page.evaluate("window.clicks") == 1
+
+
+@pytest.mark.parametrize("state", ["disabled", "hidden"])
+def test_browser_unready_sale_button_reports_that_no_click_was_sent(
+    synthetic_page: Page, monkeypatch, state
+) -> None:
+    sale = _sale_page(synthetic_page, monkeypatch, state=state)
+
+    with pytest.raises(ClickNotSentError) as raised:
+        sale.proses_penjualan()
+
+    assert isinstance(raised.value.cause, AssertionError)
+    assert synthetic_page.evaluate("window.clicks") == 0
+
+
+def test_browser_session_lost_before_the_sale_click_keeps_its_own_error(
+    synthetic_page: Page, monkeypatch
+) -> None:
+    sale = _sale_page(synthetic_page, monkeypatch)
+    monkeypatch.setattr(
+        "src.web_automation.pages.base_page.is_login_page", lambda *_a, **_k: True
+    )
+
+    with pytest.raises(ClickNotSentError) as raised:
+        sale.proses_penjualan()
+
+    assert isinstance(raised.value.cause, SessionExpiredError)
+    assert synthetic_page.evaluate("window.clicks") == 0
+
+
+def test_browser_error_after_the_sale_click_never_says_it_was_not_sent(
+    synthetic_page: Page, monkeypatch
+) -> None:
+    sale = _sale_page(synthetic_page, monkeypatch)
+    failure = PlaywrightTimeoutError("page never became idle")
+
+    def never_idle(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(synthetic_page, "wait_for_load_state", never_idle)
+
+    with pytest.raises(PlaywrightTimeoutError) as raised:
+        sale.proses_penjualan()
+
+    assert raised.value is failure
+    assert synthetic_page.evaluate("window.clicks") == 1

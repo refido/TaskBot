@@ -1,5 +1,56 @@
-from src.pipelines.slider.success import SuccessDetector
-from src.pipelines.slider.types import SliderConfig
+import pytest
+from playwright.sync_api import Page
+
+from src.puzzle_solving.slider_movement.success import SuccessDetector
+from src.puzzle_solving.slider_movement.types import SliderConfig
+
+
+@pytest.mark.parametrize("signal", ["selector", "text", "root_hidden", "detached"])
+def test_browser_success_detector_observes_captcha_stage_only(
+    synthetic_page: Page, monkeypatch: pytest.MonkeyPatch, signal: str
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <div id="captcha">Solve puzzle</div>
+        <div id="passed" hidden>Stage marker</div>
+        <p id="text" hidden>Puzzle accepted</p>
+        """
+    )
+    page.evaluate(
+        """signal => {
+            setTimeout(() => {
+                if (signal === 'selector') document.querySelector('#passed').hidden = false;
+                if (signal === 'text') document.querySelector('#text').hidden = false;
+                if (signal === 'root_hidden') document.querySelector('#captcha').hidden = true;
+                if (signal === 'detached') document.querySelector('#captcha').remove();
+            }, 225);
+        }""",
+        signal,
+    )
+    records: list[dict[str, object]] = []
+
+    def record(_message: str, **fields: object) -> None:
+        records.append(fields)
+
+    monkeypatch.setattr("src.puzzle_solving.slider_movement.success.log_print", record)
+    detector = SuccessDetector(
+        SliderConfig(
+            max_wait_success_ms=2000,
+            success_poll_interval_ms=50,
+            success_selector="#passed",
+            success_text="Puzzle accepted",
+        )
+    )
+    assert detector.check_success(page, page.locator("#captcha")) is True
+    assert page.locator("#captcha").is_visible() == (signal in {"selector", "text"})
+    assert records == [
+        {
+            "event": "captcha.stage.finished",
+            "evidence": "root_hidden" if signal == "detached" else signal,
+            "transaction_confirmed": False,
+        }
+    ]
 
 
 class FakeResult:
@@ -69,7 +120,7 @@ def test_success_detector_does_not_treat_root_lookup_error_as_success():
 def test_root_disappearance_only_reports_captcha_stage_completion(monkeypatch):
     records = []
     monkeypatch.setattr(
-        "src.pipelines.slider.success.log_print",
+        "src.puzzle_solving.slider_movement.success.log_print",
         lambda message, **fields: records.append(fields),
     )
     assert SuccessDetector(SliderConfig()).check_success(FakePage(), FakeRoot()) is True

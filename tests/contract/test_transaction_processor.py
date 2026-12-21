@@ -1,5 +1,8 @@
+import asyncio
 import csv
 import json
+import uuid
+from contextlib import closing, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,24 +12,39 @@ from unittest.mock import Mock
 import pytest
 from playwright.sync_api import Page
 
-from src.application.models.customer_workflow import (
+from main import _aggregate_run_status
+from src.business_workflow.customer_transaction import transaction_processor
+from src.business_workflow.customer_transaction.transaction_prechecks import (
+    TransactionPrechecksService,
+)
+from src.business_workflow.operator_run.account_runner import AccountRunner
+from src.business_workflow.pacing.rate_limiter import SkipRateLimiter
+from src.business_workflow.session_recovery.session_recovery import (
+    DashboardRecoveryError,
+    SessionRecoveryService,
+)
+from src.controllers import run_execution
+from src.database.operator_quota_store.operator_store import (
+    DatabaseConfig,
+    OperatorDatabaseManager,
+    OperatorTarget,
+    OperatorTargets,
+)
+from src.database.quota_delivery import recover_quota, report_syncer
+from src.puzzle_solving.puzzle_solving_service import PuzzleService, PuzzleSolveOutcome
+from src.reporting.transaction_report_coordinator import TransactionReporter
+from src.shared.config import Config
+from src.shared.customer_workflow import (
     CustomerState,
     CustomerUpdateLoopError,
     PrecheckAction,
 )
-from src.application.models.transaction_outcome import TransactionOutcome
-from src.application.services.puzzle_service import PuzzleService, PuzzleSolveOutcome
-from src.application.services.session_recovery import SessionRecoveryService
-from src.application.services.transaction_prechecks import TransactionPrechecksService
-from src.config import Config
-from src.infrastructure.browser.page_objects.dashboard_page import Dashboard
-from src.infrastructure.browser.page_objects.login_page import Login
-from src.logging_utils import configure_logging, logger
-from src.orchestration import transaction_processor
-from src.privacy import display_nik, set_nik_masking
-from src.web.rate_limiter import SkipRateLimiter
-from src.web.reporter import TransactionReporter
-from src.web.session_state import SessionExpiredError
+from src.shared.logging_utils import configure_logging, logger
+from src.shared.privacy import display_nik, set_nik_masking
+from src.shared.transaction_outcome import SaleRouteDiagnostics, TransactionOutcome
+from src.web_automation.browser_session.session_state import SessionExpiredError
+from src.web_automation.pages.dashboard_page import Dashboard
+from src.web_automation.pages.login_page import Login
 
 
 class FakePage:
@@ -460,11 +478,11 @@ def test_dashboard_zero_stock_records_one_terminal_row_before_stopping():
     )
 
     with pytest.raises(transaction_processor.OutOfSellableStockError):
-        processor.process_single_nik("3573051108720003")
+        processor.process_single_nik("3573051412869999")
 
     assert len(reporter.out_of_stock_calls) == 1
     nik, started_at, payload = reporter.out_of_stock_calls[0]
-    assert nik == "3573051108720003"
+    assert nik == "3573051412869999"
     assert started_at == "started-at"
     assert "Stok Tabung Kosong" in payload["reason"]
 
@@ -542,9 +560,9 @@ def test_registration_limit_immediately_after_nik_submission_closes_and_skips_on
         session_recovery_service=recovery,
     )
 
-    processor.process_single_nik("3573051108720003")
+    processor.process_single_nik("3573051412869999")
 
-    assert dashboard.catat_penjualan_calls == ["3573051108720003"]
+    assert dashboard.catat_penjualan_calls == ["3573051412869999"]
     assert dashboard.dismiss_calls == 1
     assert dashboard.reset_calls == 1
     assert len(reporter.skip_calls) == 1
@@ -615,7 +633,7 @@ def test_solve_puzzle_stops_after_five_attempts(monkeypatch):
         assert "puzzle_result" in kwargs
         return False
 
-    monkeypatch.setattr(transaction_processor, "Helpers", FakeHelpers)
+    monkeypatch.setattr(transaction_processor, "PuzzleImageCapture", FakeHelpers)
     monkeypatch.setattr(transaction_processor, "PuzzleSolver", FakePuzzleSolver)
     monkeypatch.setattr(
         transaction_processor,
@@ -795,11 +813,327 @@ def confirmed_sale_processor(monkeypatch):
     return processor, sale_page
 
 
+def test_executor_finishes_open_sale_before_honoring_stop(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    processor, sale_page = confirmed_sale_processor
+    customer, later = "0000000000001473", "0000000000002002"
+    processor.config.nik = [customer, later]
+    stop = tmp_path / "stop"
+    sale_page.proses_penjualan.side_effect = stop.touch
+    monkeypatch.setattr(
+        report_syncer, "recovery_directory", lambda: tmp_path / "journal"
+    )
+    manager = OperatorDatabaseManager(
+        DatabaseConfig("127.0.0.1", 55432, "taskbot_quota_test_1473cafe", "test", ""),
+        OperatorTargets(
+            (OperatorTarget("OPERATOR_1", "Fixture", operator_id="operator_01"),)
+        ),
+    )
+    reporter = TransactionReporter(
+        out_dir=str(tmp_path / "outcome"), operator="operator_01"
+    )
+    processor.reporter = reporter
+    syncer = report_syncer.DatabaseReportSyncer()
+    syncer._manager = manager
+    delivered = Mock()
+    monkeypatch.setattr(syncer, "_sync", delivered)
+    runner = AccountRunner(
+        reporter_factory=Mock(return_value=reporter),
+        limiter_factory=Mock(),
+        browser_session_factory=Mock(
+            return_value=nullcontext(
+                SimpleNamespace(initialize_session=Mock(), require_page=Mock())
+            )
+        ),
+        transaction_processor_factory=Mock(return_value=processor),
+        logger=Mock(),
+        report_syncer=syncer,
+        should_stop=stop.exists,
+    )
+    result = runner.run(processor.config)
+    assert processor.dashboard.catat_penjualan_calls == [customer]
+    sale_page.wait_for_transaction_outcome.assert_called_once()
+    assert [(row.nik, row.status) for row in reporter.rows] == [(customer, "completed")]
+    assert len(reporter.jsonl_path.read_text(encoding="utf-8").splitlines()) == 1
+    delivered.assert_called_once()
+    assert runner.outcome["status_reason"] == "stopped_by_owner"
+    assert runner.outcome["remaining_nik_count"] == 1
+    assert (
+        _aggregate_run_status(
+            [processor.config], [result], {"operator_01": runner.outcome}
+        )
+        == "completed_with_errors"
+    )
+    cursor = Mock()
+    cursor.fetchall.side_effect = [
+        [(1, customer, 0), (2, later, 0)],
+        [("done", None, "completed", 1), ("pending", None, None, 1)],
+    ]
+    database = SimpleNamespace(transaction=lambda: nullcontext(cursor))
+    run_id, batch_id = uuid.uuid4(), uuid.uuid4()
+    prepared = SimpleNamespace(
+        run=SimpleNamespace(run_id=run_id, batch_id=batch_id, source="batch"),
+        customer_numbers=(customer, later),
+    )
+    monkeypatch.setattr(
+        run_execution.settings_store,
+        "read_settings",
+        Mock(return_value=SimpleNamespace(max_attempts=3)),
+    )
+    monkeypatch.setattr(run_execution.batch_store, "finish_if_done", Mock())
+    assert (
+        run_execution.finish_run(
+            database,
+            prepared,
+            outcome=runner.outcome,
+            customer_outcomes={customer: "completed"},
+            report_run_id=None,
+        )
+        == "completed_with_errors"
+    )
+    assert cursor.execute.call_args_list[2].args[1] == (
+        "pending",
+        0,
+        None,
+        str(batch_id),
+        2,
+    )
+    assert cursor.execute.call_args.args[1][:2] == (
+        "completed_with_errors",
+        "stopped_by_owner",
+    )
+
+
+def test_unconfirmed_sale_stays_open_and_stops_the_operator(
+    confirmed_sale_processor, tmp_path, monkeypatch, capsys
+):
+    _check_unconfirmed_sale(
+        confirmed_sale_processor, tmp_path, monkeypatch, capsys, snapshot_fails=False
+    )
+
+
+def test_unconfirmed_sale_preserves_actual_snapshot_failure(
+    confirmed_sale_processor, tmp_path, monkeypatch, capsys
+):
+    _check_unconfirmed_sale(
+        confirmed_sale_processor, tmp_path, monkeypatch, capsys, snapshot_fails=True
+    )
+
+
+def test_unconfirmed_sale_on_a_blocked_dashboard_still_needs_review(
+    confirmed_sale_processor, tmp_path, monkeypatch, capsys
+):
+    """A possible sale outranks the dashboard stop (overlay fix + unconfirmed fix).
+
+    A confirmation timeout on a broken page is exactly when hard navigation fails.
+    The run must still end as `needs_review` with the open event kept, never as
+    `dashboard_unusable`.
+    """
+    _check_unconfirmed_sale(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        capsys,
+        snapshot_fails=False,
+        dashboard_blocked=True,
+    )
+
+
+def test_error_after_sale_submission_stays_open_and_stops_the_operator(
+    confirmed_sale_processor, tmp_path, monkeypatch, capsys
+):
+    """An error inside the puzzle after the submission is a possible sale (C's P1).
+
+    Before the fix it went to the general retry and, with a failed recovery, left the
+    customer without a row and with no open event.
+    """
+    _check_unconfirmed_sale(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        capsys,
+        snapshot_fails=False,
+        puzzle_error=RuntimeError("Synthetic puzzle frame detached"),
+    )
+
+
+def _check_unconfirmed_sale(
+    confirmed_sale_processor,
+    tmp_path,
+    monkeypatch,
+    capsys,
+    *,
+    snapshot_fails,
+    dashboard_blocked=False,
+    puzzle_error=None,
+):
+    processor, sale_page = confirmed_sale_processor
+    if puzzle_error is not None:
+        processor._puzzle_service.solve = Mock(side_effect=puzzle_error)
+    recovery_failure = DashboardRecoveryError(
+        "Shop dashboard still unusable after hard navigation"
+    )
+    if dashboard_blocked:
+        processor._session_recovery_service.handle_session_recovery = Mock(
+            side_effect=recovery_failure
+        )
+    customer, later_customer = "0000000000001473", "0000000000002002"
+    processor.config.nik = [customer, later_customer]
+    sale_page.wait_for_transaction_outcome.side_effect = [
+        TransactionOutcome("unknown", "confirmation_timeout"),
+        TransactionOutcome("blocked", "max_kuota", "Max kuota reached"),
+    ]
+    monkeypatch.setattr(processor, "_capture_failure_artifact", Mock())
+    monkeypatch.setattr(
+        report_syncer, "recovery_directory", lambda: tmp_path / "journal"
+    )
+    manager = OperatorDatabaseManager(
+        DatabaseConfig("127.0.0.1", 55432, "taskbot_quota_test_1473cafe", "test", ""),
+        OperatorTargets(
+            (OperatorTarget("OPERATOR_1", "Fixture", operator_id="operator_01"),)
+        ),
+    )
+    reporter = TransactionReporter(
+        out_dir=str(tmp_path / "synthetic-output"), operator="operator_01"
+    )
+    if snapshot_fails:
+        write_json = reporter.file_writer.write_json
+
+        def fail_snapshot(path, payload):
+            if path == reporter.final_json_path:
+                raise OSError("Synthetic snapshot write failed")
+            return write_json(path, payload)
+
+        monkeypatch.setattr(reporter.file_writer, "write_json", fail_snapshot)
+    processor.reporter = reporter
+    syncer = report_syncer.DatabaseReportSyncer()
+    syncer._manager = manager
+    # Keep the real staging, batch dispatch and startup checks. Replace the
+    # PostgreSQL write boundary so the test needs no database service.
+    database_writes = Mock()
+    monkeypatch.setattr(syncer, "_sync", database_writes)
+    browser = Mock(
+        return_value=nullcontext(
+            SimpleNamespace(initialize_session=Mock(), require_page=Mock())
+        )
+    )
+    account_log = Mock()
+    runner = AccountRunner(
+        reporter_factory=Mock(return_value=reporter),
+        limiter_factory=Mock(),
+        browser_session_factory=browser,
+        transaction_processor_factory=Mock(return_value=processor),
+        logger=account_log,
+        report_syncer=syncer,
+    )
+    result = runner.run(processor.config)
+    with closing(report_syncer.DatabaseReportSyncer()) as readback:
+        journal = readback.open_journal("operator_01", manager)
+        entries = list(journal.entries())
+        assert len(entries) == 1, "Confirmation timeout erased the open event"
+        (event,) = entries
+        assert event["ready"] == 0
+        assert journal.open_item(event["id"])["nik"] == customer
+    sale_page.proses_penjualan.assert_called_once()
+    assert processor.dashboard.catat_penjualan_calls == [customer]
+    (row,) = [
+        json.loads(line)
+        for line in reporter.jsonl_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert row["status"] == "error"
+    assert row["error_label"] == "sale_unconfirmed"
+    assert (
+        "sale_interrupted" if puzzle_error is not None else "confirmation_timeout"
+    ) in row["reason"]
+    database_writes.assert_not_called()
+    assert runner.outcome["status"] == "needs_review"
+    assert runner.outcome.get("status_reason") != "dashboard_unusable"
+    assert runner.outcome["persistence_status"] == (
+        "failed" if snapshot_fails else "successful"
+    )
+    if dashboard_blocked:
+        recovery = processor._session_recovery_service.handle_session_recovery
+        recovery.assert_called_once_with()
+    account_log.bind.assert_any_call(
+        event="account.run.sale_unconfirmed", operator_id="operator_01"
+    )
+    assert (
+        "Final report file writing failed"
+        in [
+            call.args[0]
+            for call in account_log.bind.return_value.exception.call_args_list
+        ]
+    ) == snapshot_fails
+    assert (
+        _aggregate_run_status(
+            [processor.config], [result], {"operator_01": runner.outcome}
+        )
+        == "failed"
+    )
+    cursor = Mock()
+    with pytest.raises(ValueError, match="requires receipt review"):
+        manager.upsert_report_payload(row | {"nik": customer}, cursor=cursor)
+    cursor.execute.assert_not_called()
+
+    cursor = Mock()
+    database = SimpleNamespace(transaction=lambda: nullcontext(cursor))
+    run_id = uuid.uuid4()
+    prepared = SimpleNamespace(
+        run=SimpleNamespace(run_id=run_id, batch_id=None, source="input"),
+        customer_numbers=(customer, later_customer),
+    )
+    monkeypatch.setattr(run_execution.settings_store, "read_settings", Mock())
+    assert (
+        run_execution.finish_run(
+            database,
+            prepared,
+            outcome=runner.outcome,
+            customer_outcomes={customer: "error"},
+            report_run_id=None,
+        )
+        == "needs_review"
+    )
+    sql, args = cursor.execute.call_args.args
+    assert "UPDATE taskbot_app.run" in sql
+    assert args[:4] == (
+        "needs_review",
+        "sale_unconfirmed",
+        "failed",
+        runner.outcome["persistence_status"],
+    )
+    assert args[-1] == str(run_id)
+
+    startup_syncer = report_syncer.DatabaseReportSyncer()
+    startup_syncer._manager = manager
+    runner.report_syncer = startup_syncer
+    runner.reporter_factory = Mock(
+        return_value=TransactionReporter(
+            out_dir=str(tmp_path / "synthetic-next"), operator="operator_01"
+        )
+    )
+    browser.reset_mock()
+    assert runner.run(processor.config) == ("operator_01", False)
+    browser.assert_not_called()
+    assert runner.outcome["persistence_status"] == "failed"
+
+    def unavailable_connection(**kwargs):
+        raise OSError("synthetic lookup unavailable")
+
+    monkeypatch.setattr(OperatorDatabaseManager, "from_env", lambda: manager)
+    monkeypatch.setattr(recover_quota.psycopg2, "connect", unavailable_connection)
+    recover_quota.main(["operator_01", "list"])
+    assert (
+        f"{event['id']} needs receipt check | Customer number: {customer}"
+        in capsys.readouterr().out
+    )
+
+
 @pytest.mark.parametrize("blocked_count", [2, 4])
 def test_customer_data_blockers_are_retained_but_not_counted_as_completed(
     confirmed_sale_processor, tmp_path, monkeypatch, blocked_count, request
 ):
-    from src.infrastructure.database.operator_store import (
+    from src.database.operator_quota_store.operator_store import (
         OperatorDbRecord,
         OperatorTarget,
     )
@@ -1245,14 +1579,14 @@ def test_nik_warning_integrates_with_transactions_puzzle_and_reports(
     from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
     import main as taskbot_main
-    from src.infrastructure.database.operator_store import (
+    from src.database.operator_quota_store.operator_store import (
         OperatorDbRecord,
         OperatorTargets,
     )
 
     request.addfinalizer(logger.remove)
     metadata = configure_logging(log_dir=str(tmp_path), run_id="mismatch-run")
-    niks = ["3573051108720003", "3573051108720004"]
+    niks = ["3573051412869999", "3573050101000002"]
     transaction_calls = []
     event_prefix = "mismatch" if modal_name == "nik_mismatch" else modal_name
     skip_reason = {
@@ -1511,7 +1845,7 @@ def test_inline_transaction_blocker_stops_before_cek_pesanan_and_puzzle(monkeypa
         puzzle_service=puzzle_service,
     )
 
-    processor.process_single_nik("3573051108720003")
+    processor.process_single_nik("3573051412869999")
 
     assert prechecks.blocker_calls == ["before cek pesanan"]
     assert puzzle_service.calls == []
@@ -1569,13 +1903,13 @@ def test_successful_update_restarts_same_nik_without_consuming_retry_budgets(
         session_recovery_service=recovery,
     )
 
-    processor.process_single_nik("3573051108720003")
+    processor.process_single_nik("3573051412869999")
 
     assert processor.dashboard.catat_penjualan_calls == [
-        "3573051108720003",
-        "3573051108720003",
+        "3573051412869999",
+        "3573051412869999",
     ]
-    assert reporter.started == ["3573051108720003"]
+    assert reporter.started == ["3573051412869999"]
     assert prechecks.allow_flags == [True, False]
     assert len(reporter.complete_calls) == 1
     assert reporter.retry_calls == []
@@ -1592,9 +1926,9 @@ def test_nik_navigation_does_not_wait_for_document_load_state():
     page = FakePage()
     processor = _build_processor(page=page)
 
-    processor._navigate_to_transaction("3573051108720003")
+    processor._navigate_to_transaction("3573051412869999")
 
-    assert processor.dashboard.catat_penjualan_calls == ["3573051108720003"]
+    assert processor.dashboard.catat_penjualan_calls == ["3573051412869999"]
     assert page.load_states == []
 
 
@@ -1623,11 +1957,11 @@ def test_repeated_update_after_same_nik_restart_is_terminal_without_retry():
         session_recovery_service=recovery,
     )
 
-    processor.process_single_nik("3573051108720003")
+    processor.process_single_nik("3573051412869999")
 
     assert processor.dashboard.catat_penjualan_calls == [
-        "3573051108720003",
-        "3573051108720003",
+        "3573051412869999",
+        "3573051412869999",
     ]
     assert prechecks.allow_flags == [True, False]
     assert len(reporter.error_calls) == 1
@@ -1817,3 +2151,671 @@ def test_process_single_nik_errors_after_general_retry_limit(monkeypatch):
     assert payload["puzzle_solved"] is None
     assert limiter.wait_calls == 3
     assert session_recovery_service.recovery_calls == 3
+
+
+def _sale_effects(processor, sale_page) -> dict[str, object]:
+    return {
+        "submits": sale_page.proses_penjualan.call_count,
+        "completed": len(processor.reporter.complete_calls),
+        "errors": processor.reporter.error_calls,
+        "retries": processor.reporter.retry_calls,
+        "limiter": processor.limiter.success_calls,
+        "confirmed": set(processor._confirmed_success_niks),
+        "unconfirmed": set(processor._unconfirmed_transaction_niks),
+        "recoveries": processor._session_recovery_service.recovery_calls,
+    }
+
+
+def test_rekap_pre_click_is_off_by_default(confirmed_sale_processor):
+    processor, sale_page = confirmed_sale_processor
+    assert processor.rekap_pre_click is None
+
+    processor.process_single_nik("3174")
+
+    sale_page.proses_penjualan.assert_called_once()
+    assert len(processor.reporter.complete_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "error_type", [RuntimeError, SessionExpiredError, KeyError, asyncio.CancelledError]
+)
+def test_failing_rekap_pre_click_never_changes_the_sale(
+    confirmed_sale_processor, error_type
+):
+    processor, sale_page = confirmed_sale_processor
+    processor.process_single_nik("3174")
+    baseline = _sale_effects(processor, sale_page)
+
+    sale_page.proses_penjualan.reset_mock()
+    order: list[str] = []
+    shadowed = _build_processor(
+        precheck_service=FakePrecheckService(),
+        puzzle_service=FakePuzzleService(PuzzleSolveOutcome(solved=True, attempts=1)),
+    )
+
+    def failing(number, started_at, customer):
+        order.append("pre_click")
+        raise error_type("shadow evidence failed")
+
+    sale_page.proses_penjualan.side_effect = lambda: order.append("submit")
+    shadowed.rekap_pre_click = failing
+    shadowed.process_single_nik("3174")
+
+    assert order == ["pre_click", "submit"]
+    assert _sale_effects(shadowed, sale_page) == baseline
+
+
+# DEC-073: a completion off the receipt route on the first puzzle attempt is held
+# for review. Mode 1 (TASKBOT_QUOTA_DEFERRED_EVENTS=1) defers the hold and keeps
+# the operator running; mode 0 stops the operator like an unconfirmed sale.
+
+OFF_RECEIPT = TransactionOutcome(
+    "completed",
+    evidence="KEMBALI KE HALAMAN UTAMA",
+    diagnostics=SaleRouteDiagnostics("sale_page", "sale_page", "dialog", "timeout"),
+)
+ON_RECEIPT = TransactionOutcome(
+    "completed",
+    evidence="KEMBALI KE HALAMAN UTAMA",
+    diagnostics=SaleRouteDiagnostics("receipt", "receipt", "page", "none"),
+)
+# The receipt route came during the bounded wait: a plain sale (review RD73).
+SLOW_RECEIPT = TransactionOutcome(
+    "completed",
+    evidence="KEMBALI KE HALAMAN UTAMA",
+    diagnostics=SaleRouteDiagnostics("sale_page", "receipt", "page", "le_500ms"),
+)
+REVIEW_CUSTOMERS = (
+    "0000000000001473",
+    "0000000000002002",
+    "0000000000003003",
+    "0000000000004004",
+)
+
+
+def _run_review_flag_account(
+    confirmed_sale_processor,
+    tmp_path,
+    monkeypatch,
+    outcomes,
+    *,
+    deferrals,
+    customers=None,
+    should_stop=None,
+):
+    processor, sale_page = confirmed_sale_processor
+    processor.config.nik = list(
+        REVIEW_CUSTOMERS[: len(outcomes)] if customers is None else customers
+    )
+    sale_page.wait_for_transaction_outcome.side_effect = outcomes
+    monkeypatch.setenv("TASKBOT_QUOTA_DEFERRED_EVENTS", "1" if deferrals else "0")
+    monkeypatch.setattr(processor, "_capture_failure_artifact", Mock())
+    monkeypatch.setattr(
+        report_syncer, "recovery_directory", lambda: tmp_path / "journal"
+    )
+    manager = OperatorDatabaseManager(
+        DatabaseConfig("127.0.0.1", 55432, "taskbot_quota_test_dec073", "test", ""),
+        OperatorTargets(
+            (OperatorTarget("OPERATOR_1", "Fixture", operator_id="operator_01"),)
+        ),
+    )
+    reporter = TransactionReporter(
+        out_dir=str(tmp_path / "synthetic-output"), operator="operator_01"
+    )
+    processor.reporter = reporter
+    syncer = report_syncer.DatabaseReportSyncer()
+    syncer._manager = manager
+    database_writes = Mock()
+    monkeypatch.setattr(syncer, "_sync", database_writes)
+    browser = Mock(
+        return_value=nullcontext(
+            SimpleNamespace(initialize_session=Mock(), require_page=Mock())
+        )
+    )
+    runner = AccountRunner(
+        reporter_factory=Mock(return_value=reporter),
+        limiter_factory=Mock(),
+        browser_session_factory=browser,
+        transaction_processor_factory=Mock(return_value=processor),
+        logger=Mock(),
+        report_syncer=syncer,
+        should_stop=should_stop,
+    )
+    runner.run(processor.config)
+    rows = [
+        json.loads(line)
+        for line in reporter.jsonl_path.read_text(encoding="utf-8").splitlines()
+    ]
+    with closing(report_syncer.DatabaseReportSyncer()) as readback:
+        journal = readback.open_journal(
+            "operator_01", manager, allow_deferrals=deferrals
+        )
+        events = [
+            (journal.open_item(row["id"])["nik"], row["ready"])
+            for row in journal.entries()
+        ]
+        deferred = journal.deferred_event_ids()
+    return SimpleNamespace(
+        processor=processor,
+        sale_page=sale_page,
+        runner=runner,
+        rows=rows,
+        events=events,
+        deferred=deferred,
+        database_writes=database_writes,
+        manager=manager,
+        browser=browser,
+    )
+
+
+def _held(row) -> bool:
+    return (
+        row["status"] == "error"
+        and row["error_label"] == "sale_unconfirmed"
+        and "completed_off_receipt_route" in row["reason"]
+    )
+
+
+@pytest.mark.parametrize("mode", [False, True])
+def test_healthy_confirmation_timeout_is_held_only_in_mode_1(
+    confirmed_sale_processor, tmp_path, monkeypatch, mode
+):
+    health = Mock(return_value=True)
+    monkeypatch.setattr(
+        confirmed_sale_processor[0],
+        "_recover_timeout_on_same_session",
+        health,
+        raising=False,
+    )
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TransactionOutcome("unknown", "confirmation_timeout"), ON_RECEIPT],
+        deferrals=mode,
+    )
+    assert bool(run.deferred) is mode
+    assert [row["status"] for row in run.rows] == (
+        ["error", "completed"] if mode else ["error"]
+    )
+    assert health.call_count == int(mode)
+
+
+def test_three_total_holds_stop_even_after_definitive_sales(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    customers = (
+        *REVIEW_CUSTOMERS,
+        *(str(int(REVIEW_CUSTOMERS[-1]) + n).zfill(16) for n in (1, 2)),
+    )
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, ON_RECEIPT, OFF_RECEIPT, ON_RECEIPT, OFF_RECEIPT, ON_RECEIPT],
+        customers=customers,
+        deferrals=True,
+    )
+    assert len(run.deferred) == 3
+    assert run.sale_page.proses_penjualan.call_count == 5
+
+
+def test_duplicate_customer_preserves_hold_streak(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    first, second, third, _ = REVIEW_CUSTOMERS
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, OFF_RECEIPT, ON_RECEIPT],
+        customers=[first, first, second, third],
+        deferrals=True,
+    )
+    assert len(run.deferred) == 2
+    assert run.sale_page.proses_penjualan.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "confirmation_error",
+        "sale_interrupted",
+        "missing_success_evidence",
+        "customer_update_result",
+        "",
+        "synthetic_unknown",
+        "confirmation_timeout",
+    ],
+)
+def test_mode_1_denied_sale_results_remain_open_and_stop(
+    confirmed_sale_processor, tmp_path, monkeypatch, reason
+):
+    recovery = Mock(return_value=False)
+    monkeypatch.setattr(
+        confirmed_sale_processor[0], "_recover_timeout_on_same_session", recovery
+    )
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TransactionOutcome("unknown", reason), ON_RECEIPT],
+        deferrals=True,
+    )
+    assert not run.deferred
+    assert len(run.events) == 1
+    assert run.sale_page.proses_penjualan.call_count == 1
+    assert recovery.call_count == int(reason == "confirmation_timeout")
+
+
+def test_reported_timeout_remains_active_when_deferral_cannot_complete(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    processor, _ = confirmed_sale_processor
+    monkeypatch.setattr(
+        processor, "_recover_timeout_on_same_session", Mock(return_value=True)
+    )
+    monkeypatch.setattr(TransactionReporter, "defer_review_hold", lambda _: False)
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TransactionOutcome("unknown", "confirmation_timeout"), ON_RECEIPT],
+        deferrals=True,
+    )
+    assert run.rows[0]["error_label"] == "sale_unconfirmed"
+    assert len(run.events) == 1 and not run.deferred
+    assert not run.processor.review_holds
+    assert run.sale_page.proses_penjualan.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("signal", "recovery_error", "cause"),
+    [
+        ("shop_signed_out", None, "shop_signed_out"),
+        ("shop_error_page", None, "shop_error_page"),
+        (None, DashboardRecoveryError, "dashboard_unusable"),
+        (None, SessionExpiredError, "shop_signed_out"),
+        ("unavailable", None, "shop_health_unavailable"),
+    ],
+)
+def test_actual_timeout_health_veto_stops_and_counts_the_stopping_event(
+    confirmed_sale_processor, tmp_path, monkeypatch, signal, recovery_error, cause
+):
+    processor, _ = confirmed_sale_processor
+    monkeypatch.setattr(
+        processor.config, "url_application", "http://127.0.0.1:9", raising=False
+    )
+    health = Mock()
+    health.inspect.return_value = signal
+    observer = Mock(return_value=health)
+    if signal == "unavailable":
+        observer.side_effect = ValueError("synthetic observation failure")
+    monkeypatch.setattr(transaction_processor, "SaleSessionHealth", observer)
+    recovery = Mock()
+    if recovery_error is not None:
+        recovery.recover_dashboard_without_login.side_effect = recovery_error(
+            "synthetic"
+        )
+    monkeypatch.setattr(processor, "_get_session_recovery_service", lambda: recovery)
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TransactionOutcome("unknown", "confirmation_timeout"), ON_RECEIPT],
+        deferrals=True,
+    )
+    assert run.sale_page.proses_penjualan.call_count == 1
+    assert not run.deferred
+    assert run.runner.outcome["status"] == "needs_review"
+    assert run.runner.outcome["review"]["stop_cause"] == cause
+    assert run.runner.outcome["review"]["hold_count"] == 1
+    assert len(run.events) == 1
+    assert recovery.recover_dashboard_without_login.call_count == int(
+        recovery_error is not None
+    )
+    recovery.handle_session_recovery.assert_not_called()
+    recovery.restore_logged_out_session.assert_not_called()
+
+
+def test_technical_failure_preserves_hold_streak(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    processor, _ = confirmed_sale_processor
+    original = processor._run_attempt
+    first, technical, second, unreached = REVIEW_CUSTOMERS
+
+    def attempt(run):
+        if run.nik == technical:
+            raise RuntimeError("synthetic pre-submit failure")
+        return original(run)
+
+    monkeypatch.setattr(processor, "_run_attempt", attempt)
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, OFF_RECEIPT, ON_RECEIPT],
+        deferrals=True,
+        customers=[first, technical, second, unreached],
+    )
+    assert run.sale_page.proses_penjualan.call_count == 2
+    assert len(run.deferred) == 2
+    assert run.runner.outcome["review"]["stop_cause"] == "consecutive_holds_limit"
+
+
+def test_definitive_failed_puzzle_breaks_hold_streak(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    processor, _ = confirmed_sale_processor
+    solved = PuzzleSolveOutcome(solved=True, attempts=1)
+    failed = PuzzleSolveOutcome(solved=False, attempts=1)
+    monkeypatch.setattr(
+        processor, "_solve_puzzle", Mock(side_effect=[solved, failed, solved, solved])
+    )
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, OFF_RECEIPT, ON_RECEIPT],
+        deferrals=True,
+        customers=REVIEW_CUSTOMERS,
+    )
+    assert run.sale_page.proses_penjualan.call_count == 4
+    assert run.runner.outcome["review"]["stop_cause"] == "queue_completed"
+
+
+@pytest.mark.parametrize("action", ["confirmed", "no-sale"])
+def test_mode_1_cli_reports_the_completed_action_when_another_hold_remains(
+    confirmed_sale_processor, tmp_path, monkeypatch, capsys, action
+):
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, OFF_RECEIPT],
+        deferrals=True,
+    )
+    monkeypatch.setenv("TASKBOT_QUOTA_DEFERRED_EVENTS", "0")
+    monkeypatch.setattr(OperatorDatabaseManager, "from_env", lambda: run.manager)
+    monkeypatch.setattr(report_syncer.DatabaseReportSyncer, "_sync", Mock())
+    monkeypatch.setattr(recover_quota, "_prompt_confirmation", lambda _: True)
+    first, remaining = run.deferred
+    args = ["operator_01", action, first]
+    if action == "confirmed":
+        with closing(report_syncer.DatabaseReportSyncer()) as syncer:
+            journal = syncer.open_journal("operator_01", run.manager)
+            args.append(journal.open_item(first)["started_at"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as stopped:
+        recover_quota.main(args)
+    assert stopped.value.code == 3
+    output = capsys.readouterr()
+    expected = (
+        "confirmed and delivered" if action == "confirmed" else "cleared as no sale"
+    )
+    assert expected in output.out
+    assert remaining in output.err
+
+
+def test_confirmed_cli_distinguishes_receipt_delivery_from_pending_batch(
+    confirmed_sale_processor, tmp_path, monkeypatch, capsys
+):
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT],
+        deferrals=True,
+    )
+    monkeypatch.setattr(OperatorDatabaseManager, "from_env", lambda: run.manager)
+    delivered = Mock()
+    monkeypatch.setattr(report_syncer.DatabaseReportSyncer, "_sync", delivered)
+    monkeypatch.setattr(
+        report_syncer.DatabaseReportSyncer,
+        "settle_review_batch",
+        Mock(side_effect=RuntimeError("synthetic batch settlement failure")),
+    )
+    monkeypatch.setattr(recover_quota, "_prompt_confirmation", lambda _: True)
+    (event_id,) = run.deferred
+    with closing(report_syncer.DatabaseReportSyncer()) as syncer:
+        journal = syncer.open_journal("operator_01", run.manager)
+        started_at = journal.open_item(event_id)["started_at"]
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as stopped:
+        recover_quota.main(["operator_01", "confirmed", event_id, started_at])
+    delivered.assert_called_once()
+    assert stopped.value.code == 9
+    output = capsys.readouterr().err
+    assert "Receipt delivered. Batch settlement pending." in output
+    assert "Delivery pending" not in output
+    with closing(report_syncer.DatabaseReportSyncer()) as syncer:
+        journal = syncer.open_journal("operator_01", run.manager)
+        assert journal.review_event_ids() == (event_id,)
+
+
+def test_review_flag_mode_1_flag_sale_flag_keeps_the_operator_running(
+    confirmed_sale_processor, tmp_path, monkeypatch, capsys
+):
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, ON_RECEIPT, OFF_RECEIPT, ON_RECEIPT],
+        deferrals=True,
+    )
+    first, _, third, _ = REVIEW_CUSTOMERS
+    assert run.processor.dashboard.catat_penjualan_calls == list(REVIEW_CUSTOMERS)
+    assert [_held(row) for row in run.rows] == [True, False, True, False]
+    assert [row["status"] for row in run.rows] == [
+        "error",
+        "completed",
+        "error",
+        "completed",
+    ]
+    # Both holds stay open and deferred; both normal sales were delivered.
+    assert run.events == [(first, 0), (third, 0)]
+    assert len(run.deferred) == 2
+    assert run.database_writes.call_count == 2
+    assert run.sale_page.kembali_ke_dashboard.call_count == 2
+    assert run.processor.limiter.success_calls == 2
+    assert run.runner.outcome["status"] == "needs_review"
+
+    # The deferred holds fence the operator's next run until settled.
+    run.runner.report_syncer = report_syncer.DatabaseReportSyncer()
+    run.runner.report_syncer._manager = run.manager
+    run.runner.reporter_factory = Mock(
+        return_value=TransactionReporter(
+            out_dir=str(tmp_path / "synthetic-next"), operator="operator_01"
+        )
+    )
+    run.browser.reset_mock()
+    assert run.runner.run(run.processor.config) == ("operator_01", False)
+    run.browser.assert_not_called()
+
+    def unavailable_connection(**kwargs):
+        raise OSError("synthetic lookup unavailable")
+
+    monkeypatch.setattr(OperatorDatabaseManager, "from_env", lambda: run.manager)
+    monkeypatch.setattr(recover_quota.psycopg2, "connect", unavailable_connection)
+    recover_quota.main(["operator_01", "list"])
+    listed = capsys.readouterr().out
+    for event_id in run.deferred:
+        assert f"{event_id} needs receipt check" in listed
+    *earlier, last = run.deferred
+    for event_id in earlier:
+        # The command clears this hold, then points at the next open one.
+        with pytest.raises(SystemExit) as stopped:
+            recover_quota.main(["operator_01", "no-sale", event_id])
+        assert stopped.value.code == 3
+    recover_quota.main(["operator_01", "no-sale", last])
+    with closing(report_syncer.DatabaseReportSyncer()) as readback:
+        journal = readback.open_journal("operator_01", run.manager)
+        assert list(journal.entries()) == []
+
+
+def test_review_flag_mode_1_two_flags_in_a_row_stop_the_operator(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, OFF_RECEIPT, ON_RECEIPT],
+        deferrals=True,
+    )
+    first, second, _ = REVIEW_CUSTOMERS[:3]
+    assert run.processor.dashboard.catat_penjualan_calls == [first, second]
+    assert [_held(row) for row in run.rows] == [True, True]
+    assert run.events == [(first, 0), (second, 0)]
+    run.database_writes.assert_not_called()
+    assert run.runner.outcome["status"] == "needs_review"
+
+
+def test_review_flag_mode_0_stops_the_operator_like_an_unconfirmed_sale(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, ON_RECEIPT],
+        deferrals=False,
+    )
+    first = REVIEW_CUSTOMERS[0]
+    assert run.processor.dashboard.catat_penjualan_calls == [first]
+    assert [_held(row) for row in run.rows] == [True]
+    assert run.events == [(first, 0)]
+    assert run.deferred == ()
+    run.database_writes.assert_not_called()
+    run.sale_page.kembali_ke_dashboard.assert_not_called()
+    assert run.runner.outcome["status"] == "needs_review"
+
+
+@pytest.mark.parametrize("deferrals", [False, True])
+def test_review_flag_leaves_a_retry_sale_off_the_receipt_route_confirmed(
+    confirmed_sale_processor, tmp_path, monkeypatch, deferrals
+):
+    processor, _ = confirmed_sale_processor
+    processor._puzzle_service = FakePuzzleService(
+        PuzzleSolveOutcome(solved=True, attempts=2, retry_count=1)
+    )
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, OFF_RECEIPT],
+        deferrals=deferrals,
+    )
+    assert [row["status"] for row in run.rows] == ["completed", "completed"]
+    assert run.events == []
+    assert run.database_writes.call_count == 2
+    assert run.runner.outcome["status"] == "completed"
+
+
+@pytest.mark.parametrize("deferrals", [False, True])
+def test_review_flag_leaves_a_receipt_reached_during_the_wait_confirmed(
+    confirmed_sale_processor, tmp_path, monkeypatch, deferrals
+):
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [SLOW_RECEIPT, ON_RECEIPT],
+        deferrals=deferrals,
+    )
+    assert [row["status"] for row in run.rows] == ["completed", "completed"]
+    assert run.events == []
+    assert run.database_writes.call_count == 2
+    assert run.runner.outcome["status"] == "completed"
+
+
+def test_review_flag_mode_1_crash_after_a_hold_still_needs_review(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    processor, _sale_page = confirmed_sale_processor
+
+    def should_stop() -> bool:
+        # The second customer boundary fails outside the customer handlers. The
+        # runner also checks before login (F745), so wait for the first hold.
+        if processor.review_holds:
+            raise RuntimeError("synthetic stop check failure")
+        return False
+
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, ON_RECEIPT],
+        deferrals=True,
+        should_stop=should_stop,
+    )
+    first = REVIEW_CUSTOMERS[0]
+    assert run.processor.review_holds == (first,)
+    assert [_held(row) for row in run.rows] == [True]
+    assert run.events == [(first, 0)]
+    assert len(run.deferred) == 1
+    assert run.runner.outcome["execution_status"] == "failed"
+    assert run.runner.outcome["status"] == "needs_review"
+
+
+def test_review_flag_mode_1_does_not_process_a_held_customer_again(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    first, second = REVIEW_CUSTOMERS[:2]
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [OFF_RECEIPT, ON_RECEIPT],
+        deferrals=True,
+        customers=[first, first, second],
+    )
+    assert run.processor.dashboard.catat_penjualan_calls == [first, second]
+    assert run.sale_page.wait_for_transaction_outcome.call_count == 2
+    assert [_held(row) for row in run.rows] == [True, False]
+    assert run.events == [(first, 0)]
+    assert run.runner.outcome["status"] == "needs_review"
+
+
+def test_review_flag_outcome_log_carries_allow_listed_diagnostics(
+    confirmed_sale_processor, request
+):
+    processor, sale_page = confirmed_sale_processor
+    records = []
+    sink = logger.add(lambda message: records.append(message.record))
+    request.addfinalizer(lambda: logger.remove(sink))
+    sale_page.wait_for_transaction_outcome.side_effect = [ON_RECEIPT, OFF_RECEIPT]
+    processor.process_single_nik("3174")
+    processor.process_single_nik("3275")
+    events = [
+        r["extra"] for r in records if r["extra"].get("event") == "transaction.outcome"
+    ]
+    assert [
+        (
+            e["transaction_outcome"],
+            e["reason"],
+            e["outcome_route"],
+            e["outcome_route_settled"],
+            e["return_home_container"],
+            e["receipt_wait"],
+            e["review_flag"],
+        )
+        for e in events
+    ] == [
+        ("completed", "", "receipt", "receipt", "page", "none", "none"),
+        (
+            "unknown",
+            "completed_off_receipt_route",
+            "sale_page",
+            "sale_page",
+            "dialog",
+            "timeout",
+            "off_receipt_first_attempt",
+        ),
+    ]
+    assert len(processor.reporter.complete_calls) == 1
+    ((nik, _, exc, kwargs),) = processor.reporter.error_calls
+    assert nik == "3275"
+    assert kwargs["unconfirmed_sale"] is True
+    assert "completed_off_receipt_route" in str(exc)

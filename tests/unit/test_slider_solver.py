@@ -1,9 +1,12 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-import src.pipelines.slider.solver as slider_solver_module
-from src.pipelines.slider.solver import SliderSolver, solve_slider_with_puzzle
-from src.pipelines.slider.types import CoordinateMapping, SliderConfig
+import src.puzzle_solving.slider_movement.solver as slider_solver_module
+from src.puzzle_solving.slider_movement.solver import (
+    SliderSolver,
+    solve_slider_with_puzzle,
+)
+from src.puzzle_solving.slider_movement.types import CoordinateMapping, SliderConfig
 
 
 class FakeBoxLocator:

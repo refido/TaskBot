@@ -1,9 +1,9 @@
 import json
 
-from src.pipelines.slider.artifacts import MetadataWriter
-from src.pipelines.slider.types import CoordinateMapping
-from src.privacy import set_nik_masking
-from src.web.helpers import Helpers
+from src.puzzle_solving.slider_movement.artifacts import MetadataWriter
+from src.puzzle_solving.slider_movement.types import CoordinateMapping
+from src.shared.privacy import set_nik_masking
+from src.web_automation.puzzle_capture.puzzle_image_capture import PuzzleImageCapture
 
 
 def _mapping() -> CoordinateMapping:
@@ -28,13 +28,13 @@ def test_slider_metadata_carries_run_operator_and_masked_nik(tmp_path):
         (300, 150),
         run_id="20260820_202115_4821",
         operator_id="operator_02",
-        nik="357305****720003",
+        nik="357305****869999",
     )
 
     payload = json.loads((tmp_path / "meta.json").read_text(encoding="utf-8"))
     assert payload["run_id"] == "20260820_202115_4821"
     assert payload["operator_id"] == "operator_02"
-    assert payload["nik"] == "357305****720003"
+    assert payload["nik"] == "357305****869999"
 
 
 def test_puzzle_filename_obeys_mask_with_windows_safe_placeholder():
@@ -42,16 +42,16 @@ def test_puzzle_filename_obeys_mask_with_windows_safe_placeholder():
         def locator(self, selector):
             return selector
 
-    nik = "3573051108720003"
+    nik = "3573051412869999"
     try:
         set_nik_masking(True)
-        helpers = Helpers(FakePage())
+        helpers = PuzzleImageCapture(FakePage())
         masked = helpers.build_puzzle_output_name(nik, "piece")
-        assert masked.startswith("357305xxxx720003_")
+        assert masked.startswith("357305xxxx869999_")
         assert "*" not in masked
 
         set_nik_masking(False)
-        helpers = Helpers(FakePage())
+        helpers = PuzzleImageCapture(FakePage())
         assert helpers.build_puzzle_output_name(nik, "piece").startswith(f"{nik}_")
     finally:
         set_nik_masking(True)

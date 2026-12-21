@@ -3,8 +3,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import cast
 
-from src.application.services.session_recovery import SessionRecoveryService
-from src.web.rate_limiter import LoginRetryRateLimiter
+from src.business_workflow.pacing.rate_limiter import LoginRetryRateLimiter
+from src.business_workflow.session_recovery.session_recovery import (
+    SessionRecoveryService,
+)
 
 
 def test_dashboard_locator_failure_falls_back_to_hard_navigation():

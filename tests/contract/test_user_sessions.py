@@ -4,8 +4,8 @@ from typing import cast
 
 import user_sessions
 from src.application.use_cases import export_session as export_session_module
-from src.config import Config
 from src.infrastructure.sessions.export_service import SessionArtifacts
+from src.shared.config import Config
 
 
 class DummyLogger:
@@ -24,7 +24,9 @@ class DummyLogger:
         self.events.append(("exception", self._bound.copy(), message))
 
 
-def test_export_configured_sessions_limits_accounts_and_applies_cooldown() -> None:
+def test_export_configured_sessions_limits_accounts_and_applies_cooldown(
+    tmp_path: Path,
+) -> None:
     config = SimpleNamespace(
         account_configs=lambda: [
             SimpleNamespace(email_user="one@example.com"),
@@ -32,7 +34,7 @@ def test_export_configured_sessions_limits_accounts_and_applies_cooldown() -> No
             SimpleNamespace(email_user="three@example.com"),
         ]
     )
-    output_dir = Path("reports_phase6_contract")
+    output_dir = tmp_path / "reports_phase6_contract"
     exported: list[tuple[str, Path]] = []
     cooldowns: list[float] = []
     log_print_calls: list[tuple[str, dict]] = []
@@ -89,7 +91,11 @@ def test_export_configured_sessions_limits_accounts_and_applies_cooldown() -> No
     )
 
 
-def test_run_user_session_export_returns_one_when_any_export_fails():
+def test_run_user_session_export_returns_one_when_any_export_fails(
+    monkeypatch, tmp_path
+):
+    # The use case writes to a relative reports/sessions folder; keep it in tmp.
+    monkeypatch.chdir(tmp_path)
     logger = DummyLogger()
 
     class FakeConfig:

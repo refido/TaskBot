@@ -3,21 +3,33 @@
 - **Goal.** Make the project readable at a glance: one top-level folder per service, each named for its job. The services are web page automation, business workflow, puzzle solving, database, reporting and a future API. Behavior stays the same in every phase.
 - **Why.** Today the folder names do not say what lives inside. `src/web/` holds the reporter and rate limiting, and the puzzle code is spread over three folders. Imports cross between layers in both directions ([F132](#f132--verified--folder-names-do-not-say-what-lives-inside)–[F134](#f134--verified--imports-cross-the-layers-in-both-directions)).
 - **How.** Eleven small phases, R0 to R10. Each phase moves one service, keeps the old import path working, and passes the agreed checks and the golden master. Splitting big files and removing old paths are separate, later phases.
-- **Status.** R0 is done and waits for owner approval: [glossary](../guides/glossary.md) and [where to look guide](../guides/where-to-look.md) ([R0 activity doc](../activities/2026-11-26-structure-r0-glossary-and-code-map.md)). R1 starts after that approval. Use focused existing tests and the golden master. Keep Ruff and mypy. [Owner decisions](2026-11-26-plan-owner-questions-and-answers.md)
+- **Status.** R0–R8 are approved and merged into `forge`, with strict typing for all of `web_automation` except the precheck observer (Structure Q31). R9 merged into `forge` (`1bd9fb6`), followed by its usage guide (`0781fbd`). Owner review is pending. R10 removed the old import paths on 2026-12-08 ([R10 activity doc](../activities/2026-12-08-structure-r10-cleanup.md)). [DEC-069](2026-11-23-decisions.md) approved the test mapping. The local cleanup of all 15 obsolete directories finished on 2026-12-12. The split of `process_single_nik` was approved by the owner on 2026-11-29. It merged into `forge` on 2026-11-27 (`dd05657`). Use focused existing tests and the golden master. Keep Ruff and mypy. [R9 evidence](../activities/2026-11-27-structure-r9-read-only-api.md) · [Follow-up plan](2026-11-27-plan-split-process-single-nik.md) · [Split evidence](../activities/2026-11-27-split-process-single-nik.md) · [Owner decisions](2026-11-26-plan-owner-questions-and-answers.md)
 - **Related.** [Database plan](2026-11-25-plan-database-customer-selection.md) · [Modernization plan](2026-11-23-plan-modernization.md) · [Agent rules](../../AGENTS.md)
 
 ## Waiting on the owner
 
 ### Not finished
 
-- **R0 · Agree on names and the map:** done on 2026-11-26, waiting for owner approval and a check of the glossary’s English meanings. [R0 activity doc](../activities/2026-11-26-structure-r0-glossary-and-code-map.md)
-- R1 to R10 are proposals. None has started.
+- **R0 · Agree on names and the map:** approved by the owner on 2026-11-26. [R0 activity doc](../activities/2026-11-26-structure-r0-glossary-and-code-map.md#f163--verified--the-owner-approved-phase-r0)
+- **R1 · Add the safety rails:** approved by the owner on 2026-11-26 and merged into `forge`. [R1 activity doc](../activities/2026-11-26-structure-r1-safety-rails.md)
+- **R2 · Move the shared helpers:** approved by the owner on 2026-11-26 (Structure Q21) and merged into `forge`. [R2 activity doc](../activities/2026-11-26-structure-r2-shared-helpers.md)
+- **R3 · Make the puzzle service one folder:** approved by the owner on 2026-11-26 (Structure Q22) and merged into `forge`. [R3 activity doc](../activities/2026-11-26-structure-r3-puzzle-solving.md)
+- **R4 · Make the database service independent:** done on 2026-11-26 on branch `structure/r4-database-service`, approved by the owner (Structure Q26) and merged into `forge`. [R4 activity doc](../activities/2026-11-26-structure-r4-database-service.md)
+- **R5 · Make the report service one folder:** done on 2026-11-26 on branch `structure/r5-reporting-service`, stacked on R4. The owner approved R5 (Q28) after the [post-commit crash comparison](../activities/2026-11-26-owner-decisions-and-r5-crash-check.md#f204--verified--recovery-after-a-committed-sale-matches-on-r4-and-r5) passed on both revisions. Merged into `forge` with R4. [R5 activity doc](../activities/2026-11-26-structure-r5-reporting-service.md)
+- **R6 · Make the web page automation one folder:** approved by the owner on 2026-11-26 and merged into `forge`. [R6 activity doc](../activities/2026-11-26-structure-r6-web-automation.md)
+- **Strict typing for the rest of `web_automation`:** approved by the owner on 2026-11-27 with R7 and merged into `forge`. The precheck observer stays off the strict list until the test plan (Structure Q31). [Activity doc](../activities/2026-11-26-web-automation-strict-annotations.md)
+- **R7 · Make the business workflow one folder:** approved by the owner on 2026-11-27 and merged into `forge`. [R7 activity doc](../activities/2026-11-27-structure-r7-business-workflow.md)
+- **R8 · Split the largest modules:** all eight iterations (the dashboard page twice, the prechecks service, the reporter, the operator store, the puzzle solver, the interaction diagnostics and the transaction processor) approved on 2026-11-27 and merged into `forge`. [First](../activities/2026-11-27-structure-r8-split-dashboard-page.md) · [Second](../activities/2026-11-27-structure-r8-dashboard-by-job.md) · [Third](../activities/2026-11-27-structure-r8-split-prechecks.md) · [Fourth](../activities/2026-11-27-structure-r8-split-reporter.md) · [Fifth](../activities/2026-11-27-structure-r8-split-operator-store.md) · [Sixth](../activities/2026-11-27-structure-r8-split-puzzle-solver.md) · [Seventh](../activities/2026-11-27-structure-r8-split-interaction-diagnostics.md) · [Eighth](../activities/2026-11-27-structure-r8-split-transaction-processor.md)
+- **R8 follow-up.** The split of `process_single_nik` was approved by the owner on 2026-11-29. It merged into `forge` on 2026-11-27 (`dd05657`). [Follow-up plan](2026-11-27-plan-split-process-single-nik.md) · [Split evidence](../activities/2026-11-27-split-process-single-nik.md)
+- **R9 · Prepare the read-only API boundary:** merged into `forge` on 2026-11-27 (`1bd9fb6`) with its contract test (Structure Q36) and the removed debug print. The usage guide also merged into `forge` (`0781fbd`). Owner review is pending. The owner requested R10 on 2026-12-08 (DEC-069). [Usage guide](../guides/how-to-use-taskbot.md) · [R9 activity doc](../activities/2026-11-27-structure-r9-read-only-api.md)
+- **R10 · Local cleanup completed on 2026-12-12.** All 15 obsolete directories under `src/` were removed after checking their contents (11 empty leaves and 4 empty parents). Zero targets remained. No files were deleted and `reports/` was untouched. [Verification](../activities/2026-12-12-audit-status-plan.md#cleanup-lokal-r10)
+- **R10 · Remove old import paths:** done on 2026-12-08 on branch `refido/structure-r10-cleanup`, at the owner's request, which stands as the Q15 confirmation; Q5 found no caller outside the repository. Every old import path, the old quota recovery command and the unused code found are removed. The owner approved the test mapping in DEC-069. Merge `7ff7a25` brought R10 into `forge`. [R10 activity doc](../activities/2026-12-08-structure-r10-cleanup.md)
 - The earlier S1–S6 phases are replaced by R0–R10 ([mapping](#how-the-earlier-s1s6-phases-map-to-the-new-phases)).
-- The agent rules (§4 and §5) still require `pytest` in every commit’s gate. The approved Q13 exception still needs to be reflected in the rules.
+- The Q13 test exception is in `AGENTS.md` and `CLAUDE.md` (`bfb6b9e`).
 
 ### Questions
 
-Every question for this plan, with its suggested and owner answers, is in [Owner questions and answers](2026-11-26-plan-owner-questions-and-answers.md#project-structure-plan-questions). Structure Q1–Q15 are answered. Q14 supersedes the earlier tool choice in Q8.
+Every question for this plan, with its suggested and owner answers, is in [Owner questions and answers](2026-11-26-plan-owner-questions-and-answers.md#project-structure-plan-questions). Structure Q1–Q36 have recorded answers. Q32 accepts test failures caused only by moved patch targets. Q31 keeps the precheck observer unchanged until the test plan. Q29 puts the shared result types in `src/shared/`; Q30 renames `Helpers` to `PuzzleImageCapture`. Q23 keeps browser-facing slider actions in `puzzle_solving`. Q28 records final acceptance of the reporting move. Q14 supersedes the earlier tool choice in Q8.
 
 ### Confirmations
 
@@ -41,13 +53,13 @@ src/
 │   ├── session_recovery/        Recover an expired shop session
 │   ├── pacing/                  Skip and customer-update rate limits
 │   └── service_interfaces.py    What the workflow needs from the other services (typing Protocols)
-├── web_automation/              WEB PAGE AUTOMATION SERVICE: the only place that knows the shop's DOM
+├── web_automation/              WEB PAGE AUTOMATION SERVICE: shop pages, dialogs and capture
 │   ├── browser_session/         Start and stop Playwright, detect the login page
 │   ├── pages/                   One module per shop page: login, dashboard, sales, sales check, customer update, consent
 │   ├── dialogs/                 One module per pop-up: customer type, warnings, update required/confirm/success
 │   ├── puzzle_capture/          Read the puzzle images and the slider from the page
 │   └── page_observation/        Precheck observer and interaction diagnostics
-├── puzzle_solving/              PUZZLE SOLVING SERVICE: images in, slider movement out
+├── puzzle_solving/              PUZZLE SOLVING SERVICE: image matching and browser-facing slider actions
 │   ├── puzzle_solving_service.py  The one entry the business workflow calls
 │   ├── image_matching/          Find where the piece fits (OpenCV/NumPy)
 │   └── slider_movement/         Turn the match into a drag and check success
@@ -60,7 +72,7 @@ src/
 │   └── run_summaries/           Analytics, classification, console summary, run metadata
 ├── api/                         API SERVICE (prepared, not served): read-only operations and response models
 ├── session_export/              The user-session export tool
-└── shared/                      Settings, logging, privacy masking, path helpers, glossary
+└── shared/                      Settings, logging, privacy masking, path helpers, run context, customer number parser
 ```
 
 ### Which service may import which
@@ -72,42 +84,44 @@ The arrow means “may import”. Every service may import `shared`. No other im
 | `command_line` | every service | — |
 | `business_workflow` | `web_automation`, `puzzle_solving`, `database`, `reporting` (later only through `service_interfaces.py`) | `api`, `command_line` |
 | `web_automation` | — | every other service. Today page objects import workflow models ([F134](#f134--verified--imports-cross-the-layers-in-both-directions)). Those models move to a neutral place first. |
-| `puzzle_solving` | — | `web_automation` (it receives images, it does not read the page) |
+| `puzzle_solving` | — | `web_automation` (its slider code interacts with the page directly, per Q23) |
 | `database` | — | `reporting`. Today the database sync imports the reporter ([F134](#f134--verified--imports-cross-the-layers-in-both-directions)). |
 | `reporting` | — | `database`, `web_automation` |
-| `api` | `reporting`, `database` (read side only) | `web_automation`, `business_workflow`. An API read can never start a sale. |
+| `api` | `controllers` (never `controllers.run_execution`), `shared`; R9's `run_totals.py` reads report files | `web_automation`, `business_workflow`, `database` directly. An HTTP request never starts a sale (API Q1, [operator API plan](2026-11-28-plan-operator-api.md#layers-model-controller-api)). |
+| `controllers` | `database`, `reporting`, `shared` | `api`, `web_automation`, `business_workflow`. The worker (`api_worker.py`, the `command_line` row) imports the sale code. |
+| `session_export` | `web_automation` (it uses the login and dashboard pages; Q16) | `business_workflow`, `database`, `reporting`, `api` |
 
 ### Where today’s modules go
 
 | Today | Target service | Note |
 | --- | --- | --- |
-| `src/config.py`, `src/infrastructure/config/`, `src/logging_utils.py`, `src/privacy.py`, `src/path_utils.py` | `shared` | Moved first, because everything imports them. |
+| `src/config.py`, `src/infrastructure/config/`, `src/logging_utils.py`, `src/privacy.py`, `src/path_utils.py`, `src/application/dto/run_context.py` and `nik_parser.py` (Q17) | `shared` | Moved first, because everything imports them. Done in R2 ([R2 doc](../activities/2026-11-26-structure-r2-shared-helpers.md)). |
 | `src/infrastructure/browser/`, `src/web/pages/` (old paths), `src/web/session_state.py`, `src/infrastructure/interaction_diagnostics.py` | `web_automation` | `src/web/pages/` already re-exports the page objects. |
 | `src/web/helpers.py` (`Helpers`) | `web_automation/puzzle_capture` | It saves puzzle images from the page. The class name `Helpers` gets an expressive name, such as `PuzzleImageCapture`. |
-| `src/application/services/puzzle_service.py`, `src/vision/`, `src/pipelines/` | `puzzle_solving` | Three folders become one ([F133](#f133--verified--the-puzzle-code-lives-in-three-folders)). |
-| `src/infrastructure/database/`, `scripts/db_management.py` (command stays) | `database` | The folder already reads clearly. The sync’s reporter import is removed first. |
-| `src/web/reporter.py`, `src/infrastructure/reporting/` | `reporting` | Keep the order: stage → CSV → JSONL → queue database ([F124](#f124--verified--the-order-of-saving-a-result-matters)). |
-| `src/orchestration/`, `src/application/services/` (rest), `src/application/use_cases/process_account.py`, `src/application/models/`, `src/web/rate_limiter.py` | `business_workflow` | Moved last, because it imports everything else. |
+| `src/application/services/puzzle_service.py`, `src/vision/`, `src/pipelines/` | `puzzle_solving` | Three folders become one ([F133](#f133--verified--the-puzzle-code-lives-in-three-folders)). Done in R3 ([R3 doc](../activities/2026-11-26-structure-r3-puzzle-solving.md)). |
+| `src/infrastructure/database/`, `scripts/db_management.py` (command stays) | `database` | The folder already reads clearly. The sync’s reporter import is removed first. Done in R4 ([R4 doc](../activities/2026-11-26-structure-r4-database-service.md)). |
+| `src/web/reporter.py`, `src/infrastructure/reporting/` | `reporting` | Keep the order: stage → CSV → JSONL → queue database ([F124](#f124--verified--the-order-of-saving-a-result-matters)). Done in R5 ([R5 doc](../activities/2026-11-26-structure-r5-reporting-service.md)). |
+| `src/orchestration/`, `src/application/services/` (rest), `src/application/use_cases/process_account.py`, `src/application/models/`, `src/web/rate_limiter.py` | `business_workflow` | Moved last, because it imports everything else. Done in R7 ([R7 doc](../activities/2026-11-27-structure-r7-business-workflow.md)); the models went to `shared` in R6 (Q29). |
 | `src/application/use_cases/export_session.py`, `src/infrastructure/sessions/`, `user_sessions.py` (command stays) | `session_export` | A separate tool with its own command. |
 | — | `api` | New, in Phase R9. |
 
 ## F123 · VERIFIED · The CLI already connects the pieces
 
-In `_build_account_runner`, the CLI passes `browser_session_factory=BrowserSession`, `transaction_processor_factory=TransactionProcessor` and `report_syncer=DatabaseReportSyncer()`. The account runner receives these objects, and `run_account` passes that runner to `process_account`. This gives us a place to change an implementation without giving each caller its own setup code. [CLI wiring](../../main.py#L101) · [CLI delegation](../../main.py#L123) · [Runner](../../src/application/services/account_runner.py#L20)
+In `_build_account_runner`, the CLI passes `browser_session_factory=BrowserSession`, `transaction_processor_factory=TransactionProcessor` and `report_syncer=DatabaseReportSyncer()`. The account runner receives these objects, and `run_account` passes that runner to `process_account`. This gives us a place to change an implementation without giving each caller its own setup code. [CLI wiring](../../main.py#L101) · [CLI delegation](../../main.py#L123) · [Runner](../../src/business_workflow/operator_run/account_runner.py#L41)
 
 | If you want to know… | Open this first | What the source shows |
 | --- | --- | --- |
-| Where does the app find and use a page? | [Browser session](../../src/infrastructure/browser/playwright_session.py#L24) and [dashboard page](../../src/infrastructure/browser/page_objects/dashboard_page.py#L136) | The browser has its own session class. The old web dashboard module already re-exports the page class. [Old import](../../src/web/pages/dashboard.py#L1) |
-| Who gets processed, skipped or stopped? | [Customer loop](../../src/orchestration/transaction_processor.py#L95) and [precheck decisions](../../src/application/services/transaction_prechecks.py#L167) | The loop takes the configured customers in order. A stock exception breaks the loop. Prechecks distinguish ready, expired session and refusal. |
-| What does the puzzle stage return? What makes a sale count? | [Puzzle result](../../src/application/services/puzzle_service.py#L13) and [sale outcome](../../src/application/models/transaction_outcome.py#L13) | The puzzle result carries a solved flag and attempt counts. The sale check separately requires `self.status == "completed" and bool(self.evidence.strip())`. Someone changing reporting needs the second rule. |
-| Where do quota and recovery live? | [Operator store](../../src/infrastructure/database/operator_store.py#L300), [DB sync](../../src/infrastructure/database/report_syncer.py#L22) and [quota journal](../../src/infrastructure/database/quota_journal.py#L33) | The store constructs a quota delta, the syncer manages report-row delivery, and the journal has a destination/operator context. The operator SQL already has its own module. [Quota arithmetic](../../src/infrastructure/database/_operator_sql.py#L93) |
-| Who saves the customer result? | [Reporter](../../src/web/reporter.py#L1134) and [file writer](../../src/infrastructure/reporting/file_writer.py#L60) | The reporter stages quota delivery, calls the file writer and queues the DB sync. The writer appends CSV and then JSONL. Moving the reporter changes several callers even though its folder says “web”. |
+| Where does the app find and use a page? | [Browser session](../../src/web_automation/browser_session/playwright_session.py#L32) and [dashboard page](../../src/web_automation/pages/dashboard_page.py#L70) | The browser has its own session class. The old web dashboard module already re-exports the page class. Old import (`src/web/pages/dashboard.py:1`) |
+| Who gets processed, skipped or stopped? | [Customer loop](../../src/business_workflow/customer_transaction/transaction_processor.py#L188) and [precheck decisions](../../src/business_workflow/customer_transaction/transaction_prechecks.py#L182) | The loop takes the configured customers in order. A stock exception breaks the loop. Prechecks distinguish ready, expired session and refusal. |
+| What does the puzzle stage return? What makes a sale count? | [Puzzle result](../../src/puzzle_solving/puzzle_solving_service.py#L20) and [sale outcome](../../src/shared/transaction_outcome.py#L23) | The puzzle result carries a solved flag and attempt counts. The sale check separately requires `self.status == "completed" and bool(self.evidence.strip())`. Someone changing reporting needs the second rule. |
+| Where do quota and recovery live? | [Operator store](../../src/database/operator_quota_store/report_payload_records.py#L132), [DB sync](../../src/database/quota_delivery/report_syncer.py#L59) and [quota journal](../../src/database/quota_delivery/quota_journal.py#L75) | The store constructs a quota delta, the syncer manages report-row delivery, and the journal has a destination/operator context. The operator SQL already has its own module. [Quota arithmetic](../../src/database/operator_quota_store/_operator_sql.py#L143) |
+| Who saves the customer result? | [Reporter](../../src/reporting/transaction_report_coordinator.py#L716) and [file writer](../../src/reporting/report_files/file_writer.py#L66) | The reporter stages quota delivery, calls the file writer and queues the DB sync. The writer appends CSV and then JSONL. Moving the reporter changes several callers even though its folder says “web”. |
 
 Rechecked at `741166c`: the cited lines are unchanged, and no file under `src/` or `main.py` changed since `db5e95a` (see [How to check](#how-to-check)).
 
 ## F124 · VERIFIED · The order of saving a result matters
 
-In the reporter, `self.file_writer.append_row(row)` precedes `self._queue_row_for_batch_sync(row)`. A named contract test covers persistence, sync and summary order. A separate test covers an unconfirmed sale and prevents retrying it. These are starting checks for any move near those boundaries. [Write and queue](../../src/web/reporter.py#L1134) · [Persistence contract](../../tests/contract/test_reporting_and_main.py#L65) · [Unconfirmed-sale contract](../../tests/contract/test_transaction_processor.py#L855)
+In the reporter, `self.file_writer.append_row(row)` precedes `self._queue_row_for_batch_sync(row)`. A named contract test covers persistence, sync and summary order. A separate test covers an unconfirmed sale and prevents retrying it. These are starting checks for any move near those boundaries. [Write and queue](../../src/reporting/transaction_report_coordinator.py#L716) · [Persistence contract](../../tests/contract/test_reporting_and_main.py#L65) · [Unconfirmed-sale contract](../../tests/contract/test_transaction_processor.py#L855)
 
 ## F132 · VERIFIED · Folder names do not say what lives inside
 
@@ -120,7 +134,7 @@ $ wc -l src/web/*.py src/web/pages/dashboard.py
      3 src/web/pages/dashboard.py
 ```
 
-[Old dashboard import](../../src/web/pages/dashboard.py#L1) · [`Helpers` class](../../src/web/helpers.py#L36)
+Old dashboard import (`src/web/pages/dashboard.py:1`) · `Helpers` class (`src/web/helpers.py:36`)
 
 The biggest modules are the candidates for the later split phase (R8). Line counts are from `wc -l` at `741166c`: `dashboard_page.py` 2,154 · `reporter.py` 1,483 · `operator_store.py` 1,297 · `transaction_prechecks.py` 1,162 · `puzzle_solver.py` 897 · `interaction_diagnostics.py` 875 · `transaction_processor.py` 850.
 
@@ -135,7 +149,7 @@ from src.privacy import artifact_nik
 from src.vision.puzzle_solver import PuzzleSolver
 ```
 
-[Imports](../../src/orchestration/transaction_processor.py#L31) · [Slider calls the solver](../../src/pipelines/slider/solver.py#L125)
+[Imports](../../src/business_workflow/customer_transaction/transaction_processor.py#L30) · [Slider calls the solver](../../src/puzzle_solving/slider_movement/solver.py#L130)
 
 ## F134 · VERIFIED · Imports cross the layers in both directions
 
@@ -148,7 +162,7 @@ src/infrastructure/browser/page_objects/customer_update_page.py:7:from src.appli
 src/infrastructure/database/report_syncer.py:17:from src.web.reporter import TransactionReporter
 ```
 
-`src/application/__init__.py` loads its services lazily to avoid an import cycle with the page objects. Its comment says: “Importing an application model must not eagerly import services that depend on the page object currently importing that model.” [Lazy exports](../../src/application/__init__.py#L3) · [Database sync imports the reporter](../../src/infrastructure/database/report_syncer.py#L17)
+`src/application/__init__.py` loads its services lazily to avoid an import cycle with the page objects. Its comment says: “Importing an application model must not eagerly import services that depend on the page object currently importing that model.” Lazy exports (`src/application/__init__.py:3`, removed in R10) · Database sync imports the reporter (`src/infrastructure/database/report_syncer.py:17`)
 
 This is why the phases move the shared outcome models to a neutral place *before* they move the services that use them. Import order has side effects here (agent rules §2), so a cycle is a stop condition.
 
@@ -169,7 +183,7 @@ If `transaction_processor.py` moves and the old path only re-exports it, `monkey
 
 ## F136 · VERIFIED · JSON logs record the Python module name
 
-The two JSON log sinks use `serialize=True` ([sinks](../../src/logging_utils.py#L193)). Loguru 0.7.3 then writes the full record, including the module name, file, function and line. Command run in an isolated process with dotenv loading disabled:
+The two JSON log sinks use `serialize=True` ([sinks](../../src/shared/logging_utils.py#L199)). Loguru 0.7.3 then writes the full record, including the module name, file, function and line. Command run in an isolated process with dotenv loading disabled:
 
 ```powershell
 $env:PYTHON_DOTENV_DISABLED=1; uv run --locked python -c "import io, json; from loguru import logger; logger.remove(); b=io.StringIO(); logger.add(b, serialize=True, format='{message}'); logger.info('x'); r=json.loads(b.getvalue())['record']; print(sorted(r))"
@@ -179,7 +193,7 @@ $env:PYTHON_DOTENV_DISABLED=1; uv run --locked python -c "import io, json; from 
 ['elapsed', 'exception', 'extra', 'file', 'function', 'level', 'line', 'message', 'module', 'name', 'process', 'thread', 'time']
 ```
 
-The text log format has no module field: `"{extra[timestamp_iso]} | {level:<8} | {extra[event]} | " …` ([format](../../src/logging_utils.py#L161)). Moving a module therefore changes `application.jsonl` and `database/database_events.jsonl`, but not `application.log` (question Q4).
+The text log format has no module field: `"{extra[timestamp_iso]} | {level:<8} | {extra[event]} | " …` ([format](../../src/shared/logging_utils.py#L167)). Moving a module therefore changes `application.jsonl` and `database/database_events.jsonl`, but not `application.log` (question Q4).
 
 ## F137 · VERIFIED · Old import paths already have a safety test
 
@@ -191,7 +205,7 @@ legacy = getattr(importlib.import_module("src.web.pages." + filename), name)
 assert legacy is getattr(pages, name) is getattr(legacy_pages, name) is getattr(browser, name)
 ```
 
-Every phase below extends this pattern. A new test is added for each old path, and the existing test stays as it is. [Contract test](../../tests/contract/test_import_initialization.py#L91)
+Every phase below extends this pattern. A new test is added for each old path, and the existing test stays as it is. Contract test (`tests/contract/test_import_initialization.py:91`, retired in R10; see the [R10 Test mapping](../activities/2026-12-08-structure-r10-cleanup.md#test-mapping))
 
 ## F138 · CONTRADICTED · The earlier “How to check” commands do not run
 
@@ -224,13 +238,13 @@ Every phase follows the [per-move checklist](#per-move-checklist), runs on its o
 
 | Phase | Work and documentation | Done when | How to undo |
 | --- | --- | --- | --- |
-| **R0 · Agree on names and the map** | Answer Q1–Q4. Write a glossary of domain terms (`NIK`, `KUOTA`, page titles) in `shared/`’s README, plus a one-page “where to look” guide for *today’s* layout. Documentation only. | A new reader can find a button, a skip decision, a confirmed result, a database write and the final report file using only the guide. Every link opens the named symbol. | Edit the docs. |
+| **R0 · Agree on names and the map** | Answer Q1–Q4. Write a glossary of domain terms (customer number, `KUOTA`, page titles) in `shared/`’s README, plus a one-page “where to look” guide for *today’s* layout. Documentation only. | A new reader can find a button, a skip decision, a confirmed result, a database write and the final report file using only the guide. Every link opens the named symbol. | Edit the docs. |
 | **R1 · Add the safety rails** | Review allowed imports and list existing violations (Q14). Keep Ruff and mypy. Create the empty mypy strict list (Q9). Apply the test rule from Q13 to the agent rules. Record the golden master at the starting revision. No file moves. | The agreed gate passes. Phase review records any forbidden imports. Golden master recorded twice, with the two runs identical. | Revert the test and the `pyproject.toml` commit. |
 | **R2 · Move the shared helpers** | Move settings, logging, privacy and path helpers to `shared/`. Leave a re-export at each old path. | Gate and golden master pass. Old and new paths return the same object (new contract test). `application.log` is byte-identical. | Revert the move commit. |
 | **R3 · Make the puzzle service one folder** | Move `vision/`, `pipelines/slider/` and `puzzle_service.py` into `puzzle_solving/`. Keep the current OpenCV code, flags and NumPy types exactly as they are. The workflow keeps calling the same functions. | Gate and golden master pass. Puzzle tests pass with the same results. Saved puzzle diagnostics have the same names and bytes. | Revert the move commit. |
 | **R4 · Make the database service independent** | Move `infrastructure/database/` to `database/`. First remove the sync’s import of the reporter by passing the needed function in. That is a design change, so it gets its own commit and proof. | The database sync imports nothing from reporting. Database rows, receipts and recovery records match the golden master after success, failure and restart. | Revert each commit separately. |
 | **R5 · Make the report service one folder** | Move `web/reporter.py` and `infrastructure/reporting/` to `reporting/`. Keep the order stage → CSV → JSONL → queue database ([F124](#f124--verified--the-order-of-saving-a-result-matters)). | Report bytes, database rows and receipts match. Interrupting between the two files, between files and database, and after a commit gives the same state as before. | Revert the move commit. |
-| **R6 · Make the web page automation one folder** | Move the outcome models that page objects import to a neutral place (`shared/` or `business_workflow/outcomes`, decided in R0). Then move the browser session, pages, dialogs, puzzle capture and diagnostics to `web_automation/`. | `web_automation` imports no other service. Page and precheck tests pass. In the local dummy shop, the ready, skip and stop outcomes match the golden master. No new click, wait or retry. | Revert the move commits. Old paths keep working. |
+| **R6 · Make the web page automation one folder** | Move the outcome models that page objects import to a neutral place (`src/shared/`, Structure Q29). Then move the browser session, pages, dialogs, puzzle capture and diagnostics to `web_automation/`. Keep slider interaction and success detection in `puzzle_solving/` (Q23). | `web_automation` imports no other service. Page and precheck tests pass. In the local dummy shop, the ready, skip and stop outcomes match the golden master. No new click, wait or retry. | Revert the move commits. Old paths keep working. |
 | **R7 · Make the business workflow one folder** | Move the customer loop, prechecks, account runner, session recovery and rate limiting to `business_workflow/`. Add `service_interfaces.py` with typing Protocols that describe what the workflow uses from the other services. They are descriptions only, and no call changes. | Golden master covers ordinary sale, optional onboarding, skip, stock stop and unknown confirmation. The ordered outcomes, attempts and quota changes match. An uncertain result never causes a second sale attempt. | Revert the move commit. Never replay a sale to test rollback. |
 | **R8 · Split the largest modules** | One module per iteration, starting with `dashboard_page.py` (F132). Split by job (for example one module per dashboard area), with no logic change. | Same as the phase that moved the module. Each new module has a docstring and joins the strict list. | Revert that one split. |
 | **R9 · Prepare the read-only API boundary** | After Q7: one operation, “read a finished run’s totals”, as a plain Python function in `api/` with a typed response model. It reuses the existing report readers. No server and no new dependency. Document the fields, missing-run and partial-run behavior and the privacy rule. | Dummy examples match existing summary counts, handle missing and partial runs, and show only approved fields. CLI output and golden files are unchanged. | Delete `api/`. Nothing else uses it. |
@@ -317,6 +331,7 @@ The `0` on the second line means no file under `src/` or `main.py` changed since
 ## Open items
 
 - Q13–Q14 gate Phase R1. Q15 gates Phase R10. Phase R0 has no open question.
-- `ruff format --check .` already fails on two Python blocks in older Markdown docs, so gate step 1 fails for every commit until Modernization Q11 is answered ([F160](../activities/2026-11-26-structure-r0-glossary-and-code-map.md#f160--verified--ruff-format-already-fails-on-two-python-blocks-in-older-docs)).
+- `ruff format --check .` already fails on two Python blocks in older Markdown docs, so gate step 1 fails for every commit until Modernization Q11 is answered ([F160](../activities/2026-11-26-structure-r0-glossary-and-code-map.md#f160--verified--ruff-format-already-fails-on-two-python-blocks-in-older-docs)). Resolved in R1 ([F164](../activities/2026-11-26-structure-r1-safety-rails.md#f164--verified--ruff-no-longer-checks-the-docs-folder)).
+- Q16–Q18 came out of R1. All three were answered on 2026-11-26 and applied in R2.
 - **UNVERIFIED:** whether any tool outside this checkout imports TaskBot modules (Q5). This can be checked by asking the owner and searching any scheduled tasks on the operator machine.
-- Record the import-boundary review in R1 (Q14).
+- Record the import-boundary review in R1 (Q14). Done: five forbidden import lines ([F167](../activities/2026-11-26-structure-r1-safety-rails.md#f167--verified--five-import-lines-cross-a-forbidden-boundary-today)).

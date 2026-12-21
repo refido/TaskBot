@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.infrastructure.database import operator_store
+from src.database.operator_quota_store import operator_store
 
 
 @pytest.mark.parametrize(

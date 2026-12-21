@@ -8,9 +8,86 @@ from types import SimpleNamespace
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from src.infrastructure.browser.page_objects import dashboard_page as module
+from src.web_automation.pages import dashboard_customer_data_prompts
+from src.web_automation.pages import dashboard_page as module
+
+
+@pytest.mark.parametrize(
+    "scenario", ["absent", "continued", "initial-close", "delayed-close"]
+)
+def test_browser_nib_resolves_only_the_live_exact_reminder(
+    synthetic_page: Page, scenario: str
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <section hidden>
+          <div class="mantine-Text-root">Segera Lengkapi NIB</div>
+          <button id="stale">Tutup</button>
+        </section>
+        <section id="customer-data" role="dialog">
+          <div class="mantine-Text-root">Perbarui Data Pelanggan</div>
+          <button id="unrelated-continue">NANTI SAJA, LANJUT PENJUALAN</button>
+          <button id="unrelated-close">Tutup</button>
+        </section>
+        <section id="inexact">
+          <div class="mantine-Text-root">Segera Lengkapi NIB Lama</div>
+          <button id="inexact-close">Tutup</button>
+        </section>
+        <section id="nib">
+          <div class="mantine-Text-root">Segera Lengkapi NIB</div>
+          <button id="continue-inexact">NANTI SAJA, LANJUT PENJUALAN LAMA</button>
+          <button id="continue">NANTI SAJA, LANJUT PENJUALAN</button>
+          <button id="close" hidden>Tutup</button>
+        </section>
+        """
+    )
+    page.evaluate(
+        """scenario => {
+            const modal = document.querySelector('#nib');
+            const next = document.querySelector('#continue');
+            const close = document.querySelector('#close');
+            window.actions = [];
+            document.addEventListener('click', event => {
+                window.actions.push(event.target.id);
+            });
+            if (scenario === 'absent') modal.remove();
+            if (scenario === 'initial-close') {
+                next.hidden = true;
+                close.hidden = false;
+            }
+            next.onclick = () => {
+                setTimeout(() => {
+                    if (scenario === 'continued') {
+                        modal.remove();
+                    } else {
+                        next.remove();
+                        close.hidden = false;
+                    }
+                }, 350);
+            };
+            close.onclick = () => modal.remove();
+        }""",
+        scenario,
+    )
+
+    expected = {
+        "absent": ("not_present", []),
+        "continued": ("continued", ["continue"]),
+        "initial-close": ("close", ["close"]),
+        "delayed-close": ("close", ["continue", "close"]),
+    }
+    outcome, clicks = expected[scenario]
+    assert (
+        module.Dashboard(page).attempt_continue_perbarui_data_nib_pelanggan() == outcome
+    )
+    assert page.evaluate("window.actions") == clicks
+    assert page.locator("#nib").count() == 0
+    assert page.locator("#customer-data").is_visible()
+    assert page.locator("#inexact").is_visible()
 
 
 @pytest.fixture
@@ -103,8 +180,12 @@ def nib_case(monkeypatch):
     dashboard._debug_poll_interaction_states = lambda label: case.events.append(
         ("poll", label)
     )
-    monkeypatch.setattr(module, "expect", lambda locator: locator)
-    monkeypatch.setattr(module, "log_print", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        dashboard_customer_data_prompts, "expect", lambda locator: locator
+    )
+    monkeypatch.setattr(
+        dashboard_customer_data_prompts, "log_print", lambda *_args, **_kwargs: None
+    )
     case.dashboard = dashboard
     return case
 

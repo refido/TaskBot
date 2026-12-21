@@ -3,8 +3,8 @@ from unittest.mock import Mock
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from src.infrastructure.browser.page_objects.dashboard_page import Dashboard
-from src.web.session_state import SessionExpiredError
+from src.web_automation.browser_session.session_state import SessionExpiredError
+from src.web_automation.pages.dashboard_page import Dashboard
 
 
 def mismatch_html(buttons):

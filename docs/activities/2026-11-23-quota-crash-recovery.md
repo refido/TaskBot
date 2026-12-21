@@ -1,10 +1,10 @@
 # Recover quota after TaskBot or the machine stops
 
-A confirmed sale now survives an interrupted TaskBot process when its recovery disk survives. TaskBot saves the work locally, sends the quota update to PostgreSQL, and removes the local entry only after PostgreSQL commits. An ID saved with the database update prevents a second increment if the acknowledgement was interrupted. The recovery command only works with the journal and the database. [Local delivery](../../src/infrastructure/database/quota_journal.py#L158) · [PostgreSQL receipt](../../src/infrastructure/database/operator_store.py#L733)
+A confirmed sale now survives an interrupted TaskBot process when its recovery disk survives. TaskBot saves the work locally, sends the quota update to PostgreSQL, and removes the local entry only after PostgreSQL commits. An ID saved with the database update prevents a second increment if the acknowledgement was interrupted. The recovery command only works with the journal and the database. [Local delivery](../../src/database/quota_delivery/quota_journal.py) · [PostgreSQL receipt](../../src/database/operator_quota_store/operator_store.py)
 
 ## What to do after an interruption
 
-Revised on 2026-11-26 after the first real recovery. The earlier steps ran `drain` before the receipt check, which always fails while an item needs one. This guide describes the tool exactly as it behaves today. [Why it changed, F147–F151](2026-11-26-quota-recovery-tool-findings.md)
+Revised for Phase QR. [Why it changed, F147–F151](2026-11-26-quota-recovery-tool-findings.md) · [Phase QR command changes](2026-12-02-phase-qr-recovery-command.md)
 
 ### The recovery at a glance (5W1H)
 
@@ -19,7 +19,7 @@ Revised on 2026-11-26 after the first real recovery. The earlier steps ran `drai
 
 Replace `operator_01` with the operator ID from the error log (`operator_id=…`). Every command starts with `uv run python -m src.infrastructure.database.recover_quota <operator>`.
 
-- **`list`** — show what is outstanding. Reads `.env` and the journal. It doesn't connect to PostgreSQL and doesn't change any entry.
+- **`list`** — show what is outstanding. Reads the journal and looks up customer names and types in a read-only PostgreSQL transaction. Keep the output private because it shows full customer numbers.
 
   ```powershell
   uv run python -m src.infrastructure.database.recover_quota operator_01 list
@@ -47,22 +47,22 @@ Replace `operator_01` with the operator ID from the error log (`operator_id=…`
 
 ### Step 1 · `list`: see what is outstanding
 
-- **What.** One line per entry: event ID, status, the last four digits of the customer number (NIK), and a time. Nothing printed means nothing is outstanding for that operator.
+- **What.** One line per entry shows the event ID, status, full customer number, name, type, source run's report path, and labelled start and finish times. A missing time, a missing customer field, or a failed customer lookup is shown as `unavailable`. An empty list means nothing is outstanding for the operator.
 - **Why.** The status says which command settles the entry.
 
-  | Status in `list` | Meaning | The time shown is | Settle it with |
-  | --- | --- | --- | --- |
-  | **needs receipt check** | TaskBot started this customer and has no answer from the shop. | when TaskBot **started** the customer | Step 2, then `confirmed` or `no-sale` |
-  | **confirmed** | The shop confirmed the sale before TaskBot stopped. | when the sale finished | `drain` |
-  | **pending delivery** | The final result was saved but not yet sent to PostgreSQL. | when the sale finished | `drain` |
+  | Status in `list` | Meaning | Settle it with |
+  | --- | --- | --- |
+  | **needs receipt check** | TaskBot started this customer and has no answer from the shop. | Step 2, then `confirmed` or `no-sale` |
+  | **confirmed** | The shop confirmed the sale before TaskBot stopped. | `drain` |
+  | **pending delivery** | The journal is waiting for PostgreSQL delivery or acknowledgement. | `drain` |
 
-- **Who / When / Where.** Before any other recovery command, for each operator separately. Each operator has its own journal, so an event ID from operator 2 is unknown to operator 1.
-- **How.** Run `list`. Write down the event ID, the four digits and the time. There is at most one **needs receipt check** item per operator.
+- **Who / When / Where.** Run this first for each operator in the interruption log. Each operator has a separate journal.
+- **How.** Use the event ID and start time to check the sale. There is at most one **needs receipt check** item per operator.
 
 ### Step 2 · Check the shop's receipt history
 
 - **What / Why.** Find out whether the shop actually sold to that customer. This is the only proof of the outcome; TaskBot's files and the database can't show it.
-- **How.** In the shop, open that operator's receipt history. Look for the customer whose number ends in the four digits from `list`, at or shortly after the start time. Note the time on the receipt, with its time zone.
+- **How.** In Rekap Penjualan, open that operator's receipt history and match the full customer number, outcome and approximate time to the attempt. Use the run's `items.jsonl` as a quick reference when available. Note the shop receipt time with its time zone.
 - **If you can't tell yet,** leave the item open and run nothing. TaskBot will keep refusing to start that operator, which is safer than a wrong answer.
 
 ### Step 3a · `confirmed`: the receipt shows a sale
@@ -77,8 +77,9 @@ Replace `operator_01` with the operator ID from the error log (`operator_id=…`
   uv run python -m src.infrastructure.database.recover_quota operator_01 confirmed EVENT_ID RECEIPT_TIME
   ```
 
-  Success ends with `Quota recovery complete.`. Run `list` again; it should print nothing.
-- **Take care.** There is no undo. The tool checks only that the time has a time zone, not that it is close to the start time. A wrong time stays in the database, and a sale that didn't happen uses one unit of quota. [F149](2026-11-26-quota-recovery-tool-findings.md#f149--verified--confirmed-accepts-any-receipt-time-that-has-a-time-zone)
+  Run this in an interactive terminal. Check the masked customer number and receipt time at the prompt, then enter `y` or `yes` only if they match. Enter alone declines. The command refuses a time before the attempt started or in the future. Success ends with `Quota recovery complete.`. Run `list` again to check for outstanding entries.
+
+- **Take care.** There is no undo. Confirming a sale that did not happen uses one unit of quota. If the receipt time is refused, leave the event open. If it has no valid start time, leave it open and review it with the owner. Never use `no-sale` to clear an event without a valid start time or a sold item.
 
 ### Step 3b · `no-sale`: the shop shows no sale
 
@@ -97,14 +98,14 @@ Replace `operator_01` with the operator ID from the error log (`operator_id=…`
 
 - **What.** Sends **confirmed** and **pending delivery** items to PostgreSQL, oldest first. Each local entry is removed only after PostgreSQL commits it. Sending the same item twice leaves the quota unchanged.
 - **Why.** Usually TaskBot did save the outcome, but the database was unreachable or the process stopped before sending it.
-- **When.** When `list` shows only **confirmed** or **pending delivery** items. An ordinary `uv run main.py` does the same delivery at startup, but then leaves that operator's new work unstarted for that run (`execution_status=not_started`).
+- **When.** When `list` shows **confirmed** or **pending delivery** items, including when a separate receipt check remains. An ordinary `uv run main.py` does the same delivery at startup and leaves that operator's new work unstarted for that run (`execution_status=not_started`).
 - **How.**
 
   ```powershell
   uv run python -m src.infrastructure.database.recover_quota operator_01 drain
   ```
 
-- **If a needs receipt check item remains,** `drain` delivers the other items and then stops with `RuntimeError: Quota event … has no recorded outcome`. That is expected and changes nothing for that item. Go back to Step 2. [F147](2026-11-26-quota-recovery-tool-findings.md#f147--verified--drain-always-fails-while-an-item-still-needs-a-receipt-check)
+- **If a needs receipt check item remains,** `drain` delivers the other items and exits with code 3. It names the open event and prints the `confirmed` and `no-sale` commands. Go back to Step 2 before choosing one.
 
 ### Step 4 · Start TaskBot again
 
@@ -113,17 +114,16 @@ Replace `operator_01` with the operator ID from the error log (`operator_id=…`
 
 ### Messages and what they mean
 
-The tool shows errors as a Python traceback. Read the last line.
+- **0** — `Quota recovery complete.` means the operator's outstanding work is settled. An empty successful `list` confirms this.
+- **1** — An unexpected error prints a traceback. If delivery failed after confirming the sale, use `list` to check the pending outcome, then `drain` to retry delivery.
+- **2** — The command arguments are invalid. Use the shop's receipt time in ISO format with its time zone.
+- **3** — An event needs a receipt check. Follow Steps 2 and 3a or 3b using the printed event ID and operator.
+- **4** — The event cannot be settled under the selected operator. Use the operator named in the message, `drain` if the outcome is already recorded locally, or consult the interruption log if the event is missing or unverified. A matching database receipt proves delivery. A cleared `no-sale` event leaves no receipt or journal entry to look up later.
+- **5** — The selected operator's journal is locked or unavailable. Wait for TaskBot or the other recovery command to finish and retry.
+- **6** — The receipt time falls outside the attempt window, or the journal has no valid attempt start. Leave the event open while you check the records.
+- **7** — Confirmation was declined or the command had no interactive terminal. The event remains open.
 
-| Last line of the output | Meaning | What to do |
-| --- | --- | --- |
-| `Quota recovery complete.` | Everything for this operator is settled. | Step 4 |
-| `RuntimeError: Quota event … has no recorded outcome. …` | An item still needs a receipt check. Nothing else is wrong. | Steps 2 and 3a or 3b |
-| `ValueError: Unknown or already resolved quota event` | The event ID isn't open in **this operator's** journal: it belongs to another operator, it was mistyped, or it is already settled. Nothing was changed. | Run `list` for this operator. Use the operator ID from the error log that names this event. |
-| `RuntimeError: Quota journal is locked or unavailable for this operator` | TaskBot (or another recovery) is using this operator's journal. | Wait until it finishes, then try again. |
-| `… error: argument receipt_time: The receipt time must include its time zone` | `RECEIPT_TIME` has no `+07:00` (or other zone). This one is a short message, not a traceback. | Add the time zone from the receipt. |
-
-Sources: [Recovery command](../../src/infrastructure/database/recover_quota.py#L23) · [Journal](../../src/infrastructure/database/quota_journal.py#L33) · [Startup handling](../../src/application/services/account_runner.py#L57)
+[Recovery command](../../src/database/quota_delivery/recover_quota.py) · [Journal](../../src/database/quota_delivery/quota_journal.py) · [Command output and evidence](2026-12-02-phase-qr-recovery-command.md)
 
 ## F92 · VERIFIED · Where the record lives
 

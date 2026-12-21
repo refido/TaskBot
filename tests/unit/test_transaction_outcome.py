@@ -2,9 +2,85 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from playwright.sync_api import Page
 
-from src.application.models.transaction_outcome import TransactionOutcome
-from src.infrastructure.browser.page_objects import cek_penjualan_page as module
+from src.shared.transaction_outcome import TransactionOutcome
+from src.web_automation.pages import sales_check_page as module
+
+
+def test_browser_sale_confirmation_requires_visible_return_home(
+    synthetic_page: Page,
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <div id="captcha" hidden>Cocokan Gambar</div>
+        <button id="process" onclick="window.actions.push('submit')">PROSES PENJUALAN</button>
+        <button id="return" hidden onclick="window.actions.push('home')">
+          KEMBALI KE HALAMAN UTAMA
+        </button>
+        <script>window.actions = [];</script>
+        """
+    )
+    sale = module.CekPenjualan(page)
+    assert sale.wait_for_transaction_outcome(timeout_ms=150) == TransactionOutcome(
+        "unknown", "confirmation_timeout"
+    )
+    page.evaluate(
+        "setTimeout(() => document.querySelector('#return').hidden = false, 225)"
+    )
+    outcome = sale.wait_for_transaction_outcome(timeout_ms=2000)
+    assert outcome == TransactionOutcome(
+        "completed", evidence="KEMBALI KE HALAMAN UTAMA"
+    )
+    assert outcome.success_confirmed
+    assert page.evaluate("window.actions") == []
+
+
+@pytest.mark.parametrize(
+    ("markup", "reason", "evidence"),
+    [
+        pytest.param(
+            "<span>Tidak dapat transaksi karena stok tabung kosong</span>",
+            "zero_stock",
+            "Tidak dapat transaksi karena stok tabung kosong",
+            id="inline-stock",
+        ),
+        pytest.param(
+            '<div class="mantine-Text-root">'
+            "Tidak dapat transaksi karena telah melebihi batas kewajaran pembelian LPG 3 kg bulan ini."
+            "</div>",
+            "max_kuota",
+            "Tidak dapat transaksi karena telah melebihi batas kewajaran pembelian LPG 3 kg bulan ini.",
+            id="inline-quota",
+        ),
+        pytest.param(
+            '<section role="dialog"><h2>Stok Tabung Kosong</h2></section>',
+            "zero_stock",
+            "Stok Tabung Kosong",
+            id="stock-dialog",
+        ),
+    ],
+)
+def test_browser_sale_blocker_takes_precedence_over_visible_stale_success(
+    synthetic_page: Page, markup: str, reason: str, evidence: str
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        f"""
+        <button onclick="window.actions.push('home')">KEMBALI KE HALAMAN UTAMA</button>
+        <button onclick="window.actions.push('submit')">PROSES PENJUALAN</button>
+        <div hidden><span>Tidak dapat transaksi karena stok tabung kosong</span></div>
+        {markup}
+        <script>window.actions = [];</script>
+        """
+    )
+
+    outcome = module.CekPenjualan(page).wait_for_transaction_outcome(timeout_ms=300)
+    assert outcome == TransactionOutcome("blocked", reason, evidence)
+    assert not outcome.success_confirmed
+    assert page.evaluate("window.actions") == []
+
 
 MESSAGE = (
     "Terlalu banyak permintaan\n"

@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T12:59:16.183+00:00",
+  "title": "Design System: TaskBot GUI",
+  "extensions": {
+    "colorMeta": {
+      "primary": { "role": "primary", "displayName": "Legion Slate-Teal", "canonical": "#3B6474", "tonalRamp": ["#14232A", "#1F3640", "#2B4A57", "#3B6474", "#5A8292", "#82A4B1", "#B4CAD2", "#E3ECEF"] },
+      "pane": { "role": "neutral", "displayName": "Pane Grey", "canonical": "#F3F4F6", "tonalRamp": ["#131B24", "#1F2B37", "#2E3B48", "#5B6670", "#8A949C", "#C9CED3", "#E3E5E8", "#F3F4F6"] },
+      "card": { "role": "neutral", "displayName": "Card White", "canonical": "#FFFFFF" },
+      "text": { "role": "neutral", "displayName": "Ink", "canonical": "#1C2329" },
+      "good": { "role": "status", "displayName": "Healthy Green", "canonical": "#127546" },
+      "warning": { "role": "status", "displayName": "Stale Amber", "canonical": "#9A5C00" },
+      "failed": { "role": "status", "displayName": "Failure Red", "canonical": "#B8363F" },
+      "banner-warning": { "role": "status", "displayName": "Notice Yellow", "canonical": "#FFF4CE" }
+    },
+    "typographyMeta": {
+      "page-title": { "displayName": "Page title", "purpose": "One per page; section headings use the same face at 20px/600." },
+      "card-title": { "displayName": "Card title", "purpose": "Metric card and focused-card titles." },
+      "row-title": { "displayName": "Row title", "purpose": "Setting card labels, navigation labels, table headers." },
+      "body": { "displayName": "Body", "purpose": "Sentences, values and table cells." },
+      "label": { "displayName": "Label", "purpose": "Metric names, descriptions, hints, timestamps." },
+      "mono": { "displayName": "Mono", "purpose": "Run IDs, table counts, key-like values." }
+    },
+    "shadows": [
+      { "name": "float", "value": "0 4px 16px rgba(0,0,0,0.12)", "purpose": "Menus, dropdown lists and tooltips." },
+      { "name": "modal", "value": "0 12px 40px rgba(0,0,0,0.22)", "purpose": "Confirmation dialogs, with a 40% black scrim." }
+    ],
+    "motion": [
+      { "name": "state", "value": "120ms ease-out", "purpose": "Hover and press fills." },
+      { "name": "toggle", "value": "160ms ease-out", "purpose": "Toggle knob and sidebar collapse; off when animations are off." }
+    ],
+    "breakpoints": [
+      { "name": "navigation-rail", "value": "800px window width" },
+      { "name": "metric-two-columns", "value": "560px pane width" },
+      { "name": "metric-four-columns", "value": "1170px pane width" },
+      { "name": "dashboard-lists", "value": "780px pane width" },
+      { "name": "settings-two-columns", "value": "920px pane width" },
+      { "name": "run-details", "value": "1150px pane width" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one action the owner came for in a card or dialog.",
+      "html": "<button class=\"ds-btn-primary\">Queue run</button>",
+      "css": ".ds-btn-primary { background: #3B6474; color: #fff; border: none; border-radius: 6px; height: 36px; padding: 0 20px; font: 500 14px 'Segoe UI', sans-serif; transition: background 120ms ease-out; } .ds-btn-primary:hover { background: #335766; } .ds-btn-primary:active { background: #2B4A57; } .ds-btn-primary:focus-visible { outline: 2px solid #3B6474; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Every other action.",
+      "html": "<button class=\"ds-btn-secondary\">Refresh</button>",
+      "css": ".ds-btn-secondary { background: #fff; color: #1C2329; border: 1px solid #E3E5E8; border-radius: 6px; height: 36px; padding: 0 16px; font: 400 14px 'Segoe UI', sans-serif; transition: background 120ms ease-out; } .ds-btn-secondary:hover { background: #F3F4F6; } .ds-btn-secondary:focus-visible { outline: 2px solid #3B6474; outline-offset: 2px; }"
+    },
+    {
+      "name": "Sidebar",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Labelled navigation with line icons, a selected marker and a menu button for the icon rail.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item ds-sel\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"9\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"5\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"9\"/><rect x=\"3\" y=\"16\" width=\"7\" height=\"5\"/></svg>Dashboard</a><a class=\"ds-nav-item\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2\"/></svg>Operators<span class=\"ds-chev\">&#8250;</span></a><hr class=\"ds-nav-sep\"><a class=\"ds-nav-item\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 2v3M12 19v3M2 12h3M19 12h3\"/></svg>Settings</a></nav>",
+      "css": ".ds-nav { width: 208px; background: #FAFAFB; padding: 8px; font: 400 14px 'Segoe UI', sans-serif; } .ds-nav-item { position: relative; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 6px; color: #1C2329; text-decoration: none; } .ds-nav-item:hover { background: #E8E9EC; } .ds-nav-item.ds-sel { background: #E3ECEF; } .ds-nav-item.ds-sel::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: #3B6474; } .ds-nav-item:focus-visible { outline: 2px solid #3B6474; outline-offset: 2px; } .ds-chev { margin-left: auto; color: #8A949C; } .ds-nav-sep { border: 0; border-top: 1px solid #E8E9EC; margin: 8px 4px; }"
+    },
+    {
+      "name": "Setting Card",
+      "kind": "card",
+      "refersTo": "setting-card",
+      "description": "Icon and label left, one control right.",
+      "html": "<div class=\"ds-setting\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M3 6h18M3 12h18M3 18h18\"/></svg><div class=\"ds-setting-text\"><div class=\"ds-setting-title\">Database queue</div><div class=\"ds-setting-desc\">Runs select customers from the database.</div></div><button class=\"ds-toggle\" role=\"switch\" aria-checked=\"true\" aria-label=\"Database queue\"></button></div>",
+      "css": ".ds-setting { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 12px 20px; background: #fff; border: 1px solid #E3E5E8; border-radius: 8px; font-family: 'Segoe UI', sans-serif; color: #1C2329; } .ds-setting-text { flex: 1; } .ds-setting-title { font: 500 14px 'Segoe UI', sans-serif; } .ds-setting-desc { font: 400 12.5px 'Segoe UI', sans-serif; color: #5B6670; margin-top: 2px; } .ds-toggle { width: 40px; height: 20px; border-radius: 999px; border: none; background: #3B6474; position: relative; cursor: pointer; } .ds-toggle::after { content: ''; position: absolute; right: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; } .ds-toggle[aria-checked='false'] { background: #C9CED3; } .ds-toggle[aria-checked='false']::after { right: auto; left: 3px; } .ds-toggle:focus-visible { outline: 2px solid #3B6474; outline-offset: 2px; }"
+    },
+    {
+      "name": "Metric Card",
+      "kind": "card",
+      "refersTo": "metric-card",
+      "description": "Label-value rows with thin meters where a denominator is known.",
+      "html": "<div class=\"ds-metric\"><div class=\"ds-metric-head\"><span class=\"ds-metric-title\">Operator 1</span><span class=\"ds-metric-sub\">Today, WIB</span></div><div class=\"ds-metric-row\"><span>Sold</span><span class=\"ds-val\">64 / 100</span><span class=\"ds-meter\"><i style=\"width:64%\"></i></span></div><div class=\"ds-metric-row\"><span>Unverified</span><span class=\"ds-val\">&#8211;</span><span class=\"ds-meter\"></span></div><div class=\"ds-metric-row\"><span>Worker</span><span class=\"ds-status\"><b></b>Healthy</span></div></div>",
+      "css": ".ds-metric { width: 300px; padding: 16px 20px; background: #fff; border: 1px solid #E3E5E8; border-radius: 8px; font: 400 13px 'Segoe UI', sans-serif; color: #5B6670; } .ds-metric-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; } .ds-metric-title { font: 600 16px 'Segoe UI', sans-serif; color: #1C2329; } .ds-metric-sub { font-size: 12.5px; } .ds-metric-row { display: flex; align-items: center; gap: 8px; height: 26px; } .ds-metric-row > span:first-child { flex: 1; } .ds-val { font: 400 13px 'Cascadia Mono', Consolas, monospace; color: #1C2329; } .ds-meter { width: 48px; height: 6px; border-radius: 3px; background: #E3E6E9; overflow: hidden; } .ds-meter i { display: block; height: 100%; background: #3B6474; } .ds-status { display: flex; align-items: center; gap: 6px; color: #1C2329; } .ds-status b { width: 8px; height: 8px; border-radius: 50%; background: #127546; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Single-line field with focus and error states.",
+      "html": "<input class=\"ds-input\" placeholder=\"http://127.0.0.1:8765\">",
+      "css": ".ds-input { height: 34px; padding: 0 10px; border: 1px solid #E3E5E8; border-radius: 6px; background: #fff; color: #1C2329; font: 400 14px 'Segoe UI', sans-serif; } .ds-input::placeholder { color: #8A949C; } .ds-input:focus-visible { outline: 2px solid #3B6474; outline-offset: 2px; border-color: #3B6474; }"
+    },
+    {
+      "name": "Notice Banner",
+      "kind": "custom",
+      "refersTo": "banner-warning",
+      "description": "Full-width notice with icon, one sentence and at most one action.",
+      "html": "<div class=\"ds-banner\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#9A5C00\" stroke-width=\"2\"><path d=\"M12 3 2 21h20L12 3z\"/><path d=\"M12 10v5M12 18h.01\"/></svg><span>Backend is not running.</span><button class=\"ds-banner-act\">Start backend</button></div>",
+      "css": ".ds-banner { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 16px; background: #FFF4CE; color: #1C2329; font: 400 14px 'Segoe UI', sans-serif; } .ds-banner-act { margin-left: 12px; height: 28px; padding: 0 12px; border: 1px solid #E3E5E8; border-radius: 6px; background: #fff; font: inherit; cursor: pointer; } .ds-banner-act:focus-visible { outline: 2px solid #3B6474; outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Control Room",
+    "overview": "TaskBot GUI is the owner's control room for a machine that sells on their behalf. It should feel like a well-made Windows utility, in the family of ShareX 22.5 and Lenovo Legion Toolkit: a light grey pane, white cards with a hairline border, one calm slate-teal accent, line icons, and plain labels. Nothing decorates. Every pixel either reports a state the API returned or offers an action the owner confirms. The engineering reference is ytm-rs: one theme module, one widgets module, accessible names and focus rings, a translation catalog, and tooltips for truncated text.",
+    "keyCharacteristics": [
+      "Light grey pane, white cards, one slate-teal accent; full dark mode.",
+      "Labelled sidebar with line icons and a menu button, collapsible to an icon rail.",
+      "Setting cards: icon and label left, one control right.",
+      "Metric cards: label–value rows with thin meters where a denominator exists.",
+      "Status is always a dot plus words, never colour alone.",
+      "Indonesian and English with the same layout; nothing clips in either."
+    ],
+    "rules": [
+      { "name": "The One Accent Rule", "body": "Slate-teal is the only hue that means \"act here\" or \"selected\". Status colours never appear on buttons, and the accent never signals health.", "section": "colors" },
+      { "name": "The Words-With-Colour Rule", "body": "Every coloured dot, meter or banner carries a text label. A reader without colour vision loses nothing.", "section": "colors" },
+      { "name": "The Sentence-Case Rule", "body": "Labels and buttons use sentence case in both languages. No all-caps labels; terms copied from the shop keep the shop's own spelling.", "section": "typography" },
+      { "name": "The Flat-At-Rest Rule", "body": "If it does not float above other content, it has no shadow.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep every colour, radius, size and duration in one theme module as light/dark-aware functions, and every reusable widget in one widgets module (the ytm-rs split of theme.rs and ui/widgets.rs).",
+      "Do give every custom-painted widget an accessible role and name and a focus ring, and check it with Windows Narrator.",
+      "Do take every visible string from the translation catalog with English as the source and Indonesian beside it; test long text with a stretched pseudo-locale before calling a screen done.",
+      "Do show the full value in a tooltip whenever text is truncated.",
+      "Do keep transitions short (120–160ms, ease-out) and honour an animations-off preference.",
+      "Do pick text colour on any fill by WCAG contrast (at least 4.5:1 for body text, 3:1 for icons and large text).",
+      "Do follow the Windows light/dark setting when the theme is System."
+    ],
+    "donts": [
+      "Don't use colour as the only carrier of state; always add the word.",
+      "Don't add a second accent hue or use status colours on buttons.",
+      "Don't put a shadow on a resting card or use gradients, glass or blur.",
+      "Don't use filled red buttons; destructive actions are secondary buttons with red text behind a confirmation.",
+      "Don't show a zero where the API returned nothing; show an en dash and, where useful, why.",
+      "Don't hard-code a string, colour or size inside a page module."
+    ]
+  }
+}

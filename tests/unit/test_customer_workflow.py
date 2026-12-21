@@ -4,8 +4,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from nik_parser import load_region_mapping, parse_nik
-from src.application.models.customer_workflow import (
+from src.business_workflow.customer_transaction.transaction_prechecks import (
+    TransactionPrechecksService,
+)
+from src.shared.customer_workflow import (
     CustomerState,
     CustomerUpdateData,
     CustomerUpdateFailedError,
@@ -13,8 +15,8 @@ from src.application.models.customer_workflow import (
     PrecheckAction,
     UnexpectedCustomerStateError,
 )
-from src.application.services.transaction_prechecks import TransactionPrechecksService
-from src.web.session_state import SessionExpiredError
+from src.shared.nik_parser import load_region_mapping, parse_nik
+from src.web_automation.browser_session.session_state import SessionExpiredError
 
 
 class Component:
@@ -69,6 +71,7 @@ class Reporter:
 class Dashboard:
     def __init__(self) -> None:
         self.home_calls = 0
+        self.preserved_registration_limit = False
         self.entry = "unknown"
         self.modal = None
         self.customer_type_calls = 0
@@ -82,8 +85,9 @@ class Dashboard:
         self.registration_request_limit_close_calls = 0
         self.reset_calls: list[dict[str, object]] = []
 
-    def ensure_on_dashboard(self) -> None:
+    def ensure_on_dashboard(self, *, preserve_registration_limit: bool = False) -> None:
         self.home_calls += 1
+        self.preserved_registration_limit = preserve_registration_limit
 
     def get_visible_customer_entry(self):
         return self.entry
@@ -189,7 +193,7 @@ def build_live_service(*, login_page_detector=lambda *_args, **_kwargs: False):
 def test_direct_transaction_continues_without_optional_actions():
     service, components = build_service([CustomerState.TRANSACTION_READY])
     assert (
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
         is PrecheckAction.CONTINUE
     )
     assert all(component.calls == 0 for component in components)
@@ -210,7 +214,7 @@ def test_mismatch_proceeds_through_existing_state_resolution():
     service.dashboard.dismiss_nik_mismatch_modal = Mock()
 
     assert (
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
         is PrecheckAction.CONTINUE
     )
     service.dashboard.attempt_continue_nik_mismatch.assert_called_once_with()
@@ -239,14 +243,14 @@ def test_mismatch_fallback_records_one_skip_and_requests_recovery(close_error):
     service.dashboard.dismiss_nik_mismatch_modal = Mock(side_effect=error)
 
     assert (
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
         is PrecheckAction.SKIP_REQUIRES_RECOVERY
     )
     service.dashboard.attempt_continue_nik_mismatch.assert_called_once_with()
     service.dashboard.dismiss_nik_mismatch_modal.assert_called_once_with()
     assert service.reporter.skips == [
         (
-            "3573051108720003",
+            "3573051412869999",
             "start",
             "nik_mismatch",
             {
@@ -301,14 +305,14 @@ def test_close_only_warning_persists_skip_before_close_and_requests_recovery(
     dismiss = Mock(side_effect=close)
     setattr(service.dashboard, f"dismiss_{modal_name}_modal", dismiss)
     assert (
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
         is PrecheckAction.SKIP_REQUIRES_RECOVERY
     )
     dismiss.assert_called_once_with()
     service.dashboard.attempt_continue_nik_mismatch.assert_not_called()
     assert service.reporter.skips == [
         (
-            "3573051108720003",
+            "3573051412869999",
             "start",
             modal_name,
             {
@@ -348,7 +352,7 @@ def test_close_only_warning_interrupts_customer_update_transition(
     )
     setattr(service.dashboard, f"dismiss_{modal_name}_modal", Mock())
     assert (
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
         is PrecheckAction.SKIP_REQUIRES_RECOVERY
     )
     assert components[1].calls == 0
@@ -366,7 +370,7 @@ def test_mismatch_proceed_does_not_bypass_missing_downstream_state():
 
     service.dashboard.attempt_continue_nik_mismatch = proceed
     with pytest.raises(UnexpectedCustomerStateError):
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
     assert service.reporter.skips == []
 
 
@@ -379,7 +383,7 @@ def test_customer_type_and_consent_are_resolved_before_transaction():
         ]
     )
     assert (
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
         is PrecheckAction.CONTINUE
     )
     assert components[0].calls == 1
@@ -449,7 +453,7 @@ def test_requested_happy_customer_path_matrix(
 ):
     service, components = build_service(states)
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is expected_action
     assert components[0].calls == expected_consent_calls
@@ -467,19 +471,20 @@ def test_update_uses_parsed_region_and_birth_date_then_restarts_same_nik():
             CustomerState.UPDATE_SUCCESS,
         ]
     )
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
     customer = components[1].customers[0]
-    parsed = parse_nik("3573051108720003")
+    parsed = parse_nik("3573051412869999")
     assert action is PrecheckAction.RESTART_AFTER_UPDATE
     assert customer.nik == parsed.original_nik
     assert customer.city == parsed.kota_kabupaten
     assert (customer.birth_day, customer.birth_month, customer.birth_year) == (
-        11,
-        8,
-        1972,
+        14,
+        12,
+        1986,
     )
     assert [component.calls for component in components[1:]] == [1, 1, 1, 1]
     assert service.dashboard.home_calls == 1
+    assert service.dashboard.preserved_registration_limit
     assert service.limiter.update_actions == [
         "open_update_form",
         "submit_update_form",
@@ -571,7 +576,7 @@ def test_unexpected_data_preparation_failure_remains_an_error_without_update():
         CustomerUpdateFailedError,
         match="Customer update data could not be prepared",
     ):
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
 
     assert components[1].calls == 0
     assert service.limiter.update_actions == []
@@ -582,7 +587,7 @@ def test_second_update_request_is_a_bounded_failure_without_second_mutation():
     service, components = build_service([CustomerState.UPDATE_REQUIRED])
     with pytest.raises(CustomerUpdateLoopError):
         service.handle_pre_checks(
-            "3573051108720003", "start", allow_customer_update=False
+            "3573051412869999", "start", allow_customer_update=False
         )
     assert components[2].calls == 0
     assert service.limiter.update_actions == []
@@ -596,7 +601,7 @@ def test_repeated_consent_state_never_clicks_the_mutation_twice():
     service.CUSTOMER_STATE_POLL_INTERVAL_MS = 10
     service.resolve_customer_state = lambda **_kwargs: CustomerState.CONSENT
     with pytest.raises(UnexpectedCustomerStateError):
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
     assert components[0].calls == 1
 
 
@@ -628,7 +633,7 @@ def test_nib_reminder_continues_once_then_resolves_transaction():
 
     service.dashboard.on_nib_reminder = continue_to_transaction
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.CONTINUE
     assert service.dashboard.nib_reminder_calls == 1
@@ -651,7 +656,7 @@ def test_nib_unresolved_outcome_is_not_transaction_success(outcome):
     service.dashboard.attempt_continue_perbarui_data_nib_pelanggan = handler
 
     with pytest.raises(UnexpectedCustomerStateError):
-        service._handle_nib_reminder("3573051108720003", "start")
+        service._handle_nib_reminder("3573051412869999", "start")
 
     handler.assert_called_once_with()
     assert service.reporter.skips == []
@@ -664,7 +669,7 @@ def test_nib_not_present_allows_processing_without_reset_or_skip():
         return_value="not_present"
     )
 
-    assert service._handle_nib_reminder("3573051108720003", "start") is False
+    assert service._handle_nib_reminder("3573051412869999", "start") is False
     assert service.reporter.skips == []
     assert service.dashboard.reset_calls == []
     assert service.limiter.skip_calls == 0
@@ -684,13 +689,13 @@ def test_nib_close_records_skip_and_resets_without_closing_other_modal():
     service.dashboard.dismiss_perbarui_data_pelanggan_modal = Mock()
     service.reporter.skip_needs_update = Mock()
 
-    assert service.handle_pre_checks("3573051108720003", "start") is PrecheckAction.SKIP
+    assert service.handle_pre_checks("3573051412869999", "start") is PrecheckAction.SKIP
 
     service.dashboard.attempt_continue_perbarui_data_nib_pelanggan.assert_called_once_with()
     service.dashboard.dismiss_perbarui_data_pelanggan_modal.assert_not_called()
     assert len(service.dashboard.reset_calls) == 1
     service.reporter.skip_needs_update.assert_called_once_with(
-        "3573051108720003",
+        "3573051412869999",
         "start",
         url=service.page.url,
         reason=(
@@ -729,7 +734,7 @@ def test_nib_handler_exception_preserves_session_and_registration_handling(state
     )
 
     if state == "registration_limit":
-        assert service._handle_nib_reminder("3573051108720003", "start") is True
+        assert service._handle_nib_reminder("3573051412869999", "start") is True
         assert service.dashboard.registration_request_limit_close_calls == 1
         assert len(service.dashboard.reset_calls) == 1
         assert len(service.reporter.skips) == 1
@@ -740,7 +745,7 @@ def test_nib_handler_exception_preserves_session_and_registration_handling(state
             SessionExpiredError if state in {"session_error", "login"} else RuntimeError
         )
         with pytest.raises(expected) as caught:
-            service._handle_nib_reminder("3573051108720003", "start")
+            service._handle_nib_reminder("3573051412869999", "start")
         if state == "login":
             assert caught.value.__cause__ is error
         else:
@@ -808,7 +813,7 @@ def test_registration_request_limit_is_terminal_at_each_update_boundary(
     reason = service.dashboard.registration_request_limit_reason
     service.dashboard.modal = "registration_request_limited"
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.SKIP
     assert [component.calls for component in components[1:]] == expected_update_calls
@@ -817,7 +822,7 @@ def test_registration_request_limit_is_terminal_at_each_update_boundary(
     assert service.dashboard.registration_request_limit_close_calls == 1
     assert service.reporter.skips == [
         (
-            "3573051108720003",
+            "3573051412869999",
             "start",
             "registration_request_limited",
             {"url": service.page.url, "reason": reason},
@@ -835,7 +840,7 @@ def test_update_click_race_resolves_registration_limit_instead_of_update_error()
 
     components[1]._acted = reveal_limit_then_fail
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.SKIP
     assert components[1].calls == 1
@@ -856,7 +861,7 @@ def test_registration_limit_after_update_success_prevents_same_nik_restart():
         service.dashboard, "modal", "registration_request_limited"
     )
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.SKIP
     assert [component.calls for component in components[1:]] == [1, 0, 1, 1]
@@ -874,7 +879,7 @@ def test_session_expiry_beats_all_visible_customer_states():
 
     assert service.resolve_customer_state() is CustomerState.SESSION_EXPIRED
     with pytest.raises(SessionExpiredError):
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
     assert all(component.calls == 0 for component in components)
 
 
@@ -885,7 +890,7 @@ def test_stale_consent_does_not_mask_transaction_after_single_click():
         service.dashboard, "entry", "transaction_ready"
     )
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.CONTINUE
     assert components[0].calls == 1
@@ -898,7 +903,7 @@ def test_consent_can_transition_to_inline_transaction_blocker_without_unknown_st
         service.dashboard, "entry", "transaction_blocked"
     )
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.CONTINUE
     assert components[0].calls == 1
@@ -911,7 +916,7 @@ def test_live_customer_type_is_selected_once_then_state_is_resolved_again():
         service.dashboard, "entry", "transaction_ready"
     )
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.CONTINUE
     assert service.dashboard.customer_type_calls == 1
@@ -925,7 +930,7 @@ def test_delayed_optional_state_is_polled_then_resolved():
         service.dashboard, "entry", "transaction_ready"
     )
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.CONTINUE
     assert components[0].calls == 1
@@ -936,7 +941,7 @@ def test_confirmation_without_workflow_submit_is_never_clicked():
     service, components = build_service([CustomerState.UPDATE_CONFIRMATION])
 
     with pytest.raises(CustomerUpdateFailedError, match="Refusing to confirm"):
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
 
     assert components[3].calls == 0
 
@@ -947,7 +952,7 @@ def test_submit_transition_timeout_is_terminal_and_never_resubmits():
     service.CUSTOMER_STATE_POLL_INTERVAL_MS = 10
 
     with pytest.raises(CustomerUpdateFailedError, match="confirmation did not appear"):
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
 
     assert components[1].calls == 1
 
@@ -960,7 +965,7 @@ def test_confirmation_transition_timeout_is_terminal_and_never_reconfirms():
     service.CUSTOMER_STATE_POLL_INTERVAL_MS = 10
 
     with pytest.raises(CustomerUpdateFailedError, match="success did not appear"):
-        service.handle_pre_checks("3573051108720003", "start")
+        service.handle_pre_checks("3573051412869999", "start")
 
     assert components[1].calls == 1
     assert components[3].calls == 1
@@ -977,7 +982,7 @@ def test_transient_transaction_ready_cannot_bypass_confirmation_or_success():
         ]
     )
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.RESTART_AFTER_UPDATE
     assert components[1].calls == 1
@@ -990,7 +995,7 @@ def test_direct_update_form_on_same_nik_restart_cannot_submit_again():
 
     with pytest.raises(CustomerUpdateLoopError):
         service.handle_pre_checks(
-            "3573051108720003", "start", allow_customer_update=False
+            "3573051412869999", "start", allow_customer_update=False
         )
 
     assert components[1].calls == 0
@@ -1016,6 +1021,6 @@ def test_disappeared_terminal_blocker_is_resolved_again_instead_of_silent_skip(
     service._handle_under_17 = lambda *_args: False
     service._handle_precheck_modal = lambda *_args: False
 
-    action = service.handle_pre_checks("3573051108720003", "start")
+    action = service.handle_pre_checks("3573051412869999", "start")
 
     assert action is PrecheckAction.CONTINUE

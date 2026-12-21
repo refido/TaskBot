@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
-import src.infrastructure.browser.playwright_session as playwright_session_module
-from src.config import Config
+import src.web_automation.browser_session.playwright_session as playwright_session_module
+from src.shared.config import Config
 
 
 @pytest.mark.parametrize(
@@ -173,7 +173,7 @@ def test_startup_failure_releases_only_acquired_resources(
 def test_playwright_session_uses_configured_headless_mode(monkeypatch, headless: bool):
     monkeypatch.delenv("TASKBOT_INTERACTION_DEBUG", raising=False)
     monkeypatch.delenv("TASKBOT_INTERACTION_PAUSE", raising=False)
-    launch_values: list[bool] = []
+    launch_values: list[tuple[bool, dict[str, bool] | None]] = []
 
     class FakeBrowser:
         def new_context(self):
@@ -190,8 +190,10 @@ def test_playwright_session_uses_configured_headless_mode(monkeypatch, headless:
             return None
 
     class FakeFirefox:
-        def launch(self, *, headless: bool):
-            launch_values.append(headless)
+        def launch(
+            self, *, headless: bool, firefox_user_prefs: dict[str, bool] | None = None
+        ):
+            launch_values.append((headless, firefox_user_prefs))
             return FakeBrowser()
 
     class FakePlaywright:
@@ -216,7 +218,9 @@ def test_playwright_session_uses_configured_headless_mode(monkeypatch, headless:
     with session:
         assert session.require_page() is not None
 
-    assert launch_values == [headless]
+    # Only a visible browser needs to keep drawing while another window covers it.
+    covered = {"widget.windows.window_occlusion_tracking.enabled": False}
+    assert launch_values == [(headless, None if headless else covered)]
 
 
 @pytest.mark.parametrize(
@@ -338,6 +342,18 @@ def test_normal_exit_preserves_ownership_order_and_is_idempotent(
         case.session.require_page()
 
 
+def test_rekap_browser_context_blocks_service_workers_and_downloads(startup_case):
+    case = startup_case()
+    case.browser.new_context.side_effect = None
+    case.browser.new_context.return_value = case.context
+    with playwright_session_module.BrowserSession(
+        case.session.config, service_workers="block", accept_downloads=False
+    ):
+        case.browser.new_context.assert_called_once_with(
+            service_workers="block", accept_downloads=False
+        )
+
+
 def test_cleanup_before_startup_does_not_touch_unacquired_resources(startup_case):
     case = startup_case()
 
@@ -415,7 +431,7 @@ def _install_lifecycle_fakes(
             events.append(("browser.close",))
 
     class FakeFirefox:
-        def launch(self, *, headless: bool):
+        def launch(self, *, headless: bool, firefox_user_prefs: object = None):
             events.append(("firefox.launch", headless))
             return FakeBrowser()
 

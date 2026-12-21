@@ -9,10 +9,10 @@ from unittest.mock import Mock
 
 import pytest
 
-import src.web.reporter as reporting
-from src.infrastructure.reporting import analytics
-from src.infrastructure.reporting.meta_payload import build_metadata_payload
-from src.privacy import display_nik, nik_masking_enabled, set_nik_masking
+import src.reporting.transaction_report_coordinator as reporting
+from src.reporting.run_summaries import analytics
+from src.reporting.run_summaries.meta_payload import build_metadata_payload
+from src.shared.privacy import display_nik, nik_masking_enabled, set_nik_masking
 
 START = "2026-08-20T12:00:00+00:00"
 END = "2026-08-20T12:02:00+00:00"

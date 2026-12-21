@@ -1,7 +1,7 @@
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from src.infrastructure.browser.page_objects.dashboard_page import Dashboard
+from src.web_automation.pages.dashboard_page import Dashboard
 
 TITLE = "NIK pelanggan diblokir karena pelanggan terindikasi fraud"
 

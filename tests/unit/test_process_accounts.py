@@ -12,7 +12,7 @@ import pytest
 
 import main as taskbot_main
 
-use_case = importlib.import_module("src.application.use_cases.process_account")
+use_case = importlib.import_module("src.business_workflow.operator_run.process_account")
 
 
 def controlled_accounts(count, *, limit=None, failure=None, release_order=None):

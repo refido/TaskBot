@@ -2,14 +2,14 @@ import os
 
 import pytest
 
-from src.config import Config
-from src.infrastructure.config import environment
-from src.infrastructure.config.settings import AppSettings
-from src.infrastructure.database.operator_store import (
+from src.database.operator_quota_store.operator_store import (
     DatabaseConfig,
     OperatorDatabaseManager,
     OperatorTargets,
 )
+from src.shared import environment
+from src.shared.config import Config
+from src.shared.settings import AppSettings
 
 
 @pytest.fixture

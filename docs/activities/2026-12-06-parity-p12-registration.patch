@@ -1,0 +1,263 @@
+diff --git a/gui/src/app.rs b/gui/src/app.rs
+index c44cbb1..d158640 100644
+--- a/gui/src/app.rs
++++ b/gui/src/app.rs
+@@ -23,6 +23,7 @@ struct App {
+     start: Instant,
+     backend: crate::backend_view::Panel,
+     docs_probe: Option<crate::read_transport::docs::DocsProbe>,
++    standalone_probe: Option<crate::standalone_runs_transport::Probe>,
+     #[cfg(all(feature = "bench", windows))]
+     bench: crate::bench::Bench,
+ }
+@@ -78,6 +79,7 @@ pub fn run() -> eframe::Result {
+                 start,
+                 backend: crate::backend_view::Panel::new(&cc.egui_ctx),
+                 docs_probe: None,
++                standalone_probe: None,
+                 #[cfg(all(feature = "bench", windows))]
+                 bench: crate::bench::Bench::new(&origin),
+             }))
+@@ -175,6 +177,7 @@ impl eframe::App for App {
+         self.backend
+             .render(ctx, self.origin.as_ref().ok(), &self.controller);
+         self.poll_api_docs(ctx);
++        self.poll_standalone_probe(ctx);
+ 
+         // Render the model with scoped draft access.
+         let intents = view::render(
+@@ -269,6 +272,32 @@ impl App {
+         }
+     }
+ 
++    /// Ask once per unlock whether the backend has the standalone history route, so the tab
++    /// is drawn only when it does. The request runs on its own thread, outside the poll.
++    fn poll_standalone_probe(&mut self, ctx: &egui::Context) {
++        use crate::standalone_runs_transport::Probe;
++        if let Some(probe) = &self.standalone_probe
++            && let Some(answer) = probe.poll()
++        {
++            let session = probe.session();
++            self.standalone_probe = None;
++            self.controller.standalone_runs_probe_done(session, answer);
++        }
++        if self.standalone_probe.is_none()
++            && let Some(api) = self
++                .origin
++                .clone()
++                .ok()
++                .and_then(|origin| Api::from_origin(origin).ok())
++            && let Some((session, token)) = self.controller.standalone_runs_probe_wanted()
++        {
++            let context = ctx.clone();
++            self.standalone_probe = Some(Probe::start(api, token, session, move || {
++                context.request_repaint()
++            }));
++        }
++    }
++
+     /// Probe `/v1/docs` while Help is open, again after an origin change or "Check again".
+     fn poll_api_docs(&mut self, ctx: &egui::Context) {
+         use crate::read_transport::docs::{DocsAvailability, DocsProbe};
+diff --git a/gui/src/controller.rs b/gui/src/controller.rs
+index a468381..3868025 100644
+--- a/gui/src/controller.rs
++++ b/gui/src/controller.rs
+@@ -6,6 +6,7 @@ mod dedupe;
+ mod recovery;
+ mod run_queue;
+ mod search;
++mod standalone_runs;
+ pub(crate) use browse::valid_operator_id;
+ pub use browse::{BrowseIntent, Docs, LocalAction};
+ pub mod write_policy;
+@@ -43,6 +44,7 @@ pub enum Intent {
+     Search(crate::search::Action),
+     Dedupe(crate::dedupe::Action),
+     Recovery(crate::recovery::Action),
++    StandaloneRuns(crate::standalone_runs::Action),
+     Summary(crate::run_summary::Action),
+     RunQueue(crate::run_queue::Action),
+     UseSaved,
+@@ -176,6 +178,7 @@ impl Controller {
+                 self.reset_search();
+                 self.reset_dedupe(true);
+                 self.model.recovery = Default::default();
++                self.model.standalone_runs.leave();
+                 self.model.browse = crate::read::Browse::default();
+                 self.model.paste = PasteDraft::default();
+                 self.query_changed(true, clock);
+@@ -185,6 +188,7 @@ impl Controller {
+             Intent::Search(action) => self.search_action(action, clock),
+             Intent::Dedupe(action) => self.dedupe_action(action, clock),
+             Intent::Recovery(action) => self.recovery_action(action, clock),
++            Intent::StandaloneRuns(action) => self.standalone_runs_action(action, clock),
+             Intent::Summary(action) => {
+                 use crate::run_summary::{Action, Selection};
+                 if self.model.browse.run.is_none() {
+@@ -284,6 +288,7 @@ impl Controller {
+         self.reset_search();
+         self.reset_dedupe(false);
+         self.model.recovery = Default::default();
++        self.model.standalone_runs = Default::default();
+         self.close_editor();
+         self.queued_write = None;
+         self.retained_batch = None;
+@@ -358,6 +363,9 @@ impl Controller {
+         if let crate::read::Query::Recovery(query) = query {
+             self.model.recovery.loading = Some(query);
+         }
++        if matches!(query, crate::read::Query::StandaloneRuns(_)) {
++            self.model.standalone_runs.loading = true;
++        }
+         self.generation += 1;
+         self.in_flight = Some(self.generation);
+         if self.model.run_summary.selection.is_some() {
+@@ -400,6 +408,9 @@ impl Controller {
+         if self.model.page == Page::Recovery {
+             return crate::recovery::POLL_INTERVAL;
+         }
++        if self.standalone_runs_shown() {
++            return crate::standalone_runs::POLL_INTERVAL;
++        }
+         let active = |status| matches!(status, RunStatus::Queued | RunStatus::Running);
+         let active_runs = match self.model.read.as_ref() {
+             Some(crate::read::Data::Run(detail)) => active(detail.run.status),
+@@ -476,6 +487,10 @@ impl Controller {
+                     self.complete_recovery(*reply, clock);
+                     return;
+                 }
++                if let crate::read::Data::StandaloneRuns(reply) = *data {
++                    self.complete_standalone_runs(*reply, clock);
++                    return;
++                }
+                 if let crate::read::Data::Run(detail) = &mut *data {
+                     self.model
+                         .run_summary
+@@ -505,6 +520,10 @@ impl Controller {
+                     self.recovery_failed(problem, clock);
+                     return;
+                 }
++                if self.standalone_runs_shown() {
++                    self.standalone_runs_failed(problem, clock);
++                    return;
++                }
+                 if self.model.browse.run.is_some() {
+                     self.model.run_summary.stale = true;
+                     if self.model.run_summary.selection.is_some() {
+diff --git a/gui/src/controller/browse.rs b/gui/src/controller/browse.rs
+index a64831d..75507e7 100644
+--- a/gui/src/controller/browse.rs
++++ b/gui/src/controller/browse.rs
+@@ -144,6 +144,9 @@ impl Controller {
+             Page::CustomerSearch => Query::Search(Box::new(self.search_pending.clone()?)),
+             Page::Deduplication => Query::Dedupe(Box::new(self.dedupe_query()?)),
+             Page::Recovery => Query::Recovery(self.recovery_query()),
++            Page::Runs if self.standalone_runs_shown() => {
++                Query::StandaloneRuns(self.standalone_runs_query())
++            }
+             Page::Setup => Query::Setup,
+             Page::Settings => self
+                 .model
+diff --git a/gui/src/fixture.rs b/gui/src/fixture.rs
+index bc87d17..182de5a 100644
+--- a/gui/src/fixture.rs
++++ b/gui/src/fixture.rs
+@@ -4,6 +4,7 @@ mod dedupe;
+ mod recovery;
+ mod run_queue;
+ mod search;
++pub(crate) mod standalone_runs;
+ mod writes;
+ use writes::{
+     create_batch, create_operator, credentials, delete_batch, delete_operator, patch_operator,
+@@ -257,6 +258,11 @@ fn router(scenario: Scenario, now: DateTime<Utc>) -> Router {
+             "/v1/runs/{run_id}/summary/customers",
+             get(summary_customers),
+         )
++        .route("/v1/standalone-runs", get(standalone_runs::list))
++        .route(
++            "/v1/standalone-runs/{report_run_id}",
++            get(standalone_runs::detail),
++        )
+         .route("/v1/recovery/events", get(recovery::inventory))
+         .route("/v1/recovery/events/{event_id}", get(recovery::detail))
+         .route(
+diff --git a/gui/src/lib.rs b/gui/src/lib.rs
+index 14d0e22..97ae4a9 100644
+--- a/gui/src/lib.rs
++++ b/gui/src/lib.rs
+@@ -48,6 +48,11 @@ mod setup;
+ mod setup_tests;
+ mod setup_transport;
+ mod setup_view;
++mod standalone_runs;
++#[cfg(test)]
++mod standalone_runs_tests;
++mod standalone_runs_transport;
++mod standalone_runs_view;
+ mod storage;
+ #[cfg(any(test, feature = "fixture", all(feature = "bench", windows)))]
+ mod synthetic;
+diff --git a/gui/src/model.rs b/gui/src/model.rs
+index 80db606..c731dfb 100644
+--- a/gui/src/model.rs
++++ b/gui/src/model.rs
+@@ -240,6 +240,7 @@ pub struct Model {
+     pub run_summary: crate::run_summary::State,
+     pub search: crate::search::State,
+     pub recovery: crate::recovery::State,
++    pub standalone_runs: crate::standalone_runs::State,
+     pub dedupe: crate::dedupe::State,
+     pub read: Option<crate::read::Data>,
+     pub unlocked: bool,
+diff --git a/gui/src/read.rs b/gui/src/read.rs
+index 3325c80..3157e66 100644
+--- a/gui/src/read.rs
++++ b/gui/src/read.rs
+@@ -50,6 +50,7 @@ pub enum Query {
+     Search(Box<crate::search::Query>),
+     Dedupe(Box<crate::dedupe::Query>),
+     Recovery(crate::recovery::Query),
++    StandaloneRuns(crate::standalone_runs::Query),
+     Intake(Option<String>),
+     Setup,
+     Settings,
+@@ -100,6 +101,7 @@ pub enum Data {
+     Search(Box<crate::search::Reply>),
+     Dedupe(Box<crate::dedupe::Reply>),
+     Recovery(Box<crate::recovery::Reply>),
++    StandaloneRuns(Box<crate::standalone_runs::Reply>),
+     Intake(Intake),
+     Setup(crate::setup::Facts),
+     Settings(Settings),
+diff --git a/gui/src/read_transport.rs b/gui/src/read_transport.rs
+index 9a03d38..a1c5d21 100644
+--- a/gui/src/read_transport.rs
++++ b/gui/src/read_transport.rs
+@@ -27,6 +27,9 @@ pub async fn read(api: &Api, poll: &Poll) -> Result<Data, Problem> {
+         Query::Recovery(query) => Data::Recovery(Box::new(
+             crate::recovery_transport::read(api, token, *query).await?,
+         )),
++        Query::StandaloneRuns(query) => Data::StandaloneRuns(Box::new(
++            crate::standalone_runs_transport::read(api, token, query).await?,
++        )),
+         Query::Setup => Data::Setup(crate::setup_transport::read(api, token).await?),
+         Query::Settings | Query::SettingsWithHistory(_) => {
+             let limit = match &poll.query {
+diff --git a/gui/src/read_view.rs b/gui/src/read_view.rs
+index ad51d28..1acab46 100644
+--- a/gui/src/read_view.rs
++++ b/gui/src/read_view.rs
+@@ -319,6 +319,11 @@ fn batches(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
+ }
+ 
+ fn runs(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<Intent>) {
++    crate::standalone_runs_view::tabs(ui, &model.standalone_runs, intents);
++    if model.standalone_runs.active {
++        crate::standalone_runs_view::show(ui, &model.standalone_runs, intents);
++        return;
++    }
+     crate::run_queue_view::panel(ui, model, &mut drafts.queue, intents);
+     if model.browse.run.is_some() {
+         back(ui, "Back to runs", intents);

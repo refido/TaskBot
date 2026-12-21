@@ -11,9 +11,9 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 import main as taskbot_main
-from src.infrastructure.database import report_syncer
-from src.infrastructure.database.operator_store import OperatorDatabaseManager
-from src.web.reporter import TransactionRow
+from src.database.operator_quota_store.operator_store import OperatorDatabaseManager
+from src.database.quota_delivery import report_syncer
+from src.reporting.transaction_report_coordinator import TransactionRow
 
 
 @pytest.mark.parametrize(

@@ -1,16 +1,31 @@
 # Database plan · Who goes next?
 
 - **Goal.** Let the database choose tomorrow’s customer list instead of a hand-made list, without changing what a run does with the list it gets.
-- **Owner answers recorded (2026-11-26).** Q1–Q24 are answered. The [agreed rules](#rules-agreed-with-the-owner) turn them into one ordering, and the [proposed selection formula](#proposed-selection-formula) answers your request for a better formula.
+- **Owner answers recorded (2026-11-26).** Q1–Q25 are answered. The [agreed rules](#rules-agreed-with-the-owner) turn them into one ordering, and the [proposed selection formula](#proposed-selection-formula) answers your request for a better formula.
 
-- **Status.** Six DB1 queues passed on SQLite and the local PostgreSQL test cluster. [DB1 evidence](../activities/2026-11-26-db1-owner-decisions.md#f157--verified--the-day-and-month-boundaries-give-the-expected-queues-on-both-engines) DB6 still requires explicit approval. [Owner decisions](2026-11-26-plan-owner-questions-and-answers.md)
+- **Status.** Both operators completed the DB2 day comparison and DB6 manual-list comparison. [November 28 operator results](../activities/2026-11-28-db2-db6-operator-comparison.md). DB6 has a local manual-list comparison and a verified synthetic restart, fallback and restore rehearsal. DB5 retained the baseline index configuration after testing both candidates. [DB6 comparison and evidence](../activities/2026-11-27-db6-daily-input-rehearsal.md) · [DB2 operator command](../activities/2026-11-27-db2-customer-selection-preview.md#compare-one-processing-day) · [DB5 measurements](../activities/2026-11-27-db5-index-measurements.md) · [DB4 evidence](../activities/2026-11-27-db4-writer-recovery-rehearsal.md) · [DB3 evidence](../activities/2026-11-27-db3-customer-selection-schema-copy.md) · [Owner decisions](2026-11-26-plan-owner-questions-and-answers.md)
 - **Related.** [Project structure plan](2026-11-25-plan-project-structure.md) (the database code moves in its Phase R4) · [Modernization plan](2026-11-23-plan-modernization.md)
+
+## Resume on December 1, 2026 (WIB)
+
+**Status 2026-12-14.** This section is history. The owner approved the DB6 daily cutover on 2026-11-30, so the pilot decision below no longer waits. The normalized schema and writer stay rehearsed only.
+
+Work paused on November 28 with the inside-Lowokwaru pilot and both cannot-transact fixes on local `forge` at `023b2e9`. The November 28 processing run used manual input. DB3 and DB4 rehearsed the normalized schema and writer on test data. DB5 finished with the decision to keep the existing indexes.
+
+**First decision on December 1.** Review which customers should go first when stock is limited. All 30 manual entries were eligible. Operator 1 shared 11 of 15 entries with the database’s first 15, and Operator 2 shared 2 of 15. The other entries ranked lower. Review those differences and decide whether to authorize an inside-only pilot and for which operators. [November 28 comparison and fixes](../activities/2026-11-28-db2-db6-operator-comparison.md)
+
+**2026-11-30.** The owner approved DB6 daily cutover to database-queue runs through the API. The first live request queued two runs, and both failed before customer selection. [DB6 approval](2026-11-26-plan-owner-questions-and-answers.md#db6-daily-cutover-approval) · [Live follow-up](../activities/2026-11-30-api-run-all-and-database-switch.md#live-follow-up-2026-11-30)
+
+- **Broader rollout.** Connect outside-Lowokwaru selection to verified per-operator monthly sales totals and the monthly closure state. Connect the three-month anomaly rule to verified monthly customer history. [Pilot scope](../activities/2026-11-28-database-customer-source-test-mode.md)
+- **Verification.** Replay DB1 on a second machine, check the operational machine and database-session time zones, and compare the live schema with the reference export. [Open items](#open-items)
+- **Separate decisions.** Operational adoption of the normalized schema and writer, and cleanup of cross-operator customer overlaps, each require approval. [DB6 cutover and fallback](../activities/2026-11-27-db6-daily-input-rehearsal.md#proposed-first-switch-and-fallback)
 
 ## Waiting on the owner
 
 ### Not finished
 
-- The owner’s review of the six queues and another developer’s replay are pending. DB2–DB6 are pending.
+- The owner approved all six queues for the read-only preview and scheduled the actual DB2 before-and-after comparison for **November 28, 2026 WIB**. The comparisons are recorded in the [November 28 operator results](../activities/2026-11-28-db2-db6-operator-comparison.md). The cannot-transact exclusion was corrected and verified on synthetic data. Owner review of the DB6 ordering differences remains open. The independent DB1 replay and operational clock check remain open. [DB2 comparison instructions](../activities/2026-11-27-db2-customer-selection-preview.md#compare-one-processing-day)
+- The database-source test branch adds an opt-in switch to the normal processing entry point for the DB6 pilot. [Test-mode setup](../activities/2026-11-28-database-customer-source-test-mode.md)
 - The saved query gives some customers priority. It does not remember where yesterday’s operator stopped ([F120](#f120--verified--eligibility-comes-before-priority)).
 - Two area headings disagree with their filters ([F121](#f121--verified--two-area-labels-disagree-with-their-filters)).
 - The legacy reference launcher is machine-specific ([F140](#f140--partial--the-dummy-example-can-be-repeated-on-one-machine-only)).
@@ -18,7 +33,7 @@
 
 ### Questions
 
-Every question for this plan, with its suggested and owner answers, is in [Owner questions and answers](2026-11-26-plan-owner-questions-and-answers.md#database-plan-questions). Database Q1–Q24 are answered.
+Every question for this plan, with its suggested and owner answers, is in [Owner questions and answers](2026-11-26-plan-owner-questions-and-answers.md#database-plan-questions). Database Q1–Q25 are answered. Q25 approves the six queue orders for a read-only preview.
 
 ### Confirmations
 
@@ -55,7 +70,7 @@ One “BUKAN LOWOKWARU” heading uses `= '357305'`. Another “LOWOKWARU” hea
 
 ## F122 · VERIFIED for the supplied schema and writer · Quota is stored per operator and customer
 
-The export declares two tables with the same 14 columns. Each has its own `PRIMARY KEY ("NIK")`. It stores `NIK` as bigint, non-null current and maximum quota, update time without a time zone and two nullable sale times. The writer selects a table with `f"OPERATOR_{suffix}"`, has rules for newer, older and month-changing updates, and can reset old-month nonzero quota to 0 without replacing the update timestamp in that statement. The app reads `NIK_{suffix}` into an ordered list and stops that operator’s loop on the stock exception. **UNVERIFIED** whether the live schema matches this export or all configured customers already have DB rows. [Exported columns](<../db_query/schema backup.sql#L33>) · [Keys](<../db_query/schema backup.sql#L83>) · [Table selection](../../src/infrastructure/database/operator_store.py#L183) · [Quota rules](../../src/infrastructure/database/_operator_sql.py#L93) · [Monthly reset](../../src/infrastructure/database/operator_store.py#L484) · [Input](../../src/infrastructure/config/settings.py#L119) · [Operator loop](../../src/orchestration/transaction_processor.py#L95)
+The export declares two tables with the same 14 columns. Each has its own `PRIMARY KEY ("NIK")`. It stores `NIK` as bigint, non-null current and maximum quota, update time without a time zone and two nullable sale times. The writer selects a table with `f"OPERATOR_{suffix}"`, has rules for newer, older and month-changing updates, and can reset old-month nonzero quota to 0 without replacing the update timestamp in that statement. The app reads `NIK_{suffix}` into an ordered list and stops that operator’s loop on the stock exception. **UNVERIFIED** whether the live schema matches this export or all configured customers already have DB rows. [Exported columns](<../db_query/schema backup.sql#L33>) · [Keys](<../db_query/schema backup.sql#L83>) · [Table selection](../../src/database/operator_quota_store/operator_targets.py#L117) · [Quota rules](../../src/database/operator_quota_store/_operator_sql.py#L143) · [Monthly reset](../../src/database/operator_quota_store/operator_store.py#L99) · [Input](../../src/shared/settings.py#L143) · [Operator loop](../../src/business_workflow/customer_transaction/transaction_processor.py#L188)
 
 ## F140 · PARTIAL · The dummy example can be repeated on one machine only
 
@@ -88,7 +103,7 @@ AND "UPDATED_TIME" < DATE_TRUNC('month', CURRENT_DATE::timestamp)
 AND "UPDATED_TIME"::date < CURRENT_DATE
 ```
 
-`CURRENT_DATE` follows the session’s `TimeZone` setting. **VERIFIED** for the code above. **UNVERIFIED** whether the operator machine and the database session use the same time zone. Check it with `SHOW TimeZone;` in pgAdmin and `Get-TimeZone` in PowerShell on the operator machine (question Q9). [Time normalization](../../src/infrastructure/database/operator_store.py#L1269) · [Saved query dates](<../db_query/basic query.sql#L32>)
+`CURRENT_DATE` follows the session’s `TimeZone` setting. **VERIFIED** for the code above. **UNVERIFIED** whether the operator machine and the database session use the same time zone. Check it with `SHOW TimeZone;` in pgAdmin and `Get-TimeZone` in PowerShell on the operator machine (question Q9). [Time normalization](../../src/database/operator_quota_store/report_payload_records.py#L290) · [Saved query dates](<../db_query/basic query.sql#L32>)
 
 ## F144 · PARTIAL · A restarted run does not read the earlier run’s `items.jsonl`
 
@@ -101,7 +116,7 @@ resolved_suffix = suffix or uuid.uuid4().hex[:4]
 run_id = f"{timestamp:%Y%m%d_%H%M%S}_{resolved_suffix}"
 ```
 
-The reporter creates `items.jsonl` inside that folder ([reporter.py:963](../../src/web/reporter.py#L963)). The only reader of `jsonl_path` outside the file writer is the database sync, for the same run ([report_syncer.py:55](../../src/infrastructure/database/report_syncer.py#L55)). No reader of an earlier run’s file was found. **PARTIAL:** a `grep` for `jsonl_path` is evidence that the code does not do this, but not proof. Whether a restart re-processes customers today is **UNVERIFIED**. Check it with one dummy restart in the local shop (Q20).
+The reporter creates `items.jsonl` inside that folder ([transaction_report_coordinator.py:552](../../src/reporting/transaction_report_coordinator.py#L552)). The original search for `jsonl_path` found the same-run database sync as the reader outside the file writer ([report_syncer.py:100](../../src/database/quota_delivery/report_syncer.py#L100)). DB6 later verified that the existing app submits again on a dummy restart when the already completed customer remains in the configured list. That result covers the local shop fixture for Q20. [DB6 restart evidence](../activities/2026-11-27-db6-daily-input-rehearsal.md#synthetic-rehearsal)
 
 ## F145 · VERIFIED · The saved query and the owner’s month-start example disagree
 
@@ -127,7 +142,7 @@ self.ensure_tables_exist()
 self.reset_monthly_quotas()
 ```
 
-The reset sets `KUOTA = 0` where `date_trunc('month', UPDATED_TIME)` is before the current month ([reset](../../src/infrastructure/database/operator_store.py#L468)). Revision `974451c`. (Q18, Q19)
+The reset sets `KUOTA = 0` where `date_trunc('month', UPDATED_TIME)` is before the current month ([reset](../../src/database/operator_quota_store/operator_store.py#L83)). Revision `974451c`. (Q18, Q19)
 
 ## Rules agreed with the owner
 
@@ -197,7 +212,7 @@ Start with a read-only query over today’s tables. It is the cheapest way to ch
 | Operator | One stable operator ID. Keep a mapping to the existing suffix and display name. | Renaming a display name cannot merge accounts. |
 | Customer | One internal customer ID and a unique external number *if* the owner confirms that identity rule. | Review conflicts using aggregate counts. A bigint export cannot tell us whether a leading zero was lost before import. Define the input format before converting it. |
 | Operator customer state | One row per `(operator_id, customer_id)`. Keep quota, peak quota, status, problem/conflict, timestamps and operator-specific attributes here. | Reconstruct every old column, NULL, empty string and timestamp per operator. Only move a name or type to Customer if conflicting values can be handled without loss. Keep status code and description until a one-to-one mapping is demonstrated. |
-| Optional daily list or visit | A list records operator, business date, position and outcome for each entry. A visit records a single attempt and its time. | Add the one needed for resume or reporting. Define repeated entries, retention and access. Preserve the writer’s separate delivery receipts and retry behavior. [Receipt guard](../../src/infrastructure/database/operator_store.py#L550) |
+| Optional daily list or visit | A list records operator, business date, position and outcome for each entry. A visit records a single attempt and its time. | Add the one needed for resume or reporting. Define repeated entries, retention and access. Preserve the writer’s separate delivery receipts and retry behavior. [Receipt guard](../../src/database/operator_quota_store/operator_table_setup.py#L170) |
 
 ## Phases, proof and rollback
 
@@ -206,13 +221,13 @@ Each phase runs on its own branch and ends with its own activity doc. A phase th
 | Phase | Proposed work and documentation | Accept it when | How to undo or stop |
 | --- | --- | --- | --- |
 | **DB1 · Write tomorrow’s list on paper** | Record owner answers, a rule glossary and expected labels for day change, month change, an exact tie, prior success, untouched customer and outside-area customer. Distinguish units of stock from customer quota. Record the operator machine’s and the database’s time zone (Q9). Add the dummy example to the repo (Q12). | Owner can read each dummy list and agree on its exact order or on which ties may vary. Record deliberate differences from F120. Another developer repeats the dummy example from the repo. | Edit examples only. |
-| **DB2 · Preview on the existing tables** | Catalogue notebook recipes and create a separate read-only preview for each approved operator/area choice. Show eligibility, reason and order. Use the read-only account (Q10) and a read-only transaction. Keep the daily app using its configured list. | Compare labels, duplicates and order with DB1 on dummy tables for both operators, before and after reset. If exact resume is required, demonstrate it across an interruption using a saved list prototype. The preview output is stored nowhere (Q13). | Drop the preview from the pilot. The manual list still works. |
+| **DB2 · Preview on the existing tables** | Catalogue notebook recipes and create a separate read-only preview for each approved operator/area choice. Show eligibility, reason and order. Use the read-only account (Q10) and a read-only transaction. Keep the daily app using its configured list. | Compare labels, duplicates and order with DB1 on dummy tables for both operators, before and after reset. Compare before and after a processing day and, when useful, across the last seven days (Q25). Bind data values as parameters and allowlist dynamic identifiers (Documentation Q1). If exact resume is required, demonstrate it across an interruption using a saved list prototype. The preview output is stored nowhere (Q13). | Drop the preview from the pilot. The manual list still works. |
 | **DB3 · Design and copy dummy data** | Back up the test instance and time a full restore first. Draw the relationships in the table design above. Map all 14 columns, types, defaults, keys, receipts and existing readers. Write each change as a numbered SQL file with an undo file (Q11). Rehearse copying into separate tables on the local test instance. | Per-operator counts match. Compare old-shaped and reconstructed rows in both directions, including duplicate multiplicity, both operators sharing one identifier, conflicts, missing names, NULL times and stale events. Each undo file restores the old schema exactly, compared with a schema-only export. | Discard the new test copy and retain the originals. Block on any unexplained difference. |
 | **DB4 · Prove writes and recovery** | On the test instance only, exercise the existing writer and the proposed writer separately from identical starting data. Document transaction boundaries and who owns startup/reset/replay. Include two operators writing at the same time. | Compare golden files, each committed row and receipt after success, skip, restart, duplicate delivery and a failure halfway. Replay twice without a second quota increment. Re-run DB2 on both copies. | Keep using the existing writer. Do not send the same real sale twice. |
 | **DB5 · Measure, then decide on indexes** | Measure the baseline query, then one candidate at a time, on identical dummy data. Try an operator/region key for the shared table or a prefix expression index for the existing predicate. | Record PostgreSQL version, row counts, region/status mix, planner statistics, plans and buffers, median query time and peak memory over ≥5 runs. Include write/reset cost and index size. Result rows and agreed order must match. Keep an index only for a repeatable benefit that meets Q8. | Skip or remove the candidate on the test copy. Keep the baseline and measurements. |
 | **DB6 · Optional daily input switch** | Separately approve the new selection rules and any schema cutover. First compare a read-only preview against a manually prepared list. Rehearse restore and document who can switch back. | Explain every membership/order difference, prove same selected inputs give the same outcomes, verify current backlog/receipts survive restart and demonstrate safe fallback before a daily rollout. Require the owner’s explicit go-ahead. | Stop starting new runs. Reconcile in-flight writes and receipts before reverting the reader/writer. Restore the previous input list at a known position. Never replay an uncertain sale. |
 
-**Index suggestion for DB5.** The exported primary key answers an exact identifier lookup. Check the actual plan for `LEFT("NIK"::text, 6)`. A prefix match that selects much of a small table may cost less with a scan. The date-dependent priority still needs evaluation. Keep “today” out of a partial index predicate. Capture `EXPLAIN (ANALYZE, BUFFERS)` on the dummy SELECT and measure process memory separately. **UNVERIFIED** whether any extra index helps here. [Examining query plans](https://www.postgresql.org/docs/18/using-explain.html) · [Expression indexes](https://www.postgresql.org/docs/18/indexes-expressional.html) · [Partial indexes](https://www.postgresql.org/docs/18/indexes-partial.html)
+**DB5 result.** The legacy preview used its existing primary key for overlap lookup and a sequential scan on the selected operator. The normalized trial index reduced shared buffer hits using its leading operator key. The best preview reduction was 1.47 ms (3.87%), and both trials exceeded the 10% reset-cost limit. Keep the baseline index configuration for the tested workload. [DB5 plans, timings and memory](../activities/2026-11-27-db5-index-measurements.md) · [Examining query plans](https://www.postgresql.org/docs/18/using-explain.html) · [Expression indexes](https://www.postgresql.org/docs/18/indexes-expressional.html)
 
 ## Risks
 
@@ -266,4 +281,4 @@ This is the original evidence from revision `db5e95a`, kept as it was recorded. 
 - **UNVERIFIED:** whether the live schema matches the export (F122). Check it with a schema-only export compared with `db_query/schema backup.sql`.
 - **PARTIAL:** the development machine and local test database clocks were checked in [DB1](../activities/2026-11-26-db1-owner-decisions.md). The operational machine and its database session remain unverified (F141, Q9). Check with `Get-TimeZone` and `SHOW TimeZone;`.
 - **UNVERIFIED:** whether the dummy example repeats on another machine (F140).
-- **UNVERIFIED:** whether a restart re-processes customers today (F144, Q20).
+- Review the November 28 operator results for the remaining DB6 ordering and outcome checks. [November 28 operator results](../activities/2026-11-28-db2-db6-operator-comparison.md) · [DB6 open acceptance items](../activities/2026-11-27-db6-daily-input-rehearsal.md#open-acceptance-items)

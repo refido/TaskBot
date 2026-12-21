@@ -4,13 +4,95 @@ import re
 from types import SimpleNamespace
 
 import pytest
-from playwright.sync_api import Error, TimeoutError
+from playwright.sync_api import Error, Page, TimeoutError, expect
 
-from src.infrastructure.browser.page_objects import dashboard_page
-from src.web.session_state import SessionExpiredError
+from src.web_automation.browser_session.session_state import SessionExpiredError
+from src.web_automation.pages import dashboard_customer_type, dashboard_page
 
 HOUSEHOLD = "Rumah Tangga"
 MICRO = "Usaha Mikro"
+
+
+@pytest.mark.parametrize(
+    ("options", "selection", "layout"),
+    [
+        pytest.param((MICRO, HOUSEHOLD), HOUSEHOLD, "scoped", id="household-priority"),
+        pytest.param((MICRO,), MICRO, "portal", id="micro-portal"),
+        pytest.param(("Kelompok Uji",), "Kelompok Uji", "scoped", id="generic-radio"),
+        pytest.param((HOUSEHOLD,), HOUSEHOLD, "visual", id="delayed-visual-selection"),
+    ],
+)
+def test_browser_customer_type_selects_then_continues_once(
+    synthetic_page: Page, options: tuple[str, ...], selection: str, layout: str
+) -> None:
+    page = synthetic_page
+    radios = "".join(
+        f'<label><input type="radio" name="type" value="{option}">'
+        f"{option}<span hidden>Terpilih</span></label>"
+        for option in options
+    )
+    button = '<button id="continue" hidden>LANJUTKAN PENJUALAN</button>'
+    scoped_button = "" if layout == "portal" else button
+    portal = f'<div aria-hidden="true">{button}</div>' if layout == "portal" else ""
+    page.set_content(
+        f"""
+        <button onclick="window.actions.push('wrong')">LANJUTKAN PENJUALAN LAMA</button>
+        <section hidden><h2>Jenis Pelanggan</h2>
+          <button onclick="window.actions.push('stale')">LANJUTKAN PENJUALAN</button>
+        </section>
+        <section id="customer-type" data-layout="{layout}">
+          <h2>Jenis Pelanggan</h2>
+          {radios}
+          {scoped_button}
+        </section>
+        {portal}
+        <article hidden>
+          <h2>Pernyataan Persetujuan</h2>
+          <button onclick="window.actions.push('consent')">SELANJUTNYA</button>
+        </article>
+        <script>
+          window.actions = [];
+          const modal = document.querySelector('#customer-type');
+          const next = document.querySelector('#continue');
+          for (const label of modal.querySelectorAll('label')) {{
+            const radio = label.querySelector('input');
+            const selected = () => {{
+              window.actions.push(radio.value);
+              setTimeout(() => {{ next.hidden = false; }}, 100);
+            }};
+            if (modal.dataset.layout === 'visual') {{
+              label.onclick = event => {{
+                event.preventDefault();
+                setTimeout(() => {{
+                  label.querySelector('span').hidden = false;
+                  selected();
+                }}, 100);
+              }};
+            }} else {{
+              radio.onchange = selected;
+            }}
+          }}
+          next.onclick = () => {{
+            window.actions.push('continue');
+            document.querySelector('article').hidden = false;
+          }};
+        </script>
+        """
+    )
+    dashboard = dashboard_page.Dashboard(page)
+
+    assert dashboard.select_jenis_pelanggan_if_needed(detect_timeout=500)
+
+    expect(page.get_by_role("heading", name="Pernyataan Persetujuan")).to_be_visible()
+    expect(page.locator("#customer-type")).to_be_visible()
+    if layout == "visual":
+        expect(page.get_by_text("Terpilih", exact=True)).to_be_visible()
+        expect(page.locator("input:checked")).to_have_count(0)
+    else:
+        expect(page.locator("input:checked")).to_have_value(selection)
+    page.locator("#customer-type").evaluate("(modal) => modal.remove()")
+    assert not dashboard.select_jenis_pelanggan_if_needed(detect_timeout=100)
+    assert page.evaluate("window.actions") == [selection, "continue"]
 
 
 def make_ui(monkeypatch):
@@ -226,9 +308,9 @@ def make_ui(monkeypatch):
     dashboard._debug_pause = lambda label: ui.diagnostics.append((label, None))
     dashboard._debug_poll_interaction_states = ui.polls.append
     dashboard._debug_customer_type_continue_collection = lambda: Collection("button")
-    monkeypatch.setattr(dashboard_page, "expect", lambda locator: locator)
+    monkeypatch.setattr(dashboard_customer_type, "expect", lambda locator: locator)
     monkeypatch.setattr(
-        dashboard_page,
+        dashboard_customer_type,
         "log_print",
         lambda *a, **kw: ui.logs.append(tuple(str(v) for v in a)),
     )
@@ -258,6 +340,7 @@ def test_selection_and_continue_success(ui):
     assert [e[0] for e in ui.clicks()] == ["label", "button"]
     assert ("customer_type_radio_confirmed", None) in ui.diagnostics
     assert ui.polls == ["customer_type_continue_post_click_20s"]
+    assert (f"Jenis Pelanggan option selected for interaction: {HOUSEHOLD}",) in ui.logs
 
 
 @pytest.mark.parametrize(
@@ -359,9 +442,7 @@ def test_repeated_invocation_after_modal_disappears(ui):
 
 
 def make_component(ui):
-    from src.infrastructure.browser.page_objects.customer_type_modal import (
-        CustomerTypeModal,
-    )
+    from src.web_automation.dialogs.customer_type_modal import CustomerTypeModal
 
     def first_usable(collection, *, require_enabled=True):
         for index in range(collection.count()):
@@ -549,9 +630,7 @@ def test_component_final_timeout_boundary_observation(ui):
 def test_dashboard_adapters_resolve_current_dependencies(ui, monkeypatch):
     from unittest.mock import Mock
 
-    from src.infrastructure.browser.page_objects.customer_type_modal import (
-        CustomerTypeModal,
-    )
+    from src.web_automation.dialogs.customer_type_modal import CustomerTypeModal
 
     original = CustomerTypeModal.find_named_choice
     seen = []

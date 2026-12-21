@@ -4,11 +4,95 @@ from types import SimpleNamespace
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from src.infrastructure.browser.page_objects import base_page, dashboard_page
+from src.web_automation.pages import (
+    base_page,
+    dashboard_customer_data_prompts,
+    dashboard_page,
+)
 
 CLOSED = "Perbarui Data Pelanggan closed; transaction skipped."
+
+
+@pytest.mark.parametrize("scenario", ["absent", "continue", "reset", "home"])
+def test_browser_customer_close_wrapper_keeps_nib_independent(
+    synthetic_page: Page, scenario: str
+) -> None:
+    page = synthetic_page
+    page.set_content(
+        """
+        <section id="nib" role="dialog">
+          <div class="mantine-Text-root">Segera Lengkapi NIB</div>
+          <button id="nib-continue">NANTI SAJA, LANJUT PENJUALAN</button>
+          <button id="nib-close">Tutup</button>
+        </section>
+        <section id="customer" role="dialog">
+          <div class="mantine-Text-root">Perbarui Data Pelanggan</div>
+          <button id="customer-continue">NANTI SAJA, LANJUT TRANSAKSI</button>
+          <button id="inexact-close">Tutup Lain</button>
+          <button id="customer-close">Tutup</button>
+        </section>
+        <input id="nik" placeholder="Masukkan 16 digit NIK Pelanggan" value="synthetic">
+        <button id="ready" hidden>CEK PESANAN</button>
+        <button id="back" hidden>KEMBALI KE HALAMAN UTAMA</button>
+        <button id="tile" hidden>Catat Penjualan</button>
+        """
+    )
+    page.evaluate(
+        """scenario => {
+            const customer = document.querySelector('#customer');
+            const next = document.querySelector('#customer-continue');
+            const nik = document.querySelector('#nik');
+            const back = document.querySelector('#back');
+            window.actions = [];
+            document.addEventListener('click', event => {
+                window.actions.push(event.target.id);
+            });
+            nik.oninput = () => window.actions.push('input:' + nik.value);
+            if (scenario !== 'continue') next.hidden = true;
+            if (scenario === 'home') {
+                nik.remove();
+                back.hidden = false;
+            }
+            next.onclick = () => {
+                customer.remove();
+                document.querySelector('#ready').hidden = false;
+            };
+            document.querySelector('#customer-close').onclick = () => customer.remove();
+            back.onclick = () => {
+                back.remove();
+                document.querySelector('#tile').hidden = false;
+            };
+            if (scenario === 'absent') customer.remove();
+        }""",
+        scenario,
+    )
+
+    dashboard = dashboard_page.Dashboard(page)
+    assert dashboard.close_perbarui_data_pelanggan_if_needed(detect_timeout=250) == (
+        CLOSED if scenario in {"reset", "home"} else None
+    )
+    assert (
+        page.evaluate("window.actions")
+        == {
+            "absent": [],
+            "continue": ["customer-continue"],
+            "reset": ["customer-close", "nik", "input:"],
+            "home": ["customer-close", "back"],
+        }[scenario]
+    )
+    assert not page.locator("#customer").is_visible()
+    assert page.locator("#nib").is_visible()
+    assert page.locator("#ready").is_visible() == (scenario == "continue")
+    assert page.locator("#tile").is_visible() == (scenario == "home")
+    if scenario == "home":
+        assert page.locator("#nik").count() == 0
+    else:
+        assert page.locator("#nik").input_value() == (
+            "" if scenario == "reset" else "synthetic"
+        )
 
 
 @pytest.fixture
@@ -22,6 +106,7 @@ def ui(monkeypatch):
         ready=False,
         home=False,
         clicks=[],
+        dashboard_trials=[],
         fills=[],
         waits=[],
         errors={},
@@ -71,7 +156,12 @@ def ui(monkeypatch):
         def inner_text(self):
             return self.kind
 
-        def click(self, **_kwargs):
+        def click(self, *, trial=False, **_kwargs):
+            if trial:
+                assert self.kind == "home"
+                case.dashboard_trials.append(case.home)
+                self.wait_for(state="visible", timeout=_kwargs["timeout"])
+                return
             if self.kind != "nik":
                 case.clicks.append(self.kind)
             error = case.errors.get(self.kind)
@@ -103,6 +193,10 @@ def ui(monkeypatch):
         def filter(self, **_kwargs):
             return self
 
+        def and_(self, other):
+            assert (self.kind, other.kind) == ("navigation", "safe_button")
+            return self
+
         @property
         def first(self):
             return self
@@ -113,6 +207,7 @@ def ui(monkeypatch):
             case, "elapsed", case.elapsed + milliseconds
         ),
         get_by_role=lambda *_args, **_kwargs: Locator("navigation"),
+        locator=lambda _selector: Locator("safe_button"),
     )
     for name, kind in {
         "perbarui_data_pelanggan_modal": "customer",
@@ -133,6 +228,8 @@ def ui(monkeypatch):
     )
     for module in (base_page, dashboard_page):
         monkeypatch.setattr(module, "expect", lambda locator: locator)
+
+    for module in (base_page, dashboard_page, dashboard_customer_data_prompts):
         monkeypatch.setattr(
             module, "log_print", lambda *args, **_kwargs: case.logs.append(args)
         )
@@ -196,6 +293,7 @@ def test_reset_falls_back_to_dashboard_when_nik_input_is_absent(ui):
     assert ui.customer is False
     assert ui.home is True
     assert ui.clicks == ["customer_close", "navigation"]
+    assert ui.dashboard_trials == [False, True]
     assert ui.fills == []
 
 
@@ -230,6 +328,12 @@ def test_unexpected_detection_exception_propagates(ui):
         ui.dashboard.close_perbarui_data_pelanggan_if_needed()
     assert caught.value is error
     assert ui.clicks == []
+    assert ui.logs == []
+
+    # The same detector logs an absent modal once the injected error is removed.
+    ui.wait_errors.clear()
+    assert ui.dashboard.close_perbarui_data_pelanggan_if_needed() is None
+    assert ui.logs == [("Perbarui Data Pelanggan modal not present; continuing.",)]
 
 
 def test_unrelated_nib_failure_cannot_abort_customer_cleanup(ui):

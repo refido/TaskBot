@@ -1,7 +1,7 @@
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from src.infrastructure.browser.page_objects.dashboard_page import Dashboard
+from src.web_automation.pages.dashboard_page import Dashboard
 
 TITLE = "Tidak Dapat Melakukan Transaksi"
 MESSAGE = (
@@ -41,6 +41,23 @@ def test_cannot_transact_reads_reason_and_closes_only_visible_exact_modal(
     dashboard.dismiss_cannot_transact_modal()
     assert dashboard.get_visible_precheck_modal() is None
     assert page.evaluate("window.wrongClose === undefined")
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [(MESSAGE, MESSAGE), ("Pesan lain dari toko.", TITLE)],
+)
+def test_cannot_transact_with_customer_details_never_reports_a_field(
+    page, message, reason
+):
+    # Until 2026-11-28 the reason was the first field label, `Nama Pelanggan` (F756).
+    field = '<div class="mantine-Text-root">{}</div>'.format
+    details = "".join(
+        map(field, ["Nama Pelanggan", "SYNTHETIC NAME", "NIK", "synthetic number"])
+    )
+    page.set_content(modal_html().replace(field(MESSAGE), details + field(message), 1))
+    dashboard = Dashboard(page)
+    assert dashboard.read_cannot_transact_reason_if_present(100) == reason
 
 
 @pytest.mark.parametrize(

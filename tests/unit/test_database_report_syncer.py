@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import textwrap
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,7 +11,18 @@ from unittest.mock import Mock
 import pytest
 
 import main
-from src.web.reporter import TransactionRow
+from src.database.quota_delivery.quota_journal import QuotaJournal
+from src.reporting.transaction_report_coordinator import TransactionRow
+
+
+def test_finalization_still_rejects_an_unexplained_open_event(tmp_path):
+    syncer = main.DatabaseReportSyncer()
+    with closing(QuotaJournal(tmp_path, ("synthetic",), "operator_01")) as journal:
+        syncer._journal = journal
+        journal.begin("0000000000001473", "2026-12-03T12:00:00+07:00", "synthetic")
+
+        with pytest.raises(RuntimeError, match="has no recorded outcome"):
+            syncer._check_finalized_journal()
 
 
 @pytest.mark.parametrize("primary", [False, True])
@@ -112,6 +124,7 @@ def test_main_import_constructor_and_shared_setup_lock(case):
 
     assert type(case.syncer) is DatabaseReportSyncer
     assert vars(case.syncer) == {
+        "_awaiting_receipt_event_id": None,
         "_manager": None,
         "_database_ready": False,
         "_configuration_error": None,
@@ -232,12 +245,12 @@ def test_incomplete_batch_is_failure_and_discards(case, field, value):
 @pytest.mark.parametrize(
     "first_import",
     [
-        "import src.infrastructure.database.report_syncer",
+        "import src.database.quota_delivery.report_syncer",
         "import main",
         "from main import DatabaseReportSyncer",
-        "from src.infrastructure.database.operator_store import OperatorDatabaseManager",
-        "from src.web.reporter import TransactionReporter",
-        "from src.application.services.account_runner import AccountRunner",
+        "from src.database.operator_quota_store.operator_store import OperatorDatabaseManager",
+        "from src.reporting.transaction_report_coordinator import TransactionReporter",
+        "from src.business_workflow.operator_run.account_runner import AccountRunner",
         "import src.application",
     ],
 )
@@ -246,14 +259,14 @@ def test_fresh_import_identity_and_no_database_initialization(first_import):
         import sys
         from unittest.mock import patch
         import psycopg2
-        from src.infrastructure.database.operator_store import OperatorDatabaseManager
+        from src.database.operator_quota_store.operator_store import OperatorDatabaseManager
 
-        assert "src.infrastructure.database.report_syncer" not in sys.modules
+        assert "src.database.quota_delivery.report_syncer" not in sys.modules
         with patch.object(psycopg2, "connect") as connect, \
              patch.object(OperatorDatabaseManager, "from_env") as configure, \
              patch.object(OperatorDatabaseManager, "ensure_database_and_tables") as setup:
             exec(FIRST_IMPORT)
-            from src.infrastructure.database import report_syncer
+            from src.database.quota_delivery import report_syncer
             import main
 
             assert main.DatabaseReportSyncer is report_syncer.DatabaseReportSyncer

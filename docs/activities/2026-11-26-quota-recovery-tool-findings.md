@@ -180,7 +180,7 @@ The markdownlint result is recorded under [Open items](#open-items). The gate an
 
 ## F150 · VERIFIED · `list` shows too little to find the customer in the shop
 
-- **Claim.** For each entry, `list` prints the event ID, the status label, the last four digits of the customer number (NIK, the national ID number the shop uses) and one time. An open item stores only the customer number, the operator ID and the start time, so a name or customer type is not available from the journal. The path of the interrupted run's report is stored as `source` but not printed.
+- **Claim.** For each entry, `list` prints the event ID, the status label, the last four digits of the customer number (the 16-digit identity number the shop uses) and one time. An open item stores only the customer number, the operator ID and the start time, so a name or customer type is not available from the journal. The path of the interrupted run's report is stored as `source` but not printed.
 - **Evidence.** What `list` prints: [recover_quota.py:45-57](../../src/infrastructure/database/recover_quota.py#L45-L57):
 
   ```python

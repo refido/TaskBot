@@ -1,18 +1,18 @@
 # Phase 4 · Faster report redaction
 
-**Complete on November 24, 2026 for the local dummy shop and PostgreSQL 18 test instance.** At 1,036 rows, the report took 31.2% less time with NIK masking on and 41.5% less with it off. All 56 business-file comparisons and both operators' database records matched in the full repeat. The whole-shop timing ranges overlapped. The implementation is `9f1933d`. F108–F113 give the measurements, the first failed comparison and the repeat result.
+**Complete on November 24, 2026 for the local dummy shop and PostgreSQL 18 test instance.** At 1,036 rows, the report took 31.2% less time with customer number masking on and 41.5% less with it off. All 56 business-file comparisons and both operators' database records matched in the full repeat. The whole-shop timing ranges overlapped. The implementation is `9f1933d`. F108–F113 give the measurements, the first failed comparison and the repeat result.
 
 ## F108 · VERIFIED · Where the time went
 
 TaskBot checks text before saving it to a public report. On the 1,036-row dummy workload, Python's profiler attributed 5.220 of 6.097 seconds to the recursive public-value check, including its children. It attributed 1.950 seconds to 726,025 calls to `sanitize_text`. Building public rows accounted for 0.115 seconds and the two calls to `write_files` for 0.257 seconds. These times overlap. The expensive part was checking the growing report as each row arrived. [Metadata write](../../src/web/reporter.py#L1347) · [JSON writer](../../src/infrastructure/reporting/file_writer.py#L129)
 
-The change is in one function. An email search needs an `@`, a labeled secret needs `:` or `=`, and a 16-digit NIK needs at least 16 characters. The function checks those conditions before running the corresponding regular expression. It still checks registered private values for **every** string, including a plain word with no punctuation. It also keeps the original handling of Python string subclasses. The original expressions and their order are visible in the diff against `f03f9aa`. [Expressions](../../src/privacy.py#L8) · [Changed function](../../src/privacy.py#L54) · [Regression tests](../../tests/unit/test_privacy.py#L7)
+The change is in one function. An email search needs an `@`, a labeled secret needs `:` or `=`, and a 16-digit customer number needs at least 16 characters. The function checks those conditions before running the corresponding regular expression. It still checks registered private values for **every** string, including a plain word with no punctuation. It also keeps the original handling of Python string subclasses. The original expressions and their order are visible in the diff against `f03f9aa`. [Expressions](../../src/privacy.py#L8) · [Changed function](../../src/privacy.py#L54) · [Regression tests](../../tests/unit/test_privacy.py#L7)
 
 ## F109 · VERIFIED · Time and memory for the report alone
 
 Two dummy operators produced 14 files per run, totaling 299,876 bytes at 224 rows and 1,323,002 bytes at 1,036 rows. The last row was a quota skip. Each version had one warm-up and five timed runs per size and masking setting. Masked runs also registered a dummy private value. The timer included building and reading back the reports and preparing DB records in memory. The working-set sampler took a reading every 10 ms and at the run boundaries. The last column shows the median of those sampled peaks, in MiB.
 
-| Rows | NIK masking | Median before → after | Time saved | Peak memory before → after |
+| Rows | Customer number masking | Median before → after | Time saved | Peak memory before → after |
 | ---: | --- | ---: | ---: | ---: |
 | 224 | Off | 211.97 → 143.70 ms | 32.2% | 46.30 → 46.39 |
 | 1,036 | Off | 5,227.44 → 3,058.66 ms | 41.5% | 49.86 → 49.77 |

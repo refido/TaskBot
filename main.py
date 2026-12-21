@@ -9,30 +9,39 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from src.application.services.account_runner import AccountRunner
-from src.application.use_cases.process_account import process_account, process_accounts
-from src.config import Config
-from src.infrastructure.browser.playwright_session import BrowserSession
-from src.infrastructure.config.environment import load_environment
+from src.business_workflow.customer_transaction.transaction_processor import (
+    TransactionProcessor,
+)
+from src.business_workflow.operator_run.account_runner import AccountRunner
+from src.business_workflow.operator_run.process_account import (
+    process_account,
+    process_accounts,
+)
+from src.business_workflow.pacing.rate_limiter import (
+    CustomerUpdateRateLimiter,
+    SkipRateLimiter,
+)
 
 # Compatibility exports retain canonical identity and composition patch points.
-from src.infrastructure.database.report_syncer import (
+from src.database.quota_delivery.report_syncer import (
     _DATABASE_SETUP_LOCK as _DATABASE_SETUP_LOCK,  # noqa: PLC0414 - compatibility re-export.
 )
-from src.infrastructure.database.report_syncer import (
+from src.database.quota_delivery.report_syncer import (
     DatabaseReportSyncer,
 )
-from src.infrastructure.database.report_syncer import (
+from src.database.quota_delivery.report_syncer import (
     OperatorDatabaseManager as OperatorDatabaseManager,  # noqa: PLC0414 - compatibility re-export.
 )
-from src.infrastructure.database.report_syncer import (
+from src.database.quota_delivery.report_syncer import (
     _database_report_payload as _database_report_payload,  # noqa: PLC0414 - compatibility re-export.
 )
-from src.logging_utils import configure_logging, log_print, logger
-from src.orchestration.transaction_processor import TransactionProcessor
-from src.privacy import nik_masking_enabled
-from src.web.rate_limiter import CustomerUpdateRateLimiter, SkipRateLimiter
-from src.web.reporter import TransactionReporter
+from src.reporting.transaction_report_coordinator import TransactionReporter
+from src.shared.config import Config
+from src.shared.environment import load_environment
+from src.shared.logging_utils import configure_logging, log_print, logger
+from src.shared.privacy import nik_masking_enabled
+from src.shared.rekap_settlement_projection import settlement_enabled
+from src.web_automation.browser_session.playwright_session import BrowserSession
 
 
 def _build_skip_rate_limiter(
@@ -235,21 +244,20 @@ def _print_run_summary(
                 )
             except OSError, UnicodeDecodeError, json.JSONDecodeError:
                 counts = {}
-        for key, count in counts.items():
-            if key.startswith("skipped_"):
-                print(f"[DEBUG] {key=} {count=} {type(count)=}")
         skipped = sum(
             int(count or 0)
             for key, count in counts.items()
             if key.startswith("skipped_")
         )
         failed = counts.get("error", 0) + counts.get("failed_puzzle_solve", 0)
+        reason = detail.get("status_reason")
         log_print(
             (
                 f"{config.operator_id}: completed={counts.get('completed', 0)} "
                 f"skipped={skipped} failed={failed}"
                 f" status={detail.get('status', 'unknown')}"
                 f" remaining={detail.get('remaining_nik_count', 'unknown')}"
+                + (f" reason={reason}" if reason else "")
             ),
             event="run.summary.operator",
             operator_id=config.operator_id,
@@ -272,16 +280,26 @@ def _aggregate_run_status(
         or ("completed" if successful else "failed")
         for operator, successful in results
     ]
-    if "failed" in statuses:
+    if "failed" in statuses or "needs_review" in statuses:
         return "failed"
     if "completed_with_errors" in statuses:
         return "completed_with_errors"
     return "completed"
 
 
+SETTLEMENT_REFUSAL = (
+    "TASKBOT_REKAP_SETTLEMENT=1: start sales from the GUI or API instead. "
+    "The CLI cannot check or record Rekap holds. Nothing was started."
+)
+
+
 def main() -> None:
     """Main entry point."""
     load_environment(dotenv_path=Path(__file__).resolve().with_name(".env"))
+    if settlement_enabled():
+        # DEC-091: the CLI cannot check or record Rekap holds, so it could sell to a
+        # customer whose earlier sale is still being settled. Stop before any login.
+        raise SystemExit(SETTLEMENT_REFUSAL)
     status = "failed"
     run_context = None
     logging_meta: dict[str, str] | None = None

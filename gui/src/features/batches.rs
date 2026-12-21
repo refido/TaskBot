@@ -1,0 +1,321 @@
+use eframe::egui::{self, Ui};
+
+use crate::{
+    action::{blocked, primary},
+    controller::{BrowseIntent as Browse, Intent},
+    glossary,
+    model::{Drafts, MAX_BATCH_SIZE, MAX_BODY_BYTES, MAX_PASTE_CHARS, Model, PasteDraft},
+    page::{back, filter, waiting},
+    pagination,
+    read::{self, Data},
+    status::{Tone, dot},
+    table::{self, Key},
+    theme::card,
+};
+
+pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
+    if model.browse.batch.is_some() {
+        back(ui, "Back to batches", intents);
+        crate::theme::bar(ui, |ui| {
+            filter(
+                ui,
+                "Item state",
+                read::ITEM_STATES,
+                model.browse.item_state,
+                Browse::ItemState,
+                intents,
+            );
+            let reasons: Vec<(&'static str, &str)> = read::SKIP_REASONS
+                .iter()
+                .filter(|(key, _)| model.holds_enabled || *key != "rekap_hold")
+                .map(|(key, label)| (*key, model.hold_label.apply(label)))
+                .collect();
+            filter(
+                ui,
+                "Skip reason",
+                &reasons,
+                model.browse.item_reason,
+                Browse::ItemReason,
+                intents,
+            );
+            glossary::help(ui, glossary::Term::ItemState);
+        });
+        if let Some(Data::Batch(detail)) = &model.read {
+            card(ui, |ui| {
+                let batch = &detail.batch;
+                ui.horizontal_wrapped(|ui| {
+                    crate::theme::strong(ui, &batch.operator);
+                    ui.label(batch.status);
+                    ui.monospace(batch.id.to_string());
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{} entries", batch.total));
+                    crate::theme::strong(ui, format!("{} pending", batch.pending));
+                    ui.label(format!(
+                        "{} in run  ·  {} done  ·  {} skipped",
+                        batch.in_run, batch.done, batch.skipped
+                    ));
+                });
+                if !batch.reasons.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (reason, count) in &batch.reasons {
+                            ui.weak(format!("{} · {count}", model.hold_label.apply(reason)));
+                        }
+                    });
+                }
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if detail.batch.status == "Open" && detail.batch.pending > 0 {
+                        let block = model.run_block();
+                        if ui
+                            .add_enabled(
+                                model.can_write() && block.is_none(),
+                                primary("Run batch…"),
+                            )
+                            .clicked()
+                        {
+                            intents.push(Intent::PrepareBatch(detail.batch.id));
+                        }
+                        ui.label(
+                            block.unwrap_or(
+                                "Review the operator and pending items before starting.",
+                            ),
+                        );
+                    } else if detail.batch.status == "Open" {
+                        ui.weak("No pending items, so there is nothing to run.");
+                    } else {
+                        ui.weak(format!("{} batches cannot be run.", detail.batch.status));
+                    }
+                    if ui.available_width() < 116. {
+                        ui.end_row();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        crate::edit::view::action(
+                            ui,
+                            model.can_write(),
+                            "Delete batch",
+                            crate::controller::EditIntent::Open(crate::edit::Form::DeleteBatch(
+                                detail.batch.id,
+                            )),
+                            intents,
+                        );
+                    });
+                });
+            });
+            card(ui, |ui| {
+                crate::theme::strong(ui, "Batch items");
+                if detail.items.is_empty() {
+                    if matches!(detail.batch.status, "Finished" | "Expired") {
+                        ui.label(format!(
+                            "{} batch retains counts. Item rows have been removed.",
+                            detail.batch.status
+                        ));
+                    } else {
+                        ui.weak("No items match this page");
+                    }
+                }
+                table::show(
+                    ui,
+                    "batch-items",
+                    &[
+                        table::center("Position", 90.),
+                        table::text("Customer number", 164.),
+                        table::text("State", 116.),
+                        table::text("Reason", 170.),
+                    ],
+                    detail.items.len(),
+                    |ui, index, col| {
+                        let item = &detail.items[index];
+                        match col {
+                            0 => {
+                                ui.monospace(item.position.to_string());
+                            }
+                            1 => {
+                                ui.monospace(item.customer.as_deref().unwrap_or("—"));
+                            }
+                            2 => {
+                                ui.label(item.state);
+                            }
+                            _ => {
+                                ui.label(
+                                    item.reason
+                                        .map_or("—", |reason| model.hold_label.apply(reason)),
+                                );
+                            }
+                        }
+                    },
+                );
+                pagination::show(ui, model.browse.offset, detail.items.len(), intents);
+            });
+        } else {
+            waiting(ui, model);
+        }
+        return;
+    }
+    card(ui, |ui| {
+        crate::theme::bar(ui, |ui| {
+            filter(
+                ui,
+                "Batch status",
+                read::BATCH_STATUSES,
+                model.browse.batch_status,
+                Browse::BatchStatus,
+                intents,
+            );
+            if ui.button("Paste measurement").clicked() {
+                intents.push(Intent::Browse(Browse::PasteSurface));
+            }
+        });
+        ui.weak("Select a batch ID for details. Run batch opens a review before submission.");
+    });
+    blocked(ui, model.run_block());
+    if let Some(Data::Batches(rows)) = &model.read {
+        card(ui, |ui| {
+            if rows.is_empty() {
+                ui.weak("No batches match this page");
+            }
+            table::show_sorted(
+                ui,
+                "batch-list",
+                &[
+                    table::text("Batch ID", 285.),
+                    table::text("Operator", 108.).sortable(),
+                    table::text("Status", 78.).sortable(),
+                    table::number("Pending / total", 155.).sortable(),
+                    table::number("In run", 61.).sortable(),
+                    table::number("Done", 55.).sortable(),
+                    table::number("Skipped", 73.).sortable(),
+                    table::text("Action", 114.),
+                ],
+                rows.len(),
+                None,
+                |index, col| {
+                    let row = &rows[index];
+                    let count = |value: u64| Key::number(i64::try_from(value).ok());
+                    match col {
+                        1 => Key::text(Some(&row.operator)),
+                        2 => Key::text(Some(row.status)),
+                        3 => count(row.pending),
+                        4 => count(row.in_run),
+                        5 => count(row.done),
+                        6 => count(row.skipped),
+                        _ => Key::Missing,
+                    }
+                },
+                |ui, index, col| {
+                    let row = &rows[index];
+                    match col {
+                        0 => {
+                            if ui.button(row.id.to_string()).clicked() {
+                                intents.push(Intent::Browse(Browse::Batch(row.id)));
+                            }
+                        }
+                        1 => {
+                            ui.monospace(&row.operator);
+                        }
+                        2 => {
+                            ui.label(row.status);
+                        }
+                        3 => {
+                            ui.monospace(format!("{}/{} pending", row.pending, row.total));
+                        }
+                        4 => {
+                            ui.monospace(row.in_run.to_string());
+                        }
+                        5 => {
+                            ui.monospace(row.done.to_string());
+                        }
+                        6 => {
+                            ui.monospace(row.skipped.to_string());
+                        }
+                        _ if row.status == "Open" && row.pending > 0 => {
+                            let block = model.run_block();
+                            let ready = model.can_write() && block.is_none();
+                            if ui
+                                .add_enabled(ready, primary("Run batch…"))
+                                .on_disabled_hover_text(block.unwrap_or_default())
+                                .clicked()
+                            {
+                                intents.push(Intent::PrepareBatch(row.id));
+                            }
+                        }
+                        _ => {
+                            if ui.button("Details").clicked() {
+                                intents.push(Intent::Browse(Browse::Batch(row.id)));
+                            }
+                        }
+                    }
+                },
+            );
+            pagination::show(ui, model.browse.offset, rows.len(), intents);
+        });
+    } else {
+        waiting(ui, model);
+    }
+}
+
+pub(crate) fn paste(
+    ui: &mut Ui,
+    draft: &PasteDraft,
+    limit: Option<usize>,
+    drafts: &mut Drafts,
+    intents: &mut Vec<Intent>,
+) {
+    ui.heading("Batch paste");
+    ui.label("Paste comma-separated customer numbers to check their size.");
+    let pasted = ui.input_mut(|input| {
+        let index = input
+            .events
+            .iter()
+            .rposition(|event| matches!(event, egui::Event::Paste(_)))?;
+        match input.events.remove(index) {
+            egui::Event::Paste(text) => Some(text),
+            _ => unreachable!(),
+        }
+    });
+    if let Some(text) = pasted {
+        drafts.incoming_paste = Some(zeroize::Zeroizing::new(text));
+        intents.push(Intent::AcceptPaste);
+        ui.ctx().request_repaint();
+    }
+    ui.horizontal(|ui| {
+        if ui.add(primary("Paste")).clicked() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+        if ui
+            .add_enabled(!draft.text.is_empty(), egui::Button::new("Clear"))
+            .clicked()
+        {
+            intents.push(Intent::ClearPaste);
+        }
+    });
+    if !draft.text.is_empty() {
+        crate::theme::strong(ui, "Preview");
+        ui.monospace(draft.masked_preview());
+    }
+    if let Some(metrics) = &draft.metrics {
+        metric(
+            ui,
+            if limit.is_some() {
+                "Entries"
+            } else {
+                "Entries (default limit)"
+            },
+            metrics.entries,
+            limit.unwrap_or(MAX_BATCH_SIZE),
+        );
+        metric(ui, "Characters", metrics.characters, MAX_PASTE_CHARS);
+        metric(ui, "JSON body bytes", metrics.json_bytes, MAX_BODY_BYTES);
+    }
+}
+
+pub(crate) fn metric(ui: &mut Ui, label: &str, measured: usize, limit: usize) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.monospace(format!("{measured} / {limit}"));
+        if measured > limit {
+            dot(ui, Tone::Failed, "Above limit");
+        }
+    });
+}

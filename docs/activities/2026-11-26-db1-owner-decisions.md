@@ -1,6 +1,6 @@
 # DB1 customer queues and recovery evidence
 
-Six fictional customer queues now have exact-order checks in SQLite and PostgreSQL. The owner approved the rules. Acceptance of these example queues and a replay by another developer remain open. [Selection decisions](../plans/2026-11-26-plan-owner-questions-and-answers.md#database-plan-questions) · [SQL example](../../db_query/db1-customer-queue-example.sql) · [Pytest assertions](../../tests/contract/test_db1_customer_queue_example.py#L15)
+Six fictional customer queues now have exact-order checks in SQLite and PostgreSQL. The owner approved the rules. Acceptance of these example queues and a replay by another developer remain open. [Selection decisions](../plans/2026-11-26-plan-owner-questions-and-answers.md#database-plan-questions) · [SQL example](../../db_query/examples/db1-customer-queue-example.sql) · [Pytest assertions](../../tests/contract/test_db1_customer_queue_example.py#L15)
 
 ## How to check
 
@@ -34,7 +34,7 @@ The journal records an attempt with `INSERT INTO events(id, ready, source, paylo
 
 ## F157 · VERIFIED · The day and month boundaries give the expected queues on both engines
 
-In the example, C has an empty status and no sale. A ran out of stock, B reached the registration limit, and D reached the monthly maximum on October 30. E previously completed a sale. F was untouched in the last run. E and F have identical update dates. The input puts F before E so the expected E–F order checks the final tie-breaker. [Fictional rows](../../db_query/db1-customer-queue-example.sql#L3) · [Order and eligibility](../../db_query/db1-customer-queue-example.sql#L21)
+In the example, C has an empty status and no sale. A ran out of stock, B reached the registration limit, and D reached the monthly maximum on October 30. E previously completed a sale. F was untouched in the last run. E and F have identical update dates. The input puts F before E so the expected E–F order checks the final tie-breaker. [Fictional rows](../../db_query/examples/db1-customer-queue-example.sql#L3) · [Order and eligibility](../../db_query/examples/db1-customer-queue-example.sql#L21)
 
 | Scenario | Expected queue | What the owner can check |
 | --- | --- | --- |
@@ -45,9 +45,9 @@ In the example, C has an empty status and no sale. A ran out of stock, B reached
 | November 2, restart after C | A B D E F | The example supplies a confirmed final outcome for C today. |
 | Outside area eligible | G | The operator has exhausted eligible inside customers and may choose outside under the monthly share rule. |
 
-Each scenario starts independently with the stated inputs. Calendar dates are fixed WIB dates. The outside decision and C’s final outcome are inputs. The test makes no sale and reads only fictional rows. SQLite 3.50.4 and PostgreSQL 18.4 both passed the same six assertions at base `6a7a97b` plus these edits. [Scenario inputs](../../db_query/db1-customer-queue-example.sql#L11) · [Expected queues](../../tests/contract/test_db1_customer_queue_example.py#L15)
+Each scenario starts independently with the stated inputs. Calendar dates are fixed WIB dates. The outside decision and C’s final outcome are inputs. The test makes no sale and reads only fictional rows. SQLite 3.50.4 and PostgreSQL 18.4 both passed the same six assertions at base `6a7a97b` plus these edits. [Scenario inputs](../../db_query/examples/db1-customer-queue-example.sql#L11) · [Expected queues](../../tests/contract/test_db1_customer_queue_example.py#L15)
 
-**Deliberate differences from F120.** The saved query gives an old monthly maximum priority over yesterday’s stock retry and orders peers by historical maximum quota, then update time. DB1 gives new customers, stock retries and registration retries precedence. Within each group the oldest update wins, then the customer key breaks an exact tie. Same-day retries wait. These changes describe the example only. [Earlier query priorities](../plans/2026-11-25-plan-database-customer-selection.md#f120--verified--eligibility-comes-before-priority) · [Fixture ordering](../../db_query/db1-customer-queue-example.sql#L24)
+**Deliberate differences from F120.** The saved query gives an old monthly maximum priority over yesterday’s stock retry and orders peers by historical maximum quota, then update time. DB1 gives new customers, stock retries and registration retries precedence. Within each group the oldest update wins, then the customer key breaks an exact tie. Same-day retries wait. These changes describe the example only. [Earlier query priorities](../plans/2026-11-25-plan-database-customer-selection.md#f120--verified--eligibility-comes-before-priority) · [Fixture ordering](../../db_query/examples/db1-customer-queue-example.sql#L24)
 
 **Rule glossary.** Customer allocation counts people per operator and area. Outside share counts confirmed outside sales divided by all confirmed sales for that operator in the WIB month. Daily stock counts confirmed units per operator. `KUOTA` counts a customer’s quota used this month. `MAX_KUOTA` records the historical high. A final outcome is a confirmed terminal result for the customer that day. An uncertain outcome requires reconciliation. [Owner decisions Q14–Q23](../plans/2026-11-26-plan-owner-questions-and-answers.md#database-plan-questions)
 

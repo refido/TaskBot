@@ -2,14 +2,24 @@ from datetime import datetime
 
 import pytest
 
-import src.infrastructure.database.operator_store as operator_store_module
-from src.infrastructure.database.operator_store import (
+import src.database.operator_quota_store.operator_store as operator_store_module
+from src.database.operator_quota_store import operator_table_setup, operator_targets
+from src.database.operator_quota_store._operator_sql import (
+    TECHNICAL_ERROR_CODE,
+    normalized_upsert_sql,
+    upsert_sql,
+)
+from src.database.operator_quota_store.operator_store import (
     DatabaseConfig,
     OperatorDatabaseManager,
     OperatorDbRecord,
     OperatorTargets,
     format_db_datetime,
     read_report_payloads,
+)
+from src.database.operator_quota_store.report_payload_records import (
+    _DEFAULT_ERROR_MAPPING,
+    _STATUS_MAPPINGS,
 )
 
 
@@ -36,7 +46,7 @@ def test_database_config_loads_required_env_values():
 def test_database_config_registers_password_as_private(monkeypatch):
     registered_values = []
     monkeypatch.setattr(
-        operator_store_module,
+        operator_targets,
         "register_private_values",
         lambda *values: registered_values.extend(values),
     )
@@ -478,6 +488,18 @@ def test_upsert_preserves_stored_customer_fields_when_newer_payload_is_blank():
     assert "Identifier('JENIS_PENGGUNA')" in statement
 
 
+def test_both_stores_keep_the_known_row_on_a_technical_error():
+    assert _STATUS_MAPPINGS["error"].status_code == TECHNICAL_ERROR_CODE
+    assert _DEFAULT_ERROR_MAPPING.status_code == TECHNICAL_ERROR_CODE
+    for statement, column in (
+        (upsert_sql("OPERATOR_1"), "STATUS_CODE"),
+        (normalized_upsert_sql(1), "status_code"),
+    ):
+        *_, condition = repr(statement).rpartition("WHERE EXCLUDED.")
+        assert f"Identifier('{column}')" in condition
+        assert f"Literal({TECHNICAL_ERROR_CODE})" in condition
+
+
 def test_sync_report_payloads_only_writes_the_supplied_batch():
     class FakeCursor:
         def __init__(self):
@@ -872,7 +894,9 @@ def test_manager_uses_configured_dynamic_tables_for_setup_reset_and_logging(
         def __exit__(self, exc_type, exc, tb):
             return False
 
-    monkeypatch.setattr(operator_store_module, "logger", CapturingLogger())
+    logger = CapturingLogger()
+    monkeypatch.setattr(operator_table_setup, "logger", logger)
+    monkeypatch.setattr(operator_store_module, "logger", logger)
     created_tables = []
     migrated_tables = []
     monkeypatch.setattr(

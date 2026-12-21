@@ -4,9 +4,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.infrastructure.reporting.file_writer import FileWriter
-from src.infrastructure.reporting.models import TransactionRow
-from src.web.reporter import TransactionReporter
+from src.reporting.report_files.file_writer import FileWriter
+from src.reporting.report_files.models import TransactionRow
+from src.reporting.transaction_report_coordinator import TransactionReporter
 
 
 def make_writer(folder):

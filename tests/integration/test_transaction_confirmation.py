@@ -1,8 +1,8 @@
 import pytest
 
-from src.infrastructure.browser.page_objects.cek_penjualan_page import CekPenjualan
-from src.pipelines.slider.success import SuccessDetector
-from src.pipelines.slider.types import SliderConfig
+from src.puzzle_solving.slider_movement.success import SuccessDetector
+from src.puzzle_solving.slider_movement.types import SliderConfig
+from src.web_automation.pages.sales_check_page import CekPenjualan
 
 SUCCESS = "<button>KEMBALI KE HALAMAN UTAMA</button>"
 BLOCKER = (

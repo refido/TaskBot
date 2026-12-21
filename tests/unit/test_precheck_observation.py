@@ -7,12 +7,11 @@ from unittest.mock import Mock
 import pytest
 from playwright.sync_api import Error, TimeoutError
 
-from src.application.models.customer_workflow import (
-    CustomerState,
-    UnexpectedCustomerStateError,
+from src.business_workflow.customer_transaction.transaction_prechecks import (
+    TransactionPrechecksService,
 )
-from src.application.services.transaction_prechecks import TransactionPrechecksService
-from src.web.session_state import SessionExpiredError
+from src.shared.customer_workflow import CustomerState, UnexpectedCustomerStateError
+from src.web_automation.browser_session.session_state import SessionExpiredError
 
 MODALS = (
     "not_registered",
@@ -290,7 +289,9 @@ def test_invalid_modal_vocabulary_is_not_silently_normalized(case):
     ],
 )
 def test_browser_observer_exception_contract(stage, error_type):
-    from src.infrastructure.browser.precheck_observer import BrowserPrecheckObserver
+    from src.web_automation.page_observation.precheck_observer import (
+        BrowserPrecheckObserver,
+    )
 
     observer = BrowserPrecheckObserver()
     error = error_type("probe failure")
@@ -321,7 +322,9 @@ def test_browser_observer_exception_contract(stage, error_type):
 
 
 def test_browser_observer_legacy_fallback_and_current_dependencies():
-    from src.infrastructure.browser.precheck_observer import BrowserPrecheckObserver
+    from src.web_automation.page_observation.precheck_observer import (
+        BrowserPrecheckObserver,
+    )
 
     observer = BrowserPrecheckObserver()
     calls = []
@@ -361,8 +364,10 @@ def test_browser_observer_legacy_fallback_and_current_dependencies():
     ],
 )
 def test_explicit_observer_injection_does_not_invoke_ui(state, monkeypatch):
-    import src.application.services.transaction_prechecks as prechecks
-    from src.infrastructure.browser.precheck_observer import BrowserPrecheckObserver
+    import src.business_workflow.customer_transaction.transaction_prechecks as prechecks
+    from src.web_automation.page_observation.precheck_observer import (
+        BrowserPrecheckObserver,
+    )
 
     observer = Mock(spec=BrowserPrecheckObserver)
     observer.login_visible.return_value = state is CustomerState.SESSION_EXPIRED
@@ -385,8 +390,10 @@ def test_explicit_observer_injection_does_not_invoke_ui(state, monkeypatch):
 
 
 def test_default_action_construction_is_preserved(monkeypatch):
-    import src.application.services.transaction_prechecks as prechecks
-    from src.infrastructure.browser.precheck_observer import BrowserPrecheckObserver
+    import src.business_workflow.customer_transaction.transaction_prechecks as prechecks
+    from src.web_automation.page_observation.precheck_observer import (
+        BrowserPrecheckObserver,
+    )
 
     factories = {}
     for name in (
@@ -414,7 +421,9 @@ def test_default_action_construction_is_preserved(monkeypatch):
 
 
 def test_component_truthiness_errors_keep_existing_boundary():
-    from src.infrastructure.browser.precheck_observer import BrowserPrecheckObserver
+    from src.web_automation.page_observation.precheck_observer import (
+        BrowserPrecheckObserver,
+    )
 
     class Unsupported:
         def __bool__(self):

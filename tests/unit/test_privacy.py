@@ -1,6 +1,6 @@
 import pytest
 
-from src import privacy
+from src.shared import privacy
 
 
 @pytest.mark.parametrize("mask", [False, True])

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from src.application.use_cases import export_session as usecase
-from src.infrastructure.database import operator_store
+from src.database.operator_quota_store import operator_store, operator_table_setup
 from src.infrastructure.sessions import export_service as export
 
 PRECEDENCE_CASES = [
@@ -49,7 +49,7 @@ def database(monkeypatch):
     manager.config = SimpleNamespace(name="audit", maintenance_name="postgres")
     manager._log_context = Mock(return_value={})
     manager._connect = Mock(return_value=connection)
-    monkeypatch.setattr(operator_store, "logger", Mock())
+    monkeypatch.setattr(operator_table_setup, "logger", Mock())
     return SimpleNamespace(manager=manager, connection=connection, cursor=cursor)
 
 
@@ -198,6 +198,7 @@ def browser_export(monkeypatch, tmp_path):
         run=lambda: export.export_account_session(config, tmp_path),
         context=context,
         page=page,
+        dashboard=dashboard,
         playwright=playwright,
         owner=owner,
         reader=reader,
@@ -257,11 +258,29 @@ def test_browser_export_precedence(browser_export, stage, primary_type, cleanup_
             payloads["session_summary.json"]["captured_at_iso"]
             == "2026-09-15T00:00:00+00:00"
         )
+        case.dashboard.assert_profile_name_is.assert_called_once_with(
+            case.dashboard.get_profile_name.return_value
+        )
         assert payloads["session_summary.json"]["current_stock"] == 7
         case.page.wait_for_timeout.assert_any_call(export.DEFAULT_NETWORK_WAIT_MS)
     else:
         case.reader.assert_not_called()
         case.writer.assert_not_called()
+
+
+def test_browser_export_missing_profile_skips_stability_check(browser_export):
+    case = browser_export
+    case.dashboard.get_profile_name.return_value = None
+    case.run()
+
+    case.dashboard.assert_profile_name_is.assert_not_called()
+    (summary,) = [
+        call.args[1]
+        for call in case.writer.call_args_list
+        if call.args[0].name == "session_summary.json"
+    ]
+    assert summary["profile_name"] == "-"
+    assert summary["current_stock"] == 7
 
 
 def test_context_acquisition_failure_has_nothing_to_close(browser_export):

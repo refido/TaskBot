@@ -1,0 +1,383 @@
+diff --git a/gui/src/app.rs b/gui/src/app.rs
+index c44cbb1..88a1ca1 100644
+--- a/gui/src/app.rs
++++ b/gui/src/app.rs
+@@ -23,6 +23,7 @@ struct App {
+     start: Instant,
+     backend: crate::backend_view::Panel,
+     docs_probe: Option<crate::read_transport::docs::DocsProbe>,
++    diagnostics_probe: Option<crate::diagnostics::Probe>,
+     #[cfg(all(feature = "bench", windows))]
+     bench: crate::bench::Bench,
+ }
+@@ -78,6 +79,7 @@ pub fn run() -> eframe::Result {
+                 start,
+                 backend: crate::backend_view::Panel::new(&cc.egui_ctx),
+                 docs_probe: None,
++                diagnostics_probe: None,
+                 #[cfg(all(feature = "bench", windows))]
+                 bench: crate::bench::Bench::new(&origin),
+             }))
+@@ -175,6 +177,7 @@ impl eframe::App for App {
+         self.backend
+             .render(ctx, self.origin.as_ref().ok(), &self.controller);
+         self.poll_api_docs(ctx);
++        self.poll_diagnostics(ctx);
+ 
+         // Render the model with scoped draft access.
+         let intents = view::render(
+@@ -269,6 +272,34 @@ impl App {
+         }
+     }
+ 
++    /// Read the logging levels once per unlock, on its own thread, when Settings opens.
++    fn poll_diagnostics(&mut self, ctx: &egui::Context) {
++        if let Some(probe) = &self.diagnostics_probe
++            && let Some(reading) = probe.poll()
++        {
++            let session = probe.session();
++            self.diagnostics_probe = None;
++            self.controller.diagnostics_probe_done(session, reading);
++            ctx.request_repaint();
++        }
++        if self.diagnostics_probe.is_none()
++            && let Some(api) = self
++                .origin
++                .clone()
++                .ok()
++                .and_then(|origin| Api::from_origin(origin).ok())
++            && let Some((session, token)) = self.controller.diagnostics_probe_wanted()
++        {
++            let context = ctx.clone();
++            self.diagnostics_probe = Some(crate::diagnostics::Probe::start(
++                api,
++                token,
++                session,
++                move || context.request_repaint(),
++            ));
++        }
++    }
++
+     /// Probe `/v1/docs` while Help is open, again after an origin change or "Check again".
+     fn poll_api_docs(&mut self, ctx: &egui::Context) {
+         use crate::read_transport::docs::{DocsAvailability, DocsProbe};
+diff --git a/gui/src/controller.rs b/gui/src/controller.rs
+index a468381..5be1f67 100644
+--- a/gui/src/controller.rs
++++ b/gui/src/controller.rs
+@@ -3,6 +3,7 @@ pub use write::{EditIntent, WriteAction, WriteCompletion, WriteIssue, WriteJob,
+ mod browse;
+ mod customers;
+ mod dedupe;
++mod diagnostics;
+ mod recovery;
+ mod run_queue;
+ mod search;
+@@ -109,6 +110,7 @@ pub struct Controller {
+     operator_baseline: Option<crate::edit::OperatorDraft>,
+     last_success_at: Option<Duration>,
+     finished_totals: Arc<HashMap<uuid::Uuid, Counts>>,
++    diagnostics_asked: Option<u64>,
+ }
+ 
+ impl Controller {
+@@ -284,6 +286,8 @@ impl Controller {
+         self.reset_search();
+         self.reset_dedupe(false);
+         self.model.recovery = Default::default();
++        self.model.diagnostics = Default::default();
++        self.diagnostics_asked = None;
+         self.close_editor();
+         self.queued_write = None;
+         self.retained_batch = None;
+diff --git a/gui/src/controller/diagnostics.rs b/gui/src/controller/diagnostics.rs
+new file mode 100644
+index 0000000..13cbe5b
+--- /dev/null
++++ b/gui/src/controller/diagnostics.rs
+@@ -0,0 +1,27 @@
++//! When the shell reads the logging levels (LG1): once per unlock, on Settings.
++use std::sync::Arc;
++
++use zeroize::Zeroizing;
++
++use super::Controller;
++use crate::{diagnostics::Reading, model::Page};
++
++impl Controller {
++    /// The session and token for one probe, the first time Settings is open.
++    pub fn diagnostics_probe_wanted(&mut self) -> Option<(u64, Arc<Zeroizing<String>>)> {
++        if self.model.page != Page::Settings || self.diagnostics_asked.is_some() {
++            return None;
++        }
++        let token = Arc::clone(self.token.as_ref()?);
++        self.diagnostics_asked = Some(self.session);
++        Some((self.session, token))
++    }
++
++    /// Apply the answer to the probe of this unlock. Navigation raises the session,
++    /// so the answer is matched to the session the probe was started in.
++    pub fn diagnostics_probe_done(&mut self, session: u64, reading: Reading) {
++        if self.diagnostics_asked == Some(session) {
++            self.model.diagnostics = reading;
++        }
++    }
++}
+diff --git a/gui/src/diagnostics.rs b/gui/src/diagnostics.rs
+index d6e3e0c..04639bb 100644
+--- a/gui/src/diagnostics.rs
++++ b/gui/src/diagnostics.rs
+@@ -4,11 +4,6 @@
+ //! This module holds the wire type, the read and the wording. It never shows a
+ //! path, a secret or a raw configured value: the API sends a level name or null,
+ //! and a name outside the fixed list is treated as not a level here as well.
+-// The integrator draws this card from Settings; until then only the tests call it.
+-#![cfg_attr(
+-    not(test),
+-    allow(dead_code, reason = "wired into Settings by the integrator")
+-)]
+ 
+ use serde::Deserialize;
+ 
+diff --git a/gui/src/diagnostics_tests.rs b/gui/src/diagnostics_tests.rs
+index a5db267..e0f9dc9 100644
+--- a/gui/src/diagnostics_tests.rs
++++ b/gui/src/diagnostics_tests.rs
+@@ -1,7 +1,7 @@
+ //! Tests for the read-only logging levels card (parity Q10a, package LG1).
+ //!
+-//! The fixture module is included by path until the integrator registers it in
+-//! `fixture.rs`, and the tests serve it through their own one-route router.
++//! The read tests use their own one-route router to record the request; the
++//! wiring tests use the shared fixture server.
+ use std::sync::{Arc, Mutex};
+ 
+ use axum::{Router, extract::Request, http::HeaderMap, routing::any};
+@@ -14,16 +14,19 @@ use serde_json::json;
+ 
+ use crate::{
+     client::Api,
++    controller::{Clock, Completion, Controller, Intent},
+     diagnostics::{
+         CHANGE_NOTE, FAILED_NOTE, INVALID_NOTE, Level, LoggingLevels, Origin, Reading, SOURCE_NOTE,
+         State, TITLE, read, rows,
+     },
+     diagnostics_view,
++    fixture::{self, Scenario},
++    model::Page,
+     synthetic::TOKEN,
++    transport, view,
+ };
+ 
+-#[path = "fixture/diagnostics.rs"]
+-mod fixture_diagnostics;
++use crate::fixture::diagnostics as fixture_diagnostics;
+ use fixture_diagnostics::{Kind, body};
+ 
+ fn levels(kind: Kind) -> LoggingLevels {
+@@ -288,3 +291,95 @@ fn the_card_has_no_control_and_shows_no_path() {
+         assert!(!text.contains('\\') && !text.contains('/'), "{text}");
+     }
+ }
++
++// --- Shell wiring ------------------------------------------------------------
++
++fn clock() -> Clock {
++    Clock {
++        elapsed: std::time::Duration::ZERO,
++        utc: "2026-12-06T01:00:00Z".parse().unwrap(),
++    }
++}
++
++fn unlocked() -> Controller {
++    let mut controller = Controller::default();
++    controller.drafts.token.push_str(TOKEN);
++    controller.dispatch(Intent::Unlock, &clock());
++    controller
++}
++
++#[test]
++fn the_probe_is_wanted_once_per_unlock_and_only_on_settings() {
++    let mut controller = Controller::default();
++    controller.model.page = Page::Settings;
++    assert!(controller.diagnostics_probe_wanted().is_none());
++
++    let mut controller = unlocked();
++    assert!(controller.diagnostics_probe_wanted().is_none());
++    controller.dispatch(Intent::Navigate(Page::Settings), &clock());
++    assert!(controller.diagnostics_probe_wanted().is_some());
++    assert!(controller.diagnostics_probe_wanted().is_none());
++    controller.dispatch(Intent::Navigate(Page::Runs), &clock());
++    controller.dispatch(Intent::Navigate(Page::Settings), &clock());
++    assert!(controller.diagnostics_probe_wanted().is_none());
++}
++
++#[test]
++fn an_answer_survives_navigation_but_not_a_lock() {
++    let mut controller = unlocked();
++    controller.dispatch(Intent::Navigate(Page::Settings), &clock());
++    let (asked, _) = controller.diagnostics_probe_wanted().unwrap();
++    // Every navigation raises the controller session.
++    controller.dispatch(Intent::Navigate(Page::Runs), &clock());
++    assert_ne!(controller.session(), asked);
++    controller.diagnostics_probe_done(asked, Reading::Hidden);
++    assert_eq!(controller.model.diagnostics, Reading::Hidden);
++
++    controller.dispatch(Intent::Lock, &clock());
++    assert_eq!(controller.model.diagnostics, Reading::Loading);
++    controller.diagnostics_probe_done(asked, Reading::Failed);
++    assert_eq!(controller.model.diagnostics, Reading::Loading);
++
++    controller.drafts.token.push_str(TOKEN);
++    controller.dispatch(Intent::Unlock, &clock());
++    controller.dispatch(Intent::Navigate(Page::Settings), &clock());
++    let (again, _) = controller.diagnostics_probe_wanted().unwrap();
++    controller.diagnostics_probe_done(asked, Reading::Failed);
++    assert_eq!(controller.model.diagnostics, Reading::Loading);
++    controller.diagnostics_probe_done(again, Reading::Failed);
++    assert_eq!(controller.model.diagnostics, Reading::Failed);
++}
++
++#[tokio::test]
++async fn settings_shows_the_card_from_the_fixture_route() {
++    for (kind, shown) in [(Kind::Configured, true), (Kind::Hidden, false)] {
++        let url = fixture::serve_test(Scenario::Diagnostics(kind), clock().utc).await;
++        let api = Api::new(&url).unwrap();
++        let mut controller = unlocked();
++        controller.dispatch(Intent::Navigate(Page::Settings), &clock());
++        let poll = controller.advance(&clock(), true).unwrap();
++        let result = transport::request(&api, &poll).await;
++        controller.complete(
++            Completion {
++                session: poll.session,
++                generation: poll.generation,
++                day: poll.day,
++                result,
++            },
++            &clock(),
++        );
++        let (session, token) = controller.diagnostics_probe_wanted().unwrap();
++        controller.diagnostics_probe_done(session, read(&api, token.as_str()).await);
++
++        let harness = Harness::builder()
++            .with_size(egui::vec2(1250., 2300.))
++            .build_state(
++                |ctx, controller: &mut Controller| {
++                    view::render(ctx, &controller.model, &mut controller.drafts, None);
++                },
++                controller,
++            );
++        harness.get_by_label("Edit settings");
++        assert_eq!(harness.query_by_label(TITLE).is_some(), shown, "{kind:?}");
++    }
++}
+diff --git a/gui/src/diagnostics_view.rs b/gui/src/diagnostics_view.rs
+index 0f2d96d..df05629 100644
+--- a/gui/src/diagnostics_view.rs
++++ b/gui/src/diagnostics_view.rs
+@@ -3,11 +3,6 @@
+ //! Shown only when the API returned the levels. A 404 (switch off) hides it and
+ //! leaves Settings as it was. The card has no control: levels change in the
+ //! configuration on this PC.
+-// The integrator draws this card from Settings; until then only the tests call it.
+-#![cfg_attr(
+-    not(test),
+-    allow(dead_code, reason = "wired into Settings by the integrator")
+-)]
+ 
+ use eframe::egui::Ui;
+ 
+diff --git a/gui/src/fixture.rs b/gui/src/fixture.rs
+index bc87d17..7bf64ae 100644
+--- a/gui/src/fixture.rs
++++ b/gui/src/fixture.rs
+@@ -1,6 +1,7 @@
+ //! Synthetic loopback fixture shared by the standalone binary and contract tests.
+ mod customers;
+ mod dedupe;
++pub(crate) mod diagnostics;
+ mod recovery;
+ mod run_queue;
+ mod search;
+@@ -80,6 +81,8 @@ pub enum Scenario {
+     CustomerInterleaved,
+     PreviewUnavailable,
+     Deduplication(DedupeScenario),
++    /// The logging levels route; every other scenario has it switched off.
++    Diagnostics(diagnostics::Kind),
+     #[cfg(test)]
+     SummaryLifecycle,
+     #[cfg(test)]
+@@ -143,7 +146,10 @@ impl Scenario {
+             "recovery_identity" => Self::RecoveryIdentity,
+             "recovery_number_unavailable" => Self::RecoveryNumberUnavailable,
+             "docs_off" => Self::DocsOff,
+-            _ => Self::Deduplication(DedupeScenario::parse(raw)?),
++            _ => match diagnostics::Kind::parse(raw) {
++                Some(kind) => Self::Diagnostics(kind),
++                None => Self::Deduplication(DedupeScenario::parse(raw)?),
++            },
+         })
+     }
+ 
+@@ -215,6 +221,7 @@ fn router(scenario: Scenario, now: DateTime<Utc>) -> Router {
+             axum::routing::post(create_batch),
+         )
+         .route("/v1/settings", get(settings).patch(patch_settings))
++        .route("/v1/diagnostics/logging", get(logging_levels))
+         .route(
+             "/v1/operators/{operator_id}/queue-preview",
+             get(customers::queue_preview),
+@@ -407,6 +414,14 @@ async fn docs_schema(State(state): State<Fixture>, request: Request) -> Response
+     })
+ }
+ 
++async fn logging_levels(State(state): State<Fixture>) -> Response {
++    let kind = match state.scenario {
++        Scenario::Diagnostics(kind) => kind,
++        _ => diagnostics::Kind::Hidden,
++    };
++    diagnostics::response(kind).into_response()
++}
++
+ async fn health() -> Json<Health> {
+     Json(Health {
+         status: HealthStatus::Ok,
+diff --git a/gui/src/fixture/diagnostics.rs b/gui/src/fixture/diagnostics.rs
+index 2b091d4..c6d741c 100644
+--- a/gui/src/fixture/diagnostics.rs
++++ b/gui/src/fixture/diagnostics.rs
+@@ -1,7 +1,7 @@
+ //! Synthetic logging levels for the fixture server (LG1).
+ //!
+-//! The integrator wires `Kind` into `Scenario` and the router. Until then these
+-//! functions are exercised by `diagnostics_tests.rs` through its own small router.
++//! `Scenario::Diagnostics` picks the kind. `diagnostics_tests.rs` also serves these
++//! through its own small router, to record the request.
+ use axum::{Json, http::StatusCode, response::IntoResponse};
+ use serde_json::{Value, json};
+ 
+diff --git a/gui/src/model.rs b/gui/src/model.rs
+index 80db606..5f5ba20 100644
+--- a/gui/src/model.rs
++++ b/gui/src/model.rs
+@@ -241,6 +241,7 @@ pub struct Model {
+     pub search: crate::search::State,
+     pub recovery: crate::recovery::State,
+     pub dedupe: crate::dedupe::State,
++    pub diagnostics: crate::diagnostics::Reading,
+     pub read: Option<crate::read::Data>,
+     pub unlocked: bool,
+     pub page: Page,
+diff --git a/gui/src/read_view.rs b/gui/src/read_view.rs
+index ad51d28..6059eff 100644
+--- a/gui/src/read_view.rs
++++ b/gui/src/read_view.rs
+@@ -40,6 +40,7 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
+                 );
+                 show_settings(ui, settings);
+                 crate::edit_view::history_limit(ui, model, settings.history.len(), intents);
++                crate::diagnostics_view::show(ui, &model.diagnostics);
+             } else {
+                 waiting(ui, model);
+             }
