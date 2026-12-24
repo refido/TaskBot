@@ -158,6 +158,8 @@ uv run --locked pytest
 npm run --silent lint:md
 ```
 
+The tests of the API's docs page need three Swagger files on the PC, outside the repository, and use no network. Fetch them once with `uv run --locked python tests/harness/swagger_assets.py provision`. [What is locked](docs/activities/2026-12-25-test-gate-evidence.md#swagger-without-a-network)
+
 GUI checks (`cargo fmt`, `clippy`, `test`) are in the [GUI README](gui/README.md#build-and-test). The semantic selectors for `Pernyataan Persetujuan`, `Update Data Pelanggan`, `btnSubmitUpdate`, `YA, Perbarui DATA PELANGGAN` and `KEMBALI KE HALAMAN UTAMA` need live verification whenever the shop's UI changes. Contributors and automated agents follow [AGENTS.md](AGENTS.md).
 
 ## Documentation
