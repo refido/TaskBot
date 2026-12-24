@@ -14,7 +14,7 @@ use crate::{
         view::{known, others, pick, progress},
     },
     status::{Tone, dot, sentence},
-    theme::{bar, card, strong},
+    theme::{bar, card, prose, title},
 };
 
 pub const OFF: &str = "Rekap capture is off. It needs the owner passphrase, and \
@@ -69,8 +69,9 @@ fn content(
     operators: Option<&[Operator]>,
     intents: &mut Vec<Intent>,
 ) {
-    strong(ui, "Rekap capture");
-    ui.label(
+    title(ui, "Rekap capture", 16.);
+    prose(
+        ui,
         "Read the shop's report pages of one operator and one day, and keep how they are built \
          as files on this PC, without customer data.",
     );
@@ -91,7 +92,7 @@ fn content(
 }
 
 fn ended(ui: &mut Ui, text: &str, intents: &mut Vec<Intent>) {
-    ui.label(text);
+    prose(ui, text);
     bar(ui, |ui| {
         if ui.button("Open the capture guide").clicked() {
             intents.push(Intent::OpenDoc(GUIDE));

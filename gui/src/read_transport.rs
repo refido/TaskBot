@@ -3,7 +3,7 @@ use crate::{
     client::{Api, Error},
     controller::{Poll, valid_operator_id},
     model::{Counts, Problem},
-    read::{self, Data, PAGE_SIZE, Query},
+    read::{self, Data, PAGE_LIMIT, PAGE_SIZE, Query},
     runs::summary,
     transport::{problem, status},
     wire,
@@ -99,7 +99,7 @@ pub async fn read(api: &Api, poll: &Poll) -> Result<Data, Problem> {
             Data::Operator(operator(api.operator(token, id).await.map_err(problem)?))
         }
         Query::Batches { status, offset } => {
-            let limit = PAGE_SIZE.to_string();
+            let limit = PAGE_LIMIT.to_string();
             let offset = offset.to_string();
             let mut query = vec![("limit", limit.as_str()), ("offset", offset.as_str())];
             if !status.is_empty() {
@@ -117,7 +117,7 @@ pub async fn read(api: &Api, poll: &Poll) -> Result<Data, Problem> {
             reason,
             offset,
         } => {
-            let limit = PAGE_SIZE.to_string();
+            let limit = PAGE_LIMIT.to_string();
             let offset = offset.to_string();
             let path_id = id.to_string();
             let mut query = vec![("limit", limit.as_str()), ("offset", offset.as_str())];
@@ -164,7 +164,7 @@ pub async fn read(api: &Api, poll: &Poll) -> Result<Data, Problem> {
             operator,
             offset,
         } => {
-            let limit = PAGE_SIZE.to_string();
+            let limit = PAGE_LIMIT.to_string();
             let offset = offset.to_string();
             let mut query = vec![("limit", limit.as_str()), ("offset", offset.as_str())];
             if !status.is_empty() {

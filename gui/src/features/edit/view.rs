@@ -1,7 +1,9 @@
 use crate::{
     controller::{EditIntent as Edit, Intent},
     edit::{Editor, Form, HISTORY_DEFAULT_ROWS, HISTORY_LIMITS, HistoryLimit, SettingsDraft},
+    facts, form,
     model::{Drafts, MAX_BATCH_SIZE, MAX_BODY_BYTES, MAX_PASTE_CHARS, Model},
+    status::{Tone, sentence},
     theme::card,
 };
 use eframe::egui::{self, Ui};
@@ -10,6 +12,40 @@ pub fn action(ui: &mut Ui, enabled: bool, label: &str, intent: Edit, intents: &m
     if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
         intents.push(Intent::Edit(intent));
     }
+}
+
+/// The action that ends a form, with the way out beside it.
+fn finish(
+    ui: &mut Ui,
+    model: &Model,
+    save: Option<&str>,
+    destructive: bool,
+    intents: &mut Vec<Intent>,
+) {
+    let idle = !model.editor.busy;
+    crate::theme::bar(ui, |ui| {
+        // It keeps its place when a review adds the next step, and so the keyboard focus.
+        if model.editor.form == Some(Form::Settings) && model.editor.conflict.is_none() {
+            // As tall as the button that a review adds, so both stand on one line.
+            let preview = egui::Button::new("Preview changes").min_size(egui::vec2(96., 32.));
+            if ui.add_enabled(idle, preview).clicked() {
+                intents.push(Intent::Edit(Edit::Preview));
+            }
+        }
+        if let Some(label) = save {
+            let enabled = idle && model.can_write();
+            let clicked = if destructive {
+                ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+            } else {
+                ui.add_enabled(enabled, crate::action::primary(label))
+                    .clicked()
+            };
+            if clicked {
+                intents.push(Intent::Edit(Edit::Confirm));
+            }
+        }
+        action(ui, idle, "Cancel", Edit::Dismiss, intents);
+    });
 }
 
 /// Settings-history row selector. `shown` is the number of history rows on screen;
@@ -122,8 +158,9 @@ pub fn queue_switch(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
             let count = review.runs.len();
             ui.label("Turning the queue off cancels queued database runs with the reason `database_queue_disabled`.");
             if review.runs_truncated {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
+                sentence(
+                    ui,
+                    Tone::Warning,
                     "The list is incomplete: only the first queued runs were read, so more queued database runs may exist and be cancelled.",
                 );
             }
@@ -208,122 +245,112 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
     };
     let editor = &model.editor;
     card(ui, |ui| {
-        ui.heading(match form {
-            Form::Settings => "Edit API settings",
-            Form::CreateOperator => "New operator",
-            Form::EditOperator => "Edit operator",
-            Form::Credentials => "Set credentials",
-            Form::DeleteOperator => "Confirm operator removal",
-            Form::DeleteBatch(_) => "Confirm batch deletion",
+        form::show(ui, |ui| {
+            crate::theme::title(
+                ui,
+                match form {
+                    Form::Settings => "Edit API settings",
+                    Form::CreateOperator => "New operator",
+                    Form::EditOperator => "Edit operator",
+                    Form::Credentials => "Set credentials",
+                    Form::DeleteOperator => "Confirm operator removal",
+                    Form::DeleteBatch(_) => "Confirm batch deletion",
+                },
+                20.,
+            );
+            if editor.busy {
+                ui.weak("Saving…");
+            }
+            ui.add_enabled_ui(!editor.busy, |ui| {
+                fields(ui, model, form, drafts, intents);
+            });
+            field_error(ui, editor, "Request");
+            let reviewed = editor.conflict.is_none() && !editor.review.is_empty();
+            let (save, destructive) = match form {
+                Form::Settings => (reviewed.then_some("Save settings"), false),
+                Form::CreateOperator | Form::EditOperator => (Some("Save operator"), false),
+                Form::Credentials => (Some("Save credentials"), false),
+                Form::DeleteOperator => (Some("Confirm operator removal"), true),
+                Form::DeleteBatch(_) => (Some("Confirm delete batch"), true),
+            };
+            finish(ui, model, save, destructive, intents);
         });
-        if editor.busy {
-            ui.label("Saving…");
-        }
-        ui.add_enabled_ui(!editor.busy, |ui| match form {
-            Form::Settings => settings(ui, model, &mut drafts.settings, intents),
-            Form::CreateOperator | Form::EditOperator => {
-                if form == Form::CreateOperator {
-                    text(ui, editor, "Operator ID", &mut drafts.operator.id);
-                }
-                text(ui, editor, "Display name", &mut drafts.operator.name);
-                text(ui, editor, "Legacy table", &mut drafts.operator.table);
-                if form == Form::CreateOperator {
-                    ui.weak("Leave the legacy table blank to assign the next available table.");
-                }
-                ui.checkbox(&mut drafts.operator.active, "Active");
-                field_error(ui, editor, "Active");
-                action(
-                    ui,
-                    model.can_write(),
-                    "Save operator",
-                    Edit::Confirm,
-                    intents,
-                );
-            }
-            Form::Credentials => {
-                secure(ui, editor, "Email", &mut drafts.credentials.email, false);
-                secure(ui, editor, "PIN", &mut drafts.credentials.pin, true);
-                action(
-                    ui,
-                    model.can_write(),
-                    "Save credentials",
-                    Edit::Confirm,
-                    intents,
-                );
-            }
-            Form::DeleteOperator => {
-                ui.label("Operators with batch or run history are deactivated.");
-                ui.monospace(&drafts.operator.id);
-                action(
-                    ui,
-                    model.can_write(),
-                    "Confirm operator removal",
-                    Edit::Confirm,
-                    intents,
-                );
-            }
-            Form::DeleteBatch(id) => {
-                ui.label("Delete this batch and its remaining items?");
-                ui.monospace(id.to_string());
-                action(
-                    ui,
-                    model.can_write(),
-                    "Confirm delete batch",
-                    Edit::Confirm,
-                    intents,
-                );
-            }
-        });
-        field_error(ui, editor, "Request");
-        action(ui, !editor.busy, "Cancel", Edit::Dismiss, intents);
     });
     true
 }
 
+fn fields(ui: &mut Ui, model: &Model, form: Form, drafts: &mut Drafts, intents: &mut Vec<Intent>) {
+    let editor = &model.editor;
+    match form {
+        Form::Settings => settings(ui, model, &mut drafts.settings, intents),
+        Form::CreateOperator | Form::EditOperator => {
+            if form == Form::CreateOperator {
+                text(ui, editor, "Operator ID", &mut drafts.operator.id);
+            }
+            text(ui, editor, "Display name", &mut drafts.operator.name);
+            text(ui, editor, "Legacy table", &mut drafts.operator.table);
+            if form == Form::CreateOperator {
+                ui.weak("Leave the legacy table blank to assign the next available table.");
+            }
+            toggle(ui, editor, "Active", &mut drafts.operator.active);
+        }
+        Form::Credentials => {
+            secure(ui, editor, "Email", &mut drafts.credentials.email, false);
+            secure(ui, editor, "PIN", &mut drafts.credentials.pin, true);
+        }
+        Form::DeleteOperator => {
+            ui.label("Operators with batch or run history are deactivated.");
+            ui.monospace(&drafts.operator.id);
+        }
+        Form::DeleteBatch(id) => {
+            ui.label("Delete this batch and its remaining items?");
+            ui.monospace(id.to_string());
+        }
+    }
+}
+
 fn secure(ui: &mut Ui, editor: &Editor, name: &str, value: &mut String, masked: bool) {
-    let label = ui.label(name).id;
     let id = ui.id().with(("credential", name));
-    let mut output = egui::TextEdit::singleline(value)
-        .id(id)
-        .password(masked)
-        .char_limit(256)
-        .show(ui);
-    output.response.labelled_by(label);
-    output.state.clear_undoer();
-    output.state.store(ui.ctx(), id);
+    form::row(ui, name, |ui, label| {
+        let mut output = egui::TextEdit::singleline(value)
+            .id(id)
+            .password(masked)
+            .char_limit(256)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        output.response.labelled_by(label.id);
+        output.state.clear_undoer();
+        output.state.store(ui.ctx(), id);
+    });
     field_error(ui, editor, name);
 }
 
 fn text(ui: &mut Ui, editor: &Editor, name: &str, value: &mut String) {
     row(ui, editor, name, |ui, label| {
-        ui.add(egui::TextEdit::singleline(value).char_limit(2048))
-            .labelled_by(label);
+        ui.add(
+            egui::TextEdit::singleline(value)
+                .char_limit(2048)
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(label);
     });
 }
 
 fn row(ui: &mut Ui, editor: &Editor, name: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
-    ui.horizontal(|ui| {
-        let label = ui.label(name).id;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            control(ui, label)
-        });
-    });
+    form::row(ui, name, |ui, label| control(ui, label.id));
     field_error(ui, editor, name);
-    ui.separator();
 }
 
+/// The box stands under the controls of the other rows and carries the name itself.
 fn toggle(ui: &mut Ui, editor: &Editor, name: &str, value: &mut bool) {
     ui.checkbox(value, name);
     field_error(ui, editor, name);
-    ui.separator();
 }
 
 fn field_error(ui: &mut Ui, editor: &Editor, field: &str) {
     for issue in editor.issues.iter().filter(|issue| issue.field == field) {
-        ui.colored_label(
-            ui.visuals().error_fg_color,
-            format!("{} — {}", issue.field, issue.reason),
-        );
+        let text = format!("{} — {}", issue.field, issue.reason);
+        sentence(ui, Tone::Failed, &text);
     }
 }
 
@@ -333,21 +360,12 @@ fn settings(ui: &mut Ui, model: &Model, draft: &mut SettingsDraft, intents: &mut
         ui.label("Compare the current server values with your draft. Reapply your changed fields before saving.");
         crate::theme::strong(ui, format!("Server settings version {}", server.version));
         let current = SettingsDraft::from(server);
-        egui::Grid::new("settings-compare")
-            .striped(true)
-            .show(ui, |ui| {
-                crate::theme::strong(ui, "Field");
-                crate::theme::strong(ui, "Server");
-                crate::theme::strong(ui, "Draft");
-                ui.end_row();
-                for ((field, server), (_, local)) in values(&current).into_iter().zip(values(draft))
-                {
-                    ui.label(field);
-                    ui.label(server);
-                    ui.label(local);
-                    ui.end_row();
-                }
-            });
+        let rows: Vec<_> = values(&current)
+            .into_iter()
+            .zip(values(draft))
+            .map(|((field, server), (_, local))| [field.to_owned(), server, local])
+            .collect();
+        facts::changes(ui, "settings-compare", ["Field", "Server", "Draft"], &rows);
         action(
             ui,
             model.can_write(),
@@ -412,22 +430,20 @@ fn settings(ui: &mut Ui, model: &Model, draft: &mut SettingsDraft, intents: &mut
         ui.add(egui::DragValue::new(&mut draft.max_attempts).range(1..=10))
             .labelled_by(label);
     });
-    action(ui, !editor.busy, "Preview changes", Edit::Preview, intents);
     if !editor.review.is_empty() {
         crate::theme::strong(ui, "Proposed changes");
-        for change in &editor.review {
-            ui.label(format!(
-                "{} · {} → {}",
-                change.field, change.before, change.after
-            ));
-        }
-        action(
-            ui,
-            model.can_write(),
-            "Save settings",
-            Edit::Confirm,
-            intents,
-        );
+        let rows: Vec<_> = editor
+            .review
+            .iter()
+            .map(|change| {
+                [
+                    change.field.to_owned(),
+                    change.before.clone(),
+                    change.after.clone(),
+                ]
+            })
+            .collect();
+        facts::changes(ui, "settings-changes", ["Field", "Now", "New"], &rows);
     }
 }
 
@@ -462,13 +478,20 @@ pub fn intake(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
             },
         );
         let batch = &result.batch;
-        ui.monospace(format!(
-            "{} entries · {} pending · {} skipped",
-            batch.total, batch.pending, batch.skipped
-        ));
-        for (reason, count) in &batch.reasons {
-            ui.label(format!("{reason} · {count}"));
-        }
+        crate::facts::counts(
+            ui,
+            &[
+                ("Entries", batch.total.to_string()),
+                ("Pending", batch.pending.to_string()),
+                ("Skipped", batch.skipped.to_string()),
+            ],
+        );
+        let reasons: Vec<_> = batch
+            .reasons
+            .iter()
+            .map(|(reason, count)| crate::facts::fact(reason, count.to_string()))
+            .collect();
+        crate::facts::list(ui, &reasons);
         action(
             ui,
             !editor.busy,
@@ -494,26 +517,30 @@ pub fn intake(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
     let Some(intake) = &editor.intake else {
         return;
     };
-    egui::ComboBox::from_label("Active operator")
-        .selected_text(
-            editor
-                .target_operator
-                .as_deref()
-                .unwrap_or("Select operator"),
-        )
-        .show_ui(ui, |ui| {
-            for operator in &intake.active_operators {
-                if ui
-                    .selectable_label(
-                        editor.target_operator.as_ref() == Some(&operator.id),
-                        &operator.id,
-                    )
-                    .clicked()
-                {
-                    intents.push(Intent::Edit(Edit::ChooseOperator(operator.id.clone())));
+    form::row(ui, "Active operator", |ui, label| {
+        egui::ComboBox::from_id_salt("intake-operator")
+            .selected_text(
+                editor
+                    .target_operator
+                    .as_deref()
+                    .unwrap_or("Select operator"),
+            )
+            .show_ui(ui, |ui| {
+                for operator in &intake.active_operators {
+                    if ui
+                        .selectable_label(
+                            editor.target_operator.as_ref() == Some(&operator.id),
+                            &operator.id,
+                        )
+                        .clicked()
+                    {
+                        intents.push(Intent::Edit(Edit::ChooseOperator(operator.id.clone())));
+                    }
                 }
-            }
-        });
+            })
+            .response
+            .labelled_by(label.id);
+    });
     if editor.target_operator.is_some() && intake.partial {
         ui.label(
             "The open-batch list reached its limit. Reconcile with the API before submitting.",
@@ -556,10 +583,8 @@ pub fn intake(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
         let position = issue
             .position
             .map_or_else(|| issue.field.into(), |index| format!("Entry {index}"));
-        ui.colored_label(
-            ui.visuals().error_fg_color,
-            format!("{position} — {}", issue.reason),
-        );
+        let text = format!("{position} — {}", issue.reason);
+        sentence(ui, Tone::Failed, &text);
     }
     let eligible = model.can_write()
         && model.intake_verified()
@@ -572,8 +597,13 @@ pub fn intake(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
         });
     if editor.batch_confirm {
         ui.label("Submit this exact list for the selected operator?");
-        action(ui, eligible, "Submit batch", Edit::SubmitBatch, intents);
-        action(ui, true, "Cancel batch submission", Edit::Dismiss, intents);
+        crate::theme::bar(ui, |ui| {
+            let submit = crate::action::primary("Submit batch");
+            if ui.add_enabled(eligible, submit).clicked() {
+                intents.push(Intent::Edit(Edit::SubmitBatch));
+            }
+            action(ui, true, "Cancel batch submission", Edit::Dismiss, intents);
+        });
     } else {
         action(
             ui,

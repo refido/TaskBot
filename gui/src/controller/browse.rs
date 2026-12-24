@@ -190,7 +190,7 @@ impl Controller {
                     Query::SubmittedRuns(
                         ids.iter()
                             .skip(browse.offset)
-                            .take(crate::read::PAGE_SIZE)
+                            .take(crate::read::PAGE_LIMIT)
                             .copied()
                             .collect(),
                     )

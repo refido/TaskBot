@@ -6,9 +6,10 @@ use uuid::Uuid;
 use super::{Access, Action, Counts, Job, Kind, Review, Screen, Status, Target, reason};
 use crate::{
     controller::Intent,
+    facts::{self, fact},
     page::time,
     status::{Tone, dot, sentence},
-    theme::{bar, card, strong},
+    theme::{bar, card, title},
 };
 
 pub const OFF: &str = "Database maintenance is off. Set TASKBOT_API_DB_MAINTENANCE=1 for the API \
@@ -25,14 +26,21 @@ pub fn settings(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Intent>) {
         Access::Ready => None,
     };
     card(ui, |ui| {
-        strong(ui, "Administration");
+        title(ui, "Administration", 16.);
         if let Some(text) = missing {
             let open = screen.open() == Some(Target::Tables);
             if !open || !notice(screen, Target::Tables) {
                 ui.label(text);
             }
             if open {
-                part(ui, screen, Target::Tables, "Initialize tables", intents);
+                part(
+                    ui,
+                    screen,
+                    Target::Tables,
+                    "Initialize tables",
+                    |_, _| {},
+                    intents,
+                );
             }
             guide(ui, intents);
             return;
@@ -41,15 +49,31 @@ pub fn settings(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Intent>) {
             "Create the operator tables that are missing in the database TaskBot uses now. \
              Existing tables are not changed.",
         );
-        part(ui, screen, Target::Tables, "Initialize tables", intents);
+        part(
+            ui,
+            screen,
+            Target::Tables,
+            "Initialize tables",
+            |_, _| {},
+            intents,
+        );
     });
 }
 
-/// Drawn only when the backend offers it, so other installations see nothing new here.
-pub fn report(ui: &mut Ui, screen: &Screen, run: Uuid, intents: &mut Vec<Intent>) {
+/// `before` draws the other actions of the report in the same row. The re-sync is drawn only
+/// when the backend offers it, so other installations see nothing new here.
+pub fn report(
+    ui: &mut Ui,
+    screen: &Screen,
+    run: Uuid,
+    before: impl FnOnce(&mut Ui, &mut Vec<Intent>),
+    intents: &mut Vec<Intent>,
+) {
     let target = Target::Report(run);
     if screen.access == Access::Ready || notice(screen, target) || screen.open() == Some(target) {
-        part(ui, screen, target, "Re-sync report", intents);
+        part(ui, screen, target, "Re-sync report", before, intents);
+    } else {
+        before(ui, intents);
     }
 }
 
@@ -62,10 +86,12 @@ fn part(
     screen: &Screen,
     target: Target,
     label: &'static str,
+    before: impl FnOnce(&mut Ui, &mut Vec<Intent>),
     intents: &mut Vec<Intent>,
 ) {
     let open = screen.open();
     bar(ui, |ui| {
+        before(ui, intents);
         let ready = screen.access == Access::Ready && open.is_none() && !screen.busy();
         if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
             intents.push(Intent::Maintenance(Action::Review(target)));
@@ -194,27 +220,15 @@ fn report_counts(ui: &mut Ui, job: &Job, counts: &Counts) {
         "{} report rows compared with {table}.",
         counts.rows
     ));
-    // A narrow block, so that each number stays beside its label in a wide window.
-    ui.scope(|ui| {
-        ui.set_max_width(240.);
-        egui::Grid::new("maintenance-counts")
-            .num_columns(2)
-            .spacing([16., 4.])
-            .show(ui, |ui| {
-                for (label, count) in [
-                    ("Sales added", counts.sales_added),
-                    ("Statuses updated", counts.updated),
-                    ("Already known", counts.unchanged),
-                    ("Held back", counts.held),
-                ] {
-                    ui.label(label);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.monospace(count.to_string());
-                    });
-                    ui.end_row();
-                }
-            });
-    });
+    facts::list(
+        ui,
+        &[
+            fact("Sales added", counts.sales_added.to_string()),
+            fact("Statuses updated", counts.updated.to_string()),
+            fact("Already known", counts.unchanged.to_string()),
+            fact("Held back", counts.held.to_string()),
+        ],
+    );
     if counts.held > 0 {
         ui.label(
             "Held rows were not changed: the database may know them in another form, or somebody \
@@ -225,11 +239,11 @@ fn report_counts(ui: &mut Ui, job: &Job, counts: &Counts) {
 
 fn confirm(ui: &Ui, review: &Review, label: &'static str, intents: &mut Vec<Intent>) {
     let mut chosen = None;
-    let modal = crate::theme::modal(ui, "maintenance").show(ui.ctx(), |ui| {
+    let modal = crate::theme::modal(ui.style(), "maintenance").show(ui.ctx(), |ui| {
         ui.set_max_width(500.);
         match review {
             Review::Tables => {
-                ui.heading("Create the missing operator tables?");
+                title(ui, "Create the missing operator tables?", 20.);
                 ui.label(
                     "TaskBot creates OPERATOR_1 and OPERATOR_2 in the database it uses now, as \
                      far as they are missing. Existing tables keep all their rows and quotas. No \
@@ -237,22 +251,16 @@ fn confirm(ui: &Ui, review: &Review, label: &'static str, intents: &mut Vec<Inte
                 );
             }
             Review::Report(from) => {
-                ui.heading("Synchronize this report again?");
-                egui::Grid::new("maintenance-provenance")
-                    .num_columns(2)
-                    .spacing([16., 6.])
-                    .show(ui, |ui| {
-                        for (caption, value) in [
-                            ("Run", from.run.to_string()),
-                            ("Report", from.report.clone()),
-                            ("Operator", from.operator.clone()),
-                            ("Operator table", from.table.clone()),
-                        ] {
-                            strong(ui, caption);
-                            ui.label(value);
-                            ui.end_row();
-                        }
-                    });
+                title(ui, "Synchronize this report again?", 20.);
+                facts::list(
+                    ui,
+                    &[
+                        fact("Run", from.run.to_string()).code(),
+                        fact("Report", &from.report).code(),
+                        fact("Operator", &from.operator),
+                        fact("Operator table", &from.table),
+                    ],
+                );
                 ui.add_space(4.);
                 ui.label(
                     "TaskBot compares every report row with this table. It stores a status that \

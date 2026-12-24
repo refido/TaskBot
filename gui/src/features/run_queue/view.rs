@@ -2,10 +2,11 @@ use eframe::egui::{self, Ui};
 
 use crate::{
     controller::Intent,
+    facts::{self, fact},
     model::{Model, RunStatus, wib},
     read::Run,
     run_queue::{Action, Draft, Mode, Review, Setup, Waiting},
-    status::{Tone, dot},
+    status::{Tone, dot, sentence},
 };
 
 pub fn panel(ui: &mut Ui, model: &Model, draft: &mut Draft, intents: &mut Vec<Intent>) {
@@ -13,7 +14,7 @@ pub fn panel(ui: &mut Ui, model: &Model, draft: &mut Draft, intents: &mut Vec<In
     let can_write = model.can_write();
     let mut action = None;
     if let Some(notice) = &state.notice {
-        ui.label(notice);
+        crate::theme::prose(ui, notice);
     }
     if let Some(ids) = &model.browse.submitted_runs {
         ui.horizontal(|ui| {
@@ -47,66 +48,71 @@ pub fn panel(ui: &mut Ui, model: &Model, draft: &mut Draft, intents: &mut Vec<In
     }
 
     if state.retry.is_some() || state.reconcile {
-        ui.group(|ui| {
-            ui.label("A run submission may have succeeded. Check the Runs list before starting new work.");
+        crate::theme::card(ui, |ui| {
+            sentence(
+                ui,
+                Tone::Warning,
+                "A run submission may have succeeded. Check the Runs list before starting new work.",
+            );
             ui.horizontal_wrapped(|ui| {
-                if state.retry.is_some() && ui.add_enabled(can_write, egui::Button::new("Replay exact request")).clicked() {
+                if state.retry.is_some()
+                    && ui
+                        .add_enabled(can_write, egui::Button::new("Replay exact request"))
+                        .clicked()
+                {
                     action = Some(Action::Replay);
                 }
-                if ui.add_enabled(can_write, egui::Button::new("I checked Runs. Allow a new request")).clicked() {
+                if ui
+                    .add_enabled(
+                        can_write,
+                        egui::Button::new("I checked Runs. Allow a new request"),
+                    )
+                    .clicked()
+                {
                     action = Some(Action::Reconcile);
                 }
             });
         });
-    } else if model.browse.run.is_none() {
-        if let Some(setup) = &state.setup {
-            crate::theme::card(ui, |ui| {
-                ui.heading("Start a run");
-                ui.add_enabled_ui(!model.editor.busy && state.review.is_none(), |ui| {
-                    if ui.available_width() >= 860. {
-                        ui.columns(2, |cols| {
-                            form(&mut cols[0], setup, draft);
-                            summary(&mut cols[1], setup, draft);
-                        });
-                    } else {
-                        form(ui, setup, draft);
-                        summary(ui, setup, draft);
-                    }
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .add_enabled(can_write, crate::action::primary("Review live run"))
-                            .clicked()
-                        {
-                            action = Some(Action::Review);
-                        }
-                        if ui.button("Close form").clicked() {
-                            action = Some(Action::Dismiss);
-                        }
-                        crate::action::blocked(ui, model.run_block());
+    } else if model.browse.run.is_none()
+        && let Some(setup) = &state.setup
+    {
+        crate::theme::card(ui, |ui| {
+            crate::theme::title(ui, "Start a run", 20.);
+            ui.add_enabled_ui(!model.editor.busy && state.review.is_none(), |ui| {
+                if ui.available_width() >= 720. {
+                    ui.columns(2, |cols| {
+                        // Columns justify their content, which stretches buttons and text.
+                        cols[0].vertical(|ui| form(ui, setup, draft));
+                        cols[1].vertical(|ui| summary(ui, setup, draft));
                     });
+                } else {
+                    form(ui, setup, draft);
+                    summary(ui, setup, draft);
+                }
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(can_write, crate::action::primary("Review live run"))
+                        .clicked()
+                    {
+                        action = Some(Action::Review);
+                    }
+                    if ui.button("Close form").clicked() {
+                        action = Some(Action::Dismiss);
+                    }
+                    crate::action::blocked(ui, model.run_block());
                 });
             });
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(can_write, crate::action::primary("Start a run"))
-                    .clicked()
-                {
-                    action = Some(Action::Open);
-                }
-                crate::action::blocked(ui, model.run_block());
-            });
-        }
+        });
     }
     if model.editor.busy && state.review.is_none() {
         ui.spinner();
     }
     if let Some(review) = &state.review {
-        let modal = crate::theme::modal(ui, "review_live_run").show(ui.ctx(), |ui| {
+        let modal = crate::theme::modal(ui.style(), "review_live_run").show(ui.ctx(), |ui| {
             let window = ui.ctx().content_rect().size();
             ui.set_width((window.x - 88.).clamp(240., 560.));
-            ui.heading("Review live run");
+            crate::theme::title(ui, "Review live run", 20.);
             crate::theme::warning_banner(ui, "This can make real sales at the configured shop.");
             // The body scrolls so that both choices stay on screen in a short window.
             // A fixed limit also stops the modal from growing step by step as it opens.
@@ -139,8 +145,8 @@ pub fn panel(ui: &mut Ui, model: &Model, draft: &mut Draft, intents: &mut Vec<In
         }
     }
     if let Some(id) = state.cancel {
-        let modal = crate::theme::modal(ui, "cancel_queued_run").show(ui.ctx(), |ui| {
-            ui.heading("Cancel queued run?");
+        let modal = crate::theme::modal(ui.style(), "cancel_queued_run").show(ui.ctx(), |ui| {
+            crate::theme::title(ui, "Cancel queued run?", 20.);
             ui.label(id.to_string());
             ui.horizontal(|ui| {
                 if ui
@@ -161,6 +167,30 @@ pub fn panel(ui: &mut Ui, model: &Model, draft: &mut Draft, intents: &mut Vec<In
     if let Some(action) = action {
         intents.push(Intent::RunQueue(action));
     }
+}
+
+/// The way into the form, beside the name of the page. Nothing is drawn while the form is open
+/// or while an earlier submission still has to be checked.
+pub fn start_button(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
+    if !offers_start(model) {
+        return;
+    }
+    let button = crate::action::primary("Start a run");
+    if ui.add_enabled(model.can_write(), button).clicked() {
+        intents.push(Intent::RunQueue(Action::Open));
+    }
+}
+
+/// Why that button is off, on a line of its own below the name of the page.
+pub fn start_block(ui: &mut Ui, model: &Model) {
+    if offers_start(model) {
+        crate::action::blocked(ui, model.run_block());
+    }
+}
+
+fn offers_start(model: &Model) -> bool {
+    let state = &model.run_queue;
+    model.browse.run.is_none() && state.setup.is_none() && state.retry.is_none() && !state.reconcile
 }
 
 fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
@@ -199,9 +229,11 @@ fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
     let selection_changed = ui
         .add_enabled_ui(!draft.everyone(), |ui| {
             let mut changed = false;
+            // A tall window shows more operators at once.
+            let height = (ui.ctx().content_rect().height() * 0.28).clamp(138., 320.);
             egui::ScrollArea::vertical()
-                .max_height(138.0)
-                .min_scrolled_height(138.0)
+                .max_height(height)
+                .min_scrolled_height(height)
                 .id_salt("queue_operators")
                 .show(ui, |ui| {
                     for operator in setup.operators.iter().filter(|row| row.active) {
@@ -246,8 +278,7 @@ fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
     }
     input(ui, "Item cap (blank for all)", &mut draft.cap);
     if mode == Mode::Database {
-        crate::theme::bar(ui, |ui| {
-            ui.label("Area");
+        crate::form::row(ui, "Area", |ui, _| {
             crate::theme::option_value(ui, &mut draft.outside, false, "Inside");
             crate::theme::option_value(ui, &mut draft.outside, true, "Outside");
         });
@@ -319,8 +350,7 @@ fn batch_picker(ui: &mut Ui, setup: &Setup, draft: &mut Draft, operator: &str) {
 }
 
 fn input(ui: &mut Ui, label: &str, value: &mut String) {
-    ui.horizontal(|ui| {
-        let label = ui.label(label);
+    crate::form::row(ui, label, |ui, label| {
         ui.add(
             egui::TextEdit::singleline(value)
                 .char_limit(20)
@@ -342,13 +372,6 @@ fn just_opened(ui: &Ui) -> bool {
     previous.is_none_or(|previous| previous + 1 < pass)
 }
 
-fn fact(ui: &mut Ui, label: &str, value: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.weak(label);
-        ui.add(egui::Label::new(egui::RichText::new(value).strong()).wrap());
-    });
-}
-
 fn at(time: chrono::DateTime<chrono::Utc>) -> String {
     format!("{} WIB", wib(time).format("%d %b %Y %H:%M:%S"))
 }
@@ -356,12 +379,18 @@ fn at(time: chrono::DateTime<chrono::Utc>) -> String {
 /// The form's choices in one place while the owner edits. It is not the review: nothing here
 /// has been checked with the API since the form was opened.
 fn summary(ui: &mut Ui, setup: &Setup, draft: &Draft) {
-    crate::theme::strong(ui, "Draft");
-    ui.weak("Not checked yet. Review live run reads the current state before anything starts.");
-    for (label, value) in setup.summary(draft) {
-        fact(ui, label, &value);
-    }
-    fact(ui, "Form data read", &at(setup.read_at));
+    crate::theme::title(ui, "Draft", 16.);
+    crate::theme::hint(
+        ui,
+        "Not checked yet. Review live run reads the current state before anything starts.",
+    );
+    let mut rows: Vec<_> = setup
+        .summary(draft)
+        .into_iter()
+        .map(|(label, value)| fact(label, value))
+        .collect();
+    rows.push(fact("Form data read", at(setup.read_at)));
+    facts::list(ui, &rows);
 }
 
 /// Why one operator's run starts later than the others, and who has to act.
@@ -396,28 +425,31 @@ fn show_waiting(ui: &mut Ui, operator: &str, waiting: Waiting, intents: &mut Vec
 fn show_review(ui: &mut Ui, review: &Review, intents: &mut Vec<Intent>) {
     let preview = &review.preview;
     let request = &review.request;
-    fact(ui, "Shop", &preview.shop);
-    ui.weak("The worker reads the shop setting again when it starts.");
-    fact(ui, "Checked", &at(review.checked_at));
-    fact(ui, "Customers from", preview.mode.label());
+    let mut rows = vec![
+        fact("Shop", &preview.shop).code(),
+        fact("Checked", at(review.checked_at)),
+        fact("Customers from", preview.mode.label()),
+    ];
     if preview.mode == Mode::Database {
         let area = if request.outside { "Outside" } else { "Inside" };
-        fact(ui, "Area", area);
+        rows.push(fact("Area", area));
         let first = if request.first_day { "Yes" } else { "No" };
-        fact(ui, "First processing day", first);
+        rows.push(fact("First processing day", first));
     }
     let cap = request
         .cap
         .map_or_else(|| "All".into(), |cap| format!("{cap} per run"));
-    fact(ui, "Item cap", &cap);
+    rows.push(fact("Item cap", cap));
     if preview.operators.len() > 1 {
         let parallel = match preview.parallel {
             None => "All operators".into(),
             Some(1) => "One operator after another. Raise the limit in Settings.".into(),
             Some(limit) => format!("Up to {limit} operators"),
         };
-        fact(ui, "At the same time", &parallel);
+        rows.push(fact("At the same time", parallel));
     }
+    facts::list(ui, &rows);
+    ui.weak("The worker reads the shop setting again when it starts.");
     ui.separator();
     let attention = preview.attention.len();
     if attention > 0 {

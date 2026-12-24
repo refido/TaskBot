@@ -5,7 +5,9 @@ use crate::table;
 use crate::{
     controller::Intent,
     dedupe::{self, Action, Allocation, Area, Job, JobStatus, Pair, Review, State, Table},
+    facts::{self, fact},
     model::{Model, wib},
+    status::{Tone, sentence},
     theme::card,
 };
 
@@ -14,19 +16,25 @@ pub fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
     egui::ScrollArea::vertical()
         .id_salt("deduplication")
         .show(ui, |ui| {
-            ui.heading("Deduplicate");
+            let idle = state.job.is_none() && state.recovery.is_none() && state.review.is_none();
+            crate::theme::page_title(ui, "Deduplicate", |ui| {
+                if idle {
+                    action(ui, !state.busy, "Load fresh preview", Action::Load, intents);
+                }
+            });
             if let Some(issue) = state.issue {
-                ui.label(issue.label());
+                sentence(ui, Tone::Failed, issue.label());
+            } else if state.busy && state.writing {
+                ui.weak("Submitting the request…");
+            } else if state.busy && idle && state.preview.is_none() {
+                crate::skeleton::table(ui, "Checking with the API…");
             } else if state.busy {
-                ui.label(if state.writing {
-                    "Submitting the request…"
-                } else {
-                    "Checking with the API…"
-                });
+                ui.weak("Checking with the API…");
             } else if !state.fresh
                 && (state.preview.is_some() || state.review.is_some() || state.job.is_some())
             {
-                ui.label("Checks are stale. Refresh before making changes.");
+                let words = "Checks are stale. Refresh before making changes.";
+                sentence(ui, Tone::Warning, words);
             }
             if let Some(job) = &state.job {
                 card(ui, |ui| job_status(ui, state, job, intents));
@@ -34,17 +42,19 @@ pub fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
             }
             if let Some(recovery) = &state.recovery {
                 card(ui, |ui| {
-                    ui.heading("Check the confirmation outcome");
-                    ui.add(egui::Label::new(format!("Plan {}", recovery.plan_id)).selectable(true));
-                    ui.label("This checks the original confirmation with the same key. If it never reached the API and the plan is still valid, checking can queue that original job.");
+                    crate::theme::title(ui, "Check the confirmation outcome", 16.);
+                    facts::list(ui, &[fact("Plan", recovery.plan_id.to_string()).code()]);
+                    crate::theme::prose(ui, "This checks the original confirmation with the same key. If it never reached the API and the plan is still valid, checking can queue that original job.");
                     let mut stopped = recovery.cli_stopped;
                     if ui.add_enabled(state.can_write(), egui::Checkbox::new(&mut stopped, "The CLI is still stopped")).changed() {
                         intents.push(Intent::Dedupe(Action::RecoveryCliStopped(stopped)));
                     }
-                    if !state.fresh {
-                        action(ui, !state.busy, "Check connection", Action::CheckAccess, intents);
-                    }
-                    action(ui, state.can_recover(), "Check what happened", Action::Recover, intents);
+                    crate::theme::bar(ui, |ui| {
+                        if !state.fresh {
+                            action(ui, !state.busy, "Check connection", Action::CheckAccess, intents);
+                        }
+                        action(ui, state.can_recover(), "Check what happened", Action::Recover, intents);
+                    });
                 });
                 return;
             }
@@ -52,10 +62,15 @@ pub fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                 card(ui, |ui| confirmation(ui, state, review, intents));
                 return;
             }
-            action(ui, !state.busy, "Load fresh preview", Action::Load, intents);
+            if state.preview.is_none() && !state.busy && state.issue.is_none() {
+                card(ui, |ui| {
+                    crate::theme::title(ui, "No preview loaded", 16.);
+                    crate::theme::prose(ui, "A preview shows the customers that are in both operator tables. Loading it changes nothing. Rows are deleted only after you select pairs, prepare a plan and confirm it.");
+                });
+            }
             if let Some(page) = &state.preview {
                 card(ui, |ui| {
-                    ui.heading("Allocation per area");
+                    crate::theme::title(ui, "Allocation per area", 16.);
                     allocation(
                         ui,
                         page.allocation,
@@ -71,66 +86,74 @@ pub fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                         .values()
                         .filter(|item| item.approved)
                         .count();
-                    ui.label(format!(
-                        "{count} selected of 100 · {approved} with operator approval"
-                    ));
-                    action(
-                        ui,
-                        state.can_prepare(),
-                        "Prepare deletion plan",
-                        Action::Prepare,
-                        intents,
-                    );
+                    crate::theme::bar(ui, |ui| {
+                        let prepare = crate::action::primary("Prepare deletion plan");
+                        if ui.add_enabled(state.can_prepare(), prepare).clicked() {
+                            intents.push(Intent::Dedupe(Action::Prepare));
+                        }
+                        ui.label(format!(
+                            "{count} selected of 100 · {approved} with operator approval"
+                        ));
+                    });
                 });
                 if page.total == 0 { return; }
-                ui.horizontal_wrapped(|ui| {
-                    let first = if page.rows.is_empty() {
-                        0
-                    } else {
-                        page.offset + 1
-                    };
-                    ui.label(format!(
-                        "{first}–{} of {} pairs",
-                        page.offset + page.rows.len(),
-                        page.total
-                    ));
-                    action(
-                        ui,
-                        state.can_write() && page.offset > 0,
-                        "Previous pairs",
-                        Action::Page(false),
-                        intents,
-                    );
-                    action(
-                        ui,
-                        state.can_write() && page.offset + page.rows.len() < page.total,
-                        "Next pairs",
-                        Action::Page(true),
-                        intents,
-                    );
-                });
-                if !page.rows.is_empty() {
-                    let mut reveal = state.reveal_until.is_some() && state.fresh;
-                    if ui
-                        .add_enabled(
-                            state.can_write() && page.reveal_version.is_some(),
-                            egui::Checkbox::new(&mut reveal, "Reveal customer numbers"),
-                        )
-                        .changed()
-                    {
-                        intents.push(Intent::Dedupe(Action::Reveal(reveal)));
-                    }
-                    if page.reveal_version.is_none() {
-                        ui.weak(
-                            "The current preview does not allow customer numbers to be revealed.",
+                card(ui, |ui| {
+                    crate::theme::bar(ui, |ui| {
+                        let first = if page.rows.is_empty() {
+                            0
+                        } else {
+                            page.offset + 1
+                        };
+                        ui.label(format!(
+                            "{first}–{} of {} pairs",
+                            page.offset + page.rows.len(),
+                            page.total
+                        ));
+                        action(
+                            ui,
+                            state.can_write() && page.offset > 0,
+                            "Previous pairs",
+                            Action::Page(false),
+                            intents,
                         );
-                    } else if !state.fresh {
-                        ui.weak("Refresh the preview to reveal current customer numbers.");
+                        action(
+                            ui,
+                            state.can_write() && page.offset + page.rows.len() < page.total,
+                            "Next pairs",
+                            Action::Page(true),
+                            intents,
+                        );
+                    });
+                    if !page.rows.is_empty() {
+                        let mut reveal = state.reveal_until.is_some() && state.fresh;
+                        if ui
+                            .add_enabled(
+                                state.can_write() && page.reveal_version.is_some(),
+                                egui::Checkbox::new(&mut reveal, "Reveal customer numbers"),
+                            )
+                            .changed()
+                        {
+                            intents.push(Intent::Dedupe(Action::Reveal(reveal)));
+                        }
+                        if page.reveal_version.is_none() {
+                            ui.weak(
+                                "The current preview does not allow customer numbers to be revealed.",
+                            );
+                        } else if !state.fresh {
+                            ui.weak("Refresh the preview to reveal current customer numbers.");
+                        }
                     }
-                }
-                for (index, pair) in page.rows.iter().enumerate() {
-                    ui.push_id(&pair.pair_id, |ui| {
-                        card(ui, |ui| preview_pair(ui, state, pair, page.offset + index + 1, intents))
+                });
+                // A pair compares two short columns, so a wide window shows two pairs in a row.
+                let columns = if ui.available_width() >= 1300. { 2 } else { 1 };
+                for (row, pairs) in page.rows.chunks(columns).enumerate() {
+                    ui.columns(columns, |cols| {
+                        for (index, (ui, pair)) in cols.iter_mut().zip(pairs).enumerate() {
+                            let position = page.offset + row * columns + index + 1;
+                            ui.push_id(&pair.pair_id, |ui| {
+                                card(ui, |ui| preview_pair(ui, state, pair, position, intents))
+                            });
+                        }
                     });
                 }
             }
@@ -175,13 +198,14 @@ fn preview_pair(
             ));
         }
     });
+    // Tables with one name would share their column widths and their widget IDs.
     table::show(
         ui,
-        "pair-comparison",
+        &format!("pair-comparison-{}", pair.pair_id),
         &[
-            table::text("Field", 115.),
-            table::text(Table::First.label(), 235.),
-            table::text(Table::Second.label(), 235.),
+            table::text("Field", 110.),
+            table::text(Table::First.label(), 225.),
+            table::text(Table::Second.label(), 225.),
         ],
         5,
         |ui, index, col| {
@@ -267,11 +291,7 @@ fn allocation(ui: &mut Ui, before: Allocation, after: Option<Allocation>) {
     ];
     let dark = ui.visuals().dark_mode;
     let left = crate::theme::accent(dark);
-    let right = if dark {
-        egui::Color32::from_rgb(238, 176, 87)
-    } else {
-        egui::Color32::from_rgb(190, 111, 31)
-    };
+    let right = crate::theme::second_series(dark);
     ui.horizontal_wrapped(|ui| {
         for (color, name) in [(left, "OPERATOR_1"), (right, "OPERATOR_2")] {
             ui.colored_label(color, "●");
@@ -282,9 +302,9 @@ fn allocation(ui: &mut Ui, before: Allocation, after: Option<Allocation>) {
         ui,
         "dedupe-allocation",
         &[
-            table::text("Area", 150.),
-            table::text("Before (OPERATOR_1 / 2)", 240.),
-            table::text("After (OPERATOR_1 / 2)", 240.),
+            table::text("Area", 134.),
+            table::text("Before (OPERATOR_1 / 2)", 212.),
+            table::text("After (OPERATOR_1 / 2)", 212.),
         ],
         rows.len(),
         |ui, i, col| {
@@ -341,8 +361,8 @@ fn shares([first, second]: [u64; 2]) -> String {
 fn confirmation(ui: &mut Ui, state: &State, review: &Review, intents: &mut Vec<Intent>) {
     let plan = &review.plan;
     let expired = review.seconds_left == 0;
-    ui.heading("Review the deletion plan");
-    ui.add(egui::Label::new(format!("Plan {}", plan.plan_id)).selectable(true));
+    crate::theme::title(ui, "Review the deletion plan", 16.);
+    facts::list(ui, &[fact("Plan", plan.plan_id.to_string()).code()]);
     ui.label(format!(
         "Delete the older row in each of {} approved pairs. Keep the newer rows.",
         plan.selected_count
@@ -352,15 +372,22 @@ fn confirmation(ui: &mut Ui, state: &State, review: &Review, intents: &mut Vec<I
             + plan.allocation_before.outside[slot]
                 .saturating_sub(plan.allocation_after.outside[slot])
     };
-    ui.label(format!(
-        "Rows to delete · OPERATOR_1: {} · OPERATOR_2: {}",
-        deleted(0),
-        deleted(1)
-    ));
+    crate::theme::strong(ui, "Rows to delete");
+    facts::counts(
+        ui,
+        &[
+            ("OPERATOR_1", deleted(0).to_string()),
+            ("OPERATOR_2", deleted(1).to_string()),
+        ],
+    );
     allocation(ui, plan.allocation_before, Some(plan.allocation_after));
-    ui.label("The owner can restore deleted rows from the archive. Keep the CLI stopped until the job finishes.");
+    crate::theme::prose(
+        ui,
+        "The owner can restore deleted rows from the archive. Keep the CLI stopped until the job finishes.",
+    );
     if expired {
-        crate::theme::strong(ui, "Plan expired. Load a fresh preview.");
+        let words = crate::theme::strong_text(ui, "Plan expired. Load a fresh preview.");
+        sentence(ui, Tone::Warning, words);
     } else {
         crate::theme::strong(
             ui,
@@ -392,7 +419,7 @@ fn confirmation(ui: &mut Ui, state: &State, review: &Review, intents: &mut Vec<I
             intents.push(Intent::Dedupe(build(checked)));
         }
     }
-    ui.horizontal_wrapped(|ui| {
+    crate::theme::bar(ui, |ui| {
         action(
             ui,
             state.can_confirm(),
@@ -415,13 +442,15 @@ fn confirmation(ui: &mut Ui, state: &State, review: &Review, intents: &mut Vec<I
 
 fn job_status(ui: &mut Ui, state: &State, job: &Job, intents: &mut Vec<Intent>) {
     let queued = job.status == JobStatus::Queued;
-    ui.heading(match job.status {
-        JobStatus::Queued => "Queued",
-        JobStatus::Succeeded => "Succeeded",
-        JobStatus::Refused => "Refused",
-        JobStatus::Cancelled => "Cancelled",
-    });
-    ui.label(format!("Job {}", job.job_id));
+    let (tone, words) = match job.status {
+        JobStatus::Queued => (Tone::Neutral, "Queued"),
+        JobStatus::Succeeded => (Tone::Good, "Succeeded"),
+        JobStatus::Refused => (Tone::Failed, "Refused"),
+        JobStatus::Cancelled => (Tone::Neutral, "Cancelled"),
+    };
+    crate::theme::title(ui, "Deletion job", 16.);
+    crate::status::dot(ui, tone, words);
+    facts::list(ui, &[fact("Job", job.job_id.to_string()).code()]);
     if queued {
         ui.label("Keep the CLI stopped while the worker processes this job.");
         if job.admission_wait_polls != 0 {
@@ -433,10 +462,14 @@ fn job_status(ui: &mut Ui, state: &State, job: &Job, intents: &mut Vec<Intent>) 
     }
     if let Some(result) = &job.result {
         if let Some(deleted) = &result.deleted {
-            ui.label(format!(
-                "Deleted · OPERATOR_1: {} · OPERATOR_2: {}",
-                deleted.first, deleted.second
-            ));
+            crate::theme::strong(ui, "Rows deleted");
+            facts::counts(
+                ui,
+                &[
+                    ("OPERATOR_1", deleted.first.to_string()),
+                    ("OPERATOR_2", deleted.second.to_string()),
+                ],
+            );
         }
         if let Some(code) = &result.code {
             ui.label(dedupe::reason(code));
@@ -449,11 +482,11 @@ fn job_status(ui: &mut Ui, state: &State, job: &Job, intents: &mut Vec<Intent>) 
         }
     }
     if let Some(count) = job.reappeared.filter(|count| *count != 0) {
-        ui.label(format!(
-            "{count} selected pairs appear in both tables again. Review a fresh preview."
-        ));
+        let words =
+            format!("{count} selected pairs appear in both tables again. Review a fresh preview.");
+        sentence(ui, Tone::Warning, words);
     }
-    ui.horizontal_wrapped(|ui| {
+    crate::theme::bar(ui, |ui| {
         action(
             ui,
             !state.busy,

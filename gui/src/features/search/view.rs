@@ -6,6 +6,7 @@ use crate::{
     controller::Intent,
     model::{Drafts, Model, Page, Problem, wib},
     search::{self, Action, Area, Filter, Preset, Sort},
+    status::{Tone, sentence},
     theme::card,
 };
 
@@ -14,16 +15,18 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
     egui::ScrollArea::vertical()
         .id_salt("customer-search")
         .show(ui, |ui| {
-            ui.heading("Customer search");
+            crate::theme::page_title(ui, "Customer search", |_| {});
             if let Some(problem) = state.problem {
-                ui.label(if problem == Problem::PreviewUnavailable {
+                let words = if problem == Problem::PreviewUnavailable {
                     "Customer search needs the read-only preview login."
                 } else {
                     problem.label()
-                });
+                };
+                sentence(ui, Tone::Failed, words);
             }
             if state.stale {
-                ui.label("Displayed customer data is stale. Load it again to check for updates.");
+                let words = "Displayed customer data is stale. Load it again to check for updates.";
+                sentence(ui, Tone::Warning, words);
             }
             ui.add_enabled_ui(!state.busy, |ui| {
                 card(ui, |ui| {
@@ -52,37 +55,44 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
                     filters(ui, state, drafts, intents);
                 });
             });
-            if state.busy {
-                ui.label("Loading customer search data");
+            if state.busy && state.records.is_none() {
+                crate::skeleton::table(ui, "Loading customer search data");
+            } else if state.busy {
+                ui.weak("Loading customer search data");
             }
             if let Some(page) = &state.records {
                 card(ui, |ui| results(ui, page, state, intents));
             }
             card(ui, |ui| {
-                ui.heading("Status counts");
-                action(
-                    ui,
-                    !state.busy,
-                    "Load status counts",
-                    Action::Counts,
-                    intents,
-                );
+                crate::theme::bar(ui, |ui| {
+                    crate::theme::title(ui, "Status counts", 16.);
+                    action(
+                        ui,
+                        !state.busy,
+                        "Load status counts",
+                        Action::Counts,
+                        intents,
+                    );
+                });
                 if let Some(counts) = &state.counts {
-                    ui.horizontal_wrapped(|ui| {
-                        for (source, count) in &counts.totals {
-                            ui.label(format!("{source}: {count}"));
-                        }
-                    });
+                    let totals: Vec<_> = counts
+                        .totals
+                        .iter()
+                        .map(|(source, count)| (source.as_str(), count.to_string()))
+                        .collect();
+                    crate::facts::counts(ui, &totals);
+                    // The count belongs in view, so the description gives way first.
+                    let status = (ui.available_width() - 444.).clamp(140., 244.);
                     table::show(
                         ui,
                         "search-counts-table",
                         &[
-                            table::text("Source table", 120.),
-                            table::text("Operator", 135.),
-                            table::center("Conflict", 85.),
-                            table::center("Code", 74.),
-                            table::text("Status", 244.),
-                            table::number("Count", 85.),
+                            table::text("Source table", 108.),
+                            table::text("Operator", 110.),
+                            table::center("Conflict", 78.),
+                            table::center("Code", 62.),
+                            table::text("Status", status),
+                            table::number("Count", 70.),
                         ],
                         counts.groups.len(),
                         |ui, index, col| {
@@ -109,8 +119,11 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
 fn filters(ui: &mut Ui, state: &search::State, drafts: &mut Drafts, intents: &mut Vec<Intent>) {
     let draft = &mut drafts.search;
     let mut edited = false;
-    ui.weak("All filters are optional. Start with an operator or area, or paste specific customer numbers.");
-    ui.columns(if ui.available_width() >= 640. { 3 } else { 1 }, |cols| {
+    crate::theme::hint(
+        ui,
+        "All filters are optional. Start with an operator or area, or paste specific customer numbers.",
+    );
+    ui.columns(if ui.available_width() >= 560. { 3 } else { 1 }, |cols| {
         let last = cols.len() - 1;
         let ui = &mut cols[0];
         let operator = ui.label("Search operators");
@@ -148,7 +161,7 @@ fn filters(ui: &mut Ui, state: &search::State, drafts: &mut Drafts, intents: &mu
         issue(ui, state, "sort");
     });
     let mut picked = false;
-    ui.horizontal_wrapped(|ui| {
+    crate::theme::bar(ui, |ui| {
         action(
             ui,
             !state.busy,
@@ -206,7 +219,7 @@ fn filters(ui: &mut Ui, state: &search::State, drafts: &mut Drafts, intents: &mu
     if edited {
         intents.push(Intent::Search(Action::Edited));
     }
-    ui.horizontal_wrapped(|ui| {
+    crate::theme::bar(ui, |ui| {
         let paste = ui.button("Paste customer numbers");
         if paste.clicked() {
             paste.request_focus();
@@ -236,17 +249,8 @@ fn filters(ui: &mut Ui, state: &search::State, drafts: &mut Drafts, intents: &mu
     });
     issue(ui, state, "customer_numbers");
     issue(ui, state, "form");
-    ui.horizontal(|ui| {
-        if ui
-            .add(
-                egui::Button::new(
-                    egui::RichText::new("Search customers").color(egui::Color32::WHITE),
-                )
-                .fill(crate::theme::accent(false))
-                .min_size(egui::vec2(148., 32.)),
-            )
-            .clicked()
-        {
+    crate::theme::bar(ui, |ui| {
+        if ui.add(crate::action::primary("Search customers")).clicked() {
             intents.push(Intent::Search(Action::Search));
         }
         action(
@@ -394,7 +398,10 @@ fn status_picker(ui: &mut Ui, counts: &search::StatusCounts, draft: &mut search:
 
 fn advanced_filters(ui: &mut Ui, state: &search::State, draft: &mut search::Draft) -> bool {
     let mut edited = false;
-    ui.weak("Choose a filter or type one exact description per line. Codes and descriptions must both match when set.");
+    crate::theme::hint(
+        ui,
+        "Choose a filter or type one exact description per line. Codes and descriptions must both match when set.",
+    );
 
     ui.columns(if ui.available_width() < 680. { 1 } else { 2 }, |columns| {
         let last = columns.len() - 1;
@@ -517,8 +524,9 @@ fn advanced_filters(ui: &mut Ui, state: &search::State, draft: &mut search::Draf
     if let (Some(from), Some(to)) = draft.updated_range()
         && from > to
     {
-        ui.colored_label(
-            ui.visuals().error_fg_color,
+        sentence(
+            ui,
+            Tone::Failed,
             "Updated from is later than Updated to. No customer can match.",
         );
     }
@@ -546,7 +554,7 @@ fn action(ui: &mut Ui, enabled: bool, label: &str, action: Action, intents: &mut
 
 fn issue(ui: &mut Ui, state: &search::State, field: &str) {
     if let Some(error) = state.issues.get(field) {
-        ui.colored_label(ui.visuals().error_fg_color, *error);
+        sentence(ui, Tone::Failed, *error);
     }
 }
 
@@ -631,7 +639,7 @@ fn choice<T: Copy + PartialEq>(
 }
 
 fn results(ui: &mut Ui, page: &search::Records, state: &search::State, intents: &mut Vec<Intent>) {
-    ui.heading("Search results");
+    crate::theme::title(ui, "Search results", 16.);
     let end = page.offset.saturating_add(page.rows.len());
     if page.rows.is_empty() {
         ui.label(format!("No rows on this page. {} matches.", page.total));
@@ -664,13 +672,13 @@ fn results(ui: &mut Ui, page: &search::Records, state: &search::State, intents: 
         ui,
         "search-results-table",
         &[
-            table::text("Source table", 126.).sortable(),
-            table::text("Customer number", 165.),
-            table::text("Name", 158.).sortable(),
-            table::text("Updated (WIB)", 150.).sortable(),
+            table::text("Source table", 110.).sortable(),
+            table::text("Customer number", 148.),
+            table::text("Name", 134.).sortable(),
+            table::text("Updated (WIB)", 132.).sortable(),
             table::center("Code", 76.).sortable(),
-            table::text("Status", 200.).sortable(),
-            table::number("Quota", 74.).sortable(),
+            table::text("Status", 136.).sortable(),
+            table::number("Quota", 64.).sortable(),
         ],
         page.rows.len(),
         None,
@@ -722,7 +730,7 @@ fn results(ui: &mut Ui, page: &search::Records, state: &search::State, intents: 
             }
         },
     );
-    ui.horizontal_wrapped(|ui| {
+    crate::theme::bar(ui, |ui| {
         action(
             ui,
             !state.busy && page.offset > 0,

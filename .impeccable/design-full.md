@@ -8,6 +8,7 @@ colors:
   primary-tint: "#E3ECEF"
   primary-dark-mode: "#7FAFC0"
   primary-tint-dark-mode: "#24394A"
+  primary-hover-dark-mode: "#467486"
   pane: "#F3F4F6"
   sidebar: "#FAFAFB"
   card: "#FFFFFF"
@@ -23,6 +24,10 @@ colors:
   card-border-dark: "#2E3B48"
   text-dark: "#E8EDF1"
   text-dim-dark: "#A9B4BD"
+  control-edge: "#7C8A96"
+  control-edge-dark: "#687C8F"
+  placeholder: "#E3E7EB"
+  placeholder-dark: "#2E3C4A"
   good: "#127546"
   good-dark: "#63CC9A"
   warning: "#9A5C00"
@@ -37,6 +42,11 @@ typography:
     fontSize: "26px"
     fontWeight: 600
     lineHeight: 1.2
+  section-title:
+    fontFamily: "Segoe UI Variable Display, Segoe UI, sans-serif"
+    fontSize: "20px"
+    fontWeight: 600
+    lineHeight: 1.25
   card-title:
     fontFamily: "Segoe UI Variable Text, Segoe UI, sans-serif"
     fontSize: "16px"
@@ -187,6 +197,9 @@ status colours reserved for state.
   secondary labels such as metric names and setting descriptions; counts,
   hints and placeholders.
 - **Meter Track** (`meter-track`): the empty part of a meter.
+- **Control Edge** (`control-edge` / `control-edge-dark`): the edge of fields,
+  checkboxes and secondary buttons, at least 3:1 on a card and on the pane.
+- **Placeholder** (`placeholder` / `placeholder-dark`): the bars of a skeleton.
 
 ### Status
 
@@ -241,7 +254,8 @@ spelling.
 The window has three regions: a navigation column on the left, an optional
 banner strip, and the scrolling content pane.
 
-- **Sidebar:** start at 208px wide, resizable from 200 to 300px.
+- **Sidebar:** start at 208px wide, resizable from 200 to 300px. Rows give
+  way from 36 to 28px, and to 26px in the rail, so every page stays in view.
   Below 800px the default becomes a 56px icon rail. The header menu
   overrides this for the session. Each page keeps its accessible name.
 - **Content pane:** use the available width with 20px padding, reduced to
@@ -251,7 +265,13 @@ banner strip, and the scrolling content pane.
   Chart finished API runs by their end hour in WIB. Keep incomplete data
   labelled and show exact counts alongside progress meters.
 - **Settings and Help:** pair related cards from 920px of pane width.
-  Runs pairs summary and details from 1150px.
+  Runs pairs summary and details from 1150px. Deduplicate shows two pairs in a
+  row from 1300px.
+- **Small window (720×520):** the column that opens or changes a row stays in
+  view. Below 780px of table width, Batches and Runs move their later columns
+  after it. A remembered sort and width follow the column, not its place.
+- **Reading width:** explanations stop at 620px, forms at 640px and a single
+  column of facts at 760px, however wide the window is.
 - **Focused task:** one card, 480–640px wide, centred horizontally and placed
   at about a third of the pane height.
 - **Banner:** full width of the pane, 36px high, at the bottom of the window
@@ -314,6 +334,40 @@ ring. A custom-painted widget without both is unfinished.
 - **Shadow Strategy:** none at rest (see Elevation).
 - **Border:** one-pixel `card-border`.
 - **Internal Padding:** 16px vertical, 20px horizontal.
+
+### Page title
+
+`theme::page_title`: the name of the page at 26px with its actions beside it.
+They wrap below the name in a narrow window. The reason for a disabled action
+stands on a line below. Cards use `theme::title` at 20px for a section and at
+16px for a card.
+
+### Facts and counts
+
+- **Facts** (`facts::show`, `list`, `group`): names in one column, each value
+  right beside its name. A wide card gets a second or third column instead of a
+  long gap. Long values wrap in their own column. IDs and paths are mono.
+- **Counts** (`facts::counts`): figures that belong together, 18px under their
+  names. They wrap. A screen reader hears "name value".
+- **Changes** (`facts::changes`): one row for each field, before and after.
+
+### Table
+
+`table::show` for rows that share columns. The edge of a title drags, a small
+arrow marks a sortable title, and the horizontal bar appears only when the
+columns do not fit. A table without rows is not drawn: the page says so.
+
+### Form row
+
+`form::row`: names in one 190px column and the control right beside it. The
+control moves below its name when less than 170px is left for it.
+
+### Skeleton
+
+`skeleton::table`, `card` and `lines`: still bars where rows and values will
+stand, with a sentence such as "Loading…". Only before the first answer. A
+refresh keeps the last data and says in words that it loads. Nothing moves, so
+waiting adds no repaints.
 
 ### Setting card (signature)
 

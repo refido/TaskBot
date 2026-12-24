@@ -685,3 +685,21 @@ async fn the_check_reports_a_404_as_off_and_other_failures_as_failures() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn the_state_and_counts_of_a_run_are_in_view_at_the_default_size() {
+    let (_, controller, clock) = open().await;
+    let size = egui::vec2(1100., 760.);
+    let mut h = harness(controller, clock);
+    h.set_size(size);
+    h.run();
+    let details = format!("Details for {FIRST}");
+    for name in [&details, "Completed 3 · Skipped 2 · Failed 2"] {
+        let cell = h.get_by_label(name).rect();
+        assert!(cell.right() < size.x - 20., "{name}: {cell:?}");
+    }
+    // The page has one title, and the filters stand above the list they change.
+    h.get_by_label("Run queue");
+    let filter = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Window");
+    assert!(filter.rect().bottom() < h.get_by_label(&details).rect().top());
+}

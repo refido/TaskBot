@@ -8,7 +8,7 @@ use eframe::egui::Ui;
 
 use crate::{
     diagnostics::{CHANGE_NOTE, FAILED_NOTE, Reading, SOURCE_NOTE, State, TITLE, rows},
-    status::{Tone, dot},
+    status::{Tone, dot, sentence},
     theme::card,
 };
 
@@ -18,28 +18,28 @@ pub fn show(ui: &mut Ui, reading: &Reading) -> bool {
         Reading::Loading | Reading::Hidden => false,
         Reading::Failed => {
             card(ui, |ui| {
-                crate::theme::strong(ui, TITLE);
+                crate::theme::title(ui, TITLE, 16.);
                 dot(ui, Tone::Neutral, FAILED_NOTE);
             });
             true
         }
         Reading::Loaded(levels) => {
             card(ui, |ui| {
-                crate::theme::strong(ui, TITLE);
+                crate::theme::title(ui, TITLE, 16.);
                 let Some(rows) = rows(levels) else {
                     dot(ui, Tone::Neutral, FAILED_NOTE);
                     return;
                 };
-                ui.label(SOURCE_NOTE);
+                crate::theme::hint(ui, SOURCE_NOTE);
                 for row in rows {
                     let tone = match row.state {
                         State::Neutral => Tone::Neutral,
                         State::Configured => Tone::Good,
                         State::Invalid => Tone::Failed,
                     };
-                    dot(ui, tone, row.text);
+                    sentence(ui, tone, row.text);
                 }
-                ui.label(CHANGE_NOTE);
+                crate::theme::hint(ui, CHANGE_NOTE);
             });
             true
         }

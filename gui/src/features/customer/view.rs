@@ -16,11 +16,12 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
         Some(Data::Customers(data)) => Some(data),
         _ => None,
     };
-    ui.heading(if queue {
+    let title = if queue {
         "Upcoming queue"
     } else {
         "Daily customer updates"
-    });
+    };
+    crate::theme::page_title(ui, title, |_| {});
     crate::theme::card(ui, |ui| {
         crate::theme::bar(ui, |ui| {
             let caption = crate::theme::strong(ui, "Active operator");
@@ -41,6 +42,10 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
                 })
                 .response
                 .labelled_by(caption.id);
+            // The day and its buttons stay together on the next line in a narrow window.
+            if !queue && ui.max_rect().width() < 900. {
+                ui.end_row();
+            }
             if queue {
                 let mut first = browse.first_processing_day;
                 if ui.checkbox(&mut first, "First processing day").changed() {
@@ -82,15 +87,17 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
     });
     let Some(data) = data else {
         if model.problem.is_none() {
-            ui.label("Loading customer view…");
+            crate::skeleton::table(ui, "Loading customer view…");
         }
         return;
     };
     if data.result.as_ref().err() == Some(&Problem::PreviewUnavailable) {
-        if ui.button("Preview login setup").clicked() {
-            intents.push(Intent::OpenDoc("guides/operator-api-guide.md"));
-        }
-        ui.weak("Operator API guide · Preview the queue and list daily updates");
+        crate::theme::card(ui, |ui| {
+            if ui.button("Preview login setup").clicked() {
+                intents.push(Intent::OpenDoc("guides/operator-api-guide.md"));
+            }
+            ui.weak("Operator API guide · Preview the queue and list daily updates");
+        });
     }
     let Ok(Some(rows)) = &data.result else {
         if data.operators.is_empty() && model.problem.is_none() {
@@ -98,10 +105,10 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
         }
         return;
     };
-    let mut reveal = browse.reveal && !model.stale;
-    ui.horizontal_wrapped(|ui| {
-        if data.allows_reveal {
-            ui.horizontal_wrapped(|ui| {
+    crate::theme::card(ui, |ui| {
+        let mut reveal = browse.reveal && !model.stale;
+        crate::theme::bar(ui, |ui| {
+            if data.allows_reveal {
                 if ui
                     .add_enabled(
                         !model.stale,
@@ -114,21 +121,19 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
                 if model.stale {
                     ui.weak("Refresh to reveal NIKs from current data.");
                 }
-            });
-        }
-        if let Some(eligible) = rows.eligible {
-            ui.label(format!(
-                "{} shown of {} ({} eligible)",
-                rows.rows.len(),
-                rows.total,
-                eligible
-            ));
-            crate::theme::strong(ui, format!("Business day {} WIB", rows.day));
-        } else {
-            let shown = rows.rows.len();
-            let first = if shown == 0 { 0 } else { browse.offset + 1 };
-            let last = if shown == 0 { 0 } else { browse.offset + shown };
-            {
+            }
+            if let Some(eligible) = rows.eligible {
+                ui.label(format!(
+                    "{} shown of {} ({} eligible)",
+                    rows.rows.len(),
+                    rows.total,
+                    eligible
+                ));
+                crate::theme::strong(ui, format!("Business day {} WIB", rows.day));
+            } else {
+                let shown = rows.rows.len();
+                let first = if shown == 0 { 0 } else { browse.offset + 1 };
+                let last = if shown == 0 { 0 } else { browse.offset + shown };
                 ui.label(format!("Rows {first}–{last} of {}", rows.total));
                 for (label, next, enabled) in [
                     ("Previous page", false, browse.offset > 0),
@@ -143,22 +148,25 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
                     }
                 }
             }
+        });
+        if !model.stale {
+            data.numbers.explain(ui);
+        }
+        if rows.rows.is_empty() {
+            ui.label("No customer rows");
+        } else {
+            table(
+                ui,
+                rows,
+                queue,
+                browse.reveal && data.allows_reveal && !model.stale,
+            );
         }
     });
-    if !model.stale {
-        data.numbers.explain(ui);
-    }
-    if rows.rows.is_empty() {
-        ui.label("No customer rows");
-    } else {
-        table(
-            ui,
-            rows,
-            queue,
-            browse.reveal && data.allows_reveal && !model.stale,
-        );
-    }
 }
+
+/// The space of the card below its last control.
+const EDGE: f32 = 18.;
 
 const COLUMNS: &[table::Column] = &[
     table::center("Position", 68.0),
@@ -192,7 +200,7 @@ fn table(ui: &mut Ui, rows: &Rows, queue: bool, reveal: bool) {
     };
     if queue {
         // The order is the queue itself, so this table offers no other one.
-        let height = table::remaining(ui, 84.);
+        let height = table::remaining(ui, 40. + EDGE);
         table::show_sized(
             ui,
             "queue-customers",
@@ -208,7 +216,7 @@ fn table(ui: &mut Ui, rows: &Rows, queue: bool, reveal: bool) {
             "daily-customers",
             &headers,
             rows.rows.len(),
-            Some(table::remaining(ui, 122.)),
+            Some(table::remaining(ui, 102. + EDGE)),
             key,
             cell,
         );

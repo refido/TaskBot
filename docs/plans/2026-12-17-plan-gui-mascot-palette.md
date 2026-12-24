@@ -332,6 +332,9 @@ atau teks isi.
 
 Setiap tahap adalah cabang sendiri dari `forge` dan melewati review A.
 
+**T0 dan T1 selesai pada 24 Desember 2026** ([catatan](../activities/2026-12-24-gui-layout.md)), dengan warna sekarang.
+Tombol utama di tema gelap masih memakai isi yang sama dan hanya mendapat tepi yang terlihat, karena K2 belum dijawab.
+
 **Urutan setelah audit 22 Desember.** T0 dan T1 tidak menunggu keputusan. T2 menunggu K1, K2 dan K3.
 T4 menunggu K1 dan K4.
 

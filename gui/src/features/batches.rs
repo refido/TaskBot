@@ -6,9 +6,10 @@ use uuid::Uuid;
 use crate::{
     action::{blocked, primary},
     controller::{BrowseIntent as Browse, Intent},
+    facts::{self, fact},
     glossary,
     model::{Drafts, MAX_BATCH_SIZE, MAX_BODY_BYTES, MAX_PASTE_CHARS, Model, PasteDraft},
-    page::{back, filter, waiting},
+    page::{back, filter, id_button, waiting, waiting_record},
     pagination,
     read::{self, Data},
     status::{Tone, dot},
@@ -23,53 +24,38 @@ pub(crate) fn show(
     intents: &mut Vec<Intent>,
 ) {
     if model.browse.batch.is_some() {
-        back(ui, "Back to batches", intents);
-        crate::theme::bar(ui, |ui| {
-            filter(
-                ui,
-                "Item state",
-                read::ITEM_STATES,
-                model.browse.item_state,
-                Browse::ItemState,
-                intents,
-            );
-            let reasons: Vec<(&'static str, &str)> = read::SKIP_REASONS
-                .iter()
-                .filter(|(key, _)| model.holds_enabled || *key != "rekap_hold")
-                .map(|(key, label)| (*key, model.hold_label.apply(label)))
-                .collect();
-            filter(
-                ui,
-                "Skip reason",
-                &reasons,
-                model.browse.item_reason,
-                Browse::ItemReason,
-                intents,
-            );
-            glossary::help(ui, glossary::Term::ItemState);
+        crate::theme::page_title(ui, "Customer batches", |ui| {
+            back(ui, "Back to batches", intents);
         });
         if let Some(Data::Batch(detail)) = &model.read {
             card(ui, |ui| {
                 let batch = &detail.batch;
                 ui.horizontal_wrapped(|ui| {
-                    crate::theme::strong(ui, &batch.operator);
+                    crate::theme::title(ui, &batch.operator, 16.);
                     ui.label(batch.status);
                     ui.monospace(batch.id.to_string());
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{} entries", batch.total));
-                    crate::theme::strong(ui, format!("{} pending", batch.pending));
-                    ui.label(format!(
-                        "{} in run  ·  {} done  ·  {} skipped",
-                        batch.in_run, batch.done, batch.skipped
-                    ));
-                });
+                facts::counts(
+                    ui,
+                    &[
+                        ("Entries", batch.total.to_string()),
+                        ("Pending", batch.pending.to_string()),
+                        ("In run", batch.in_run.to_string()),
+                        ("Done", batch.done.to_string()),
+                        ("Skipped", batch.skipped.to_string()),
+                    ],
+                );
                 if !batch.reasons.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for (reason, count) in &batch.reasons {
-                            ui.weak(format!("{} · {count}", model.hold_label.apply(reason)));
-                        }
-                    });
+                    ui.add_space(4.);
+                    crate::theme::strong(ui, "Skip reasons");
+                    let reasons: Vec<_> = batch
+                        .reasons
+                        .iter()
+                        .map(|(reason, count)| {
+                            fact(model.hold_label.apply(reason), count.to_string()).whole(" · ")
+                        })
+                        .collect();
+                    facts::show(ui, &reasons);
                 }
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
@@ -111,8 +97,10 @@ pub(crate) fn show(
                 });
             });
             card(ui, |ui| {
-                crate::theme::strong(ui, "Batch items");
-                if detail.items.is_empty() {
+                crate::theme::title(ui, "Batch items", 16.);
+                item_filters(ui, model, intents);
+                let items = crate::read::page(&detail.items);
+                if items.is_empty() {
                     if matches!(detail.batch.status, "Finished" | "Expired") {
                         ui.label(format!(
                             "{} batch retains counts. Item rows have been removed.",
@@ -131,9 +119,9 @@ pub(crate) fn show(
                         table::text("State", 116.),
                         table::text("Reason", 170.),
                     ],
-                    detail.items.len(),
+                    items.len(),
                     |ui, index, col| {
-                        let item = &detail.items[index];
+                        let item = &items[index];
                         match col {
                             0 => {
                                 ui.monospace(item.position.to_string());
@@ -156,10 +144,11 @@ pub(crate) fn show(
                 pagination::show(ui, model.browse.offset, detail.items.len(), intents);
             });
         } else {
-            waiting(ui, model);
+            waiting_record(ui, model);
         }
         return;
     }
+    crate::theme::page_title(ui, "Customer batches", |_| {});
     card(ui, |ui| {
         crate::theme::bar(ui, |ui| {
             filter(
@@ -174,11 +163,15 @@ pub(crate) fn show(
                 intents.push(Intent::Browse(Browse::PasteSurface));
             }
         });
-        ui.weak("Select a batch ID for details. Run batch opens a review before submission.");
-        ui.weak("Tick one batch per operator to run several operators together.");
+        crate::theme::hint(
+            ui,
+            "Select a batch ID for details. Run batch opens a review before submission. Tick one batch per operator to run several operators together.",
+        );
     });
     blocked(ui, model.run_block());
     if let Some(Data::Batches(rows)) = &model.read {
+        let loaded = rows.len();
+        let rows = crate::read::page(rows);
         // A ticked batch that this page shows as finished or empty can no longer run.
         picks.retain(|_, id| {
             rows.iter()
@@ -190,25 +183,34 @@ pub(crate) fn show(
             if rows.is_empty() {
                 ui.weak("No batches match this page");
             }
+            // The row's action must be in view, so the whole ID waits for a wide window.
+            // The smallest window has the counts after it: they are on the batch itself too.
+            let whole_id = ui.available_width() >= 1070.;
+            let order = if ui.available_width() >= 780. {
+                [0, 1, 2, 3, 4, 5, 6, 7]
+            } else {
+                [0, 1, 2, 3, 7, 4, 5, 6]
+            };
+            let columns = [
+                table::text("Batch ID", if whole_id { 310. } else { 96. }),
+                table::text("Operator", 104.).sortable(),
+                table::text("Status", 78.).sortable(),
+                table::number("Pending / total", 142.).sortable(),
+                table::number("In run", 72.).sortable(),
+                table::number("Done", 66.).sortable(),
+                table::number("Skipped", 84.).sortable(),
+                table::text("Action", 146.),
+            ];
             table::show_sorted(
                 ui,
                 "batch-list",
-                &[
-                    table::text("Batch ID", 285.),
-                    table::text("Operator", 108.).sortable(),
-                    table::text("Status", 78.).sortable(),
-                    table::number("Pending / total", 155.).sortable(),
-                    table::number("In run", 61.).sortable(),
-                    table::number("Done", 55.).sortable(),
-                    table::number("Skipped", 73.).sortable(),
-                    table::text("Action", 142.),
-                ],
+                &order.map(|column| columns[column]),
                 rows.len(),
                 None,
                 |index, col| {
                     let row = &rows[index];
                     let count = |value: u64| Key::number(i64::try_from(value).ok());
-                    match col {
+                    match order[col] {
                         1 => Key::text(Some(&row.operator)),
                         2 => Key::text(Some(row.status)),
                         3 => count(row.pending),
@@ -220,9 +222,9 @@ pub(crate) fn show(
                 },
                 |ui, index, col| {
                     let row = &rows[index];
-                    match col {
+                    match order[col] {
                         0 => {
-                            if ui.button(row.id.to_string()).clicked() {
+                            if id_button(ui, &row.id.to_string(), whole_id).clicked() {
                                 intents.push(Intent::Browse(Browse::Batch(row.id)));
                             }
                         }
@@ -264,11 +266,39 @@ pub(crate) fn show(
                     }
                 },
             );
-            pagination::show(ui, model.browse.offset, rows.len(), intents);
+            pagination::show(ui, model.browse.offset, loaded, intents);
         });
     } else {
         waiting(ui, model);
     }
+}
+
+/// Which items of one batch the table shows.
+fn item_filters(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
+    crate::theme::bar(ui, |ui| {
+        filter(
+            ui,
+            "Item state",
+            read::ITEM_STATES,
+            model.browse.item_state,
+            Browse::ItemState,
+            intents,
+        );
+        let reasons: Vec<(&'static str, &str)> = read::SKIP_REASONS
+            .iter()
+            .filter(|(key, _)| model.holds_enabled || *key != "rekap_hold")
+            .map(|(key, label)| (*key, model.hold_label.apply(label)))
+            .collect();
+        filter(
+            ui,
+            "Skip reason",
+            &reasons,
+            model.browse.item_reason,
+            Browse::ItemReason,
+            intents,
+        );
+        glossary::help(ui, glossary::Term::ItemState);
+    });
 }
 
 /// The tick box of one row. An operator runs one batch at a time, so a second batch of the
@@ -314,9 +344,11 @@ fn picked(
     let mut clear = false;
     card(ui, |ui| {
         crate::theme::strong(ui, format!("Ticked batches ({})", picks.len()));
-        for (operator, id) in picks.iter() {
-            ui.monospace(format!("{operator} · {id}"));
-        }
+        let ids: Vec<_> = picks
+            .iter()
+            .map(|(operator, id)| fact(operator, id.to_string()).code())
+            .collect();
+        facts::list(ui, &ids);
         ui.horizontal_wrapped(|ui| {
             let ready = model.can_write() && model.run_block().is_none();
             if ui
@@ -340,7 +372,7 @@ pub(crate) fn paste(
     drafts: &mut Drafts,
     intents: &mut Vec<Intent>,
 ) {
-    ui.heading("Batch paste");
+    crate::theme::title(ui, "Batch paste", 20.);
     ui.label("Paste comma-separated customer numbers to check their size.");
     let pasted = ui.input_mut(|input| {
         let index = input
@@ -374,6 +406,7 @@ pub(crate) fn paste(
         ui.monospace(draft.masked_preview());
     }
     if let Some(metrics) = &draft.metrics {
+        ui.add_space(4.);
         metric(
             ui,
             if limit.is_some() {
@@ -390,8 +423,7 @@ pub(crate) fn paste(
 }
 
 pub(crate) fn metric(ui: &mut Ui, label: &str, measured: usize, limit: usize) {
-    ui.horizontal(|ui| {
-        ui.label(label);
+    crate::form::row(ui, label, |ui, _| {
         ui.monospace(format!("{measured} / {limit}"));
         if measured > limit {
             dot(ui, Tone::Failed, "Above limit");

@@ -5,15 +5,17 @@ use eframe::egui::{self, Ui};
 
 use super::{Action, Entry, PAGE_SIZE, Page, Recording, Screen, counts_again_from, month};
 use crate::{
+    facts::{self, fact},
     model::{Problem, wib},
-    status::{Tone, tone_color},
+    status::{Tone, sentence},
     table,
-    theme::{bar, card, strong},
+    theme::{bar, card, hint, strong, title},
 };
 
 pub fn show(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
-    ui.heading("Customers waiting for your review");
-    ui.weak(
+    title(ui, "Customers waiting for your review", 26.);
+    hint(
+        ui,
         "These customers reached Max kuota in three or more months in a row, without a \
          confirmed sale. The database queue skips them until you return them.",
     );
@@ -49,30 +51,30 @@ pub fn show(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
         }
     });
     if let Some(notice) = &screen.notice {
-        message(ui, notice.tone, notice.text.as_str());
+        sentence(ui, notice.tone, notice.text.as_str());
     }
     if screen.no_route {
-        message(
+        sentence(
             ui,
             Tone::Warning,
             "This backend has no owner review yet. Update TaskBot on this PC and restart the backend.",
         );
     }
     if let Some(problem) = screen.problem {
-        message(ui, Tone::Failed, problem.label());
+        sentence(ui, Tone::Failed, problem.label());
         if problem == Problem::PreviewUnavailable {
             guide(ui, intents);
         }
     }
-    if screen.busy {
+    if screen.sending {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(if screen.sending {
-                "Returning the customer…"
-            } else {
-                "Loading the review list…"
-            });
+            ui.label("Returning the customer…");
         });
+    } else if screen.busy && screen.page.is_none() {
+        crate::skeleton::table(ui, "Loading the review list…");
+    } else if screen.busy {
+        ui.weak("Loading the review list…");
     }
     if let Some(page) = &screen.page
         && matches!(page.recording, Recording::Collecting | Recording::Stopped)
@@ -81,7 +83,7 @@ pub fn show(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
         ui.label("These customers wait because of months recorded for the other operator.");
     }
     match &screen.page {
-        Some(page) if page.total > 0 => list(ui, screen, page, intents),
+        Some(page) if page.total > 0 => card(ui, |ui| list(ui, screen, page, intents)),
         Some(page) if page.recording == Recording::Active => {
             ui.label("No customer of this operator is waiting.");
         }
@@ -98,17 +100,6 @@ pub fn show(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
     }
 }
 
-/// Like `status::dot`, for a sentence: a long one wraps beside its dot.
-fn message(ui: &mut Ui, tone: Tone, text: impl Into<String>) {
-    let color = tone_color(ui, tone);
-    ui.horizontal_top(|ui| {
-        let height = ui.text_style_height(&egui::TextStyle::Body);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(8., height), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 3.5, color);
-        ui.vertical(|ui| ui.label(text.into()));
-    });
-}
-
 fn guide(ui: &mut Ui, intents: &mut Vec<Action>) {
     if ui.button("Setup guide").clicked() {
         intents.push(Action::Guide);
@@ -121,8 +112,8 @@ fn recording(ui: &mut Ui, page: &Page, intents: &mut Vec<Action>) {
         wib(since).format("%-d %b %Y").to_string()
     });
     match page.recording {
-        Recording::Active => message(ui, Tone::Good, format!("Recording since {since}.")),
-        Recording::Collecting => message(
+        Recording::Active => sentence(ui, Tone::Good, format!("Recording since {since}.")),
+        Recording::Collecting => sentence(
             ui,
             Tone::Neutral,
             format!(
@@ -134,13 +125,13 @@ fn recording(ui: &mut Ui, page: &Page, intents: &mut Vec<Action>) {
                 )
             ),
         ),
-        Recording::Stopped => message(
+        Recording::Stopped => sentence(
             ui,
             Tone::Warning,
             "The monthly recording of this operator is stopped.",
         ),
         Recording::NotInstalled => {
-            message(
+            sentence(
                 ui,
                 Tone::Neutral,
                 "The monthly history is not installed on this database, so the rule holds \
@@ -149,7 +140,7 @@ fn recording(ui: &mut Ui, page: &Page, intents: &mut Vec<Action>) {
             guide(ui, intents);
         }
         Recording::Unreadable => {
-            message(
+            sentence(
                 ui,
                 Tone::Warning,
                 "The preview login cannot read the monthly history, so this list stays empty. \
@@ -201,7 +192,7 @@ fn list(ui: &mut Ui, screen: &Screen, page: &Page, intents: &mut Vec<Action>) {
 
 // The decision comes first: in a narrow window the other columns scroll out of view.
 const COLUMNS: &[table::Column] = &[
-    table::center("Decision", 92.0),
+    table::text("Decision", 92.0),
     table::text("NIK", 155.0),
     table::text("Name", 160.0),
     table::text("Months at Max kuota", 190.0),
@@ -270,35 +261,24 @@ fn time(value: Option<chrono::DateTime<chrono::Utc>>) -> String {
 fn confirm(ui: &Ui, screen: &Screen, entry: &Entry, page: &Page, intents: &mut Vec<Action>) {
     let row = &entry.customer;
     let mut action = None;
-    let modal = crate::theme::modal(ui, "return_customer").show(ui.ctx(), |ui| {
+    let modal = crate::theme::modal(ui.style(), "return_customer").show(ui.ctx(), |ui| {
         ui.set_max_width(480.);
-        ui.heading("Return this customer to the queue?");
-        egui::Grid::new("return-facts")
-            .num_columns(2)
-            .spacing([16., 6.])
-            .show(ui, |ui| {
-                let name = row.name.as_ref().map_or("—", |name| name.as_str());
-                strong(ui, "NIK");
-                ui.monospace(row.nik_label(screen.reveal && screen.allows_reveal));
-                ui.end_row();
-                for (caption, value) in [
-                    ("Name", name.to_owned()),
-                    (
-                        "Operator",
-                        screen.operator.clone().unwrap_or_else(|| "—".into()),
-                    ),
-                    ("Months at Max kuota", months(entry)),
-                    (
-                        "Last transaction (WIB)",
-                        row.last_transaction_at
-                            .map_or_else(|| "None recorded".into(), |at| time(Some(at))),
-                    ),
-                ] {
-                    strong(ui, caption);
-                    ui.label(value);
-                    ui.end_row();
-                }
-            });
+        title(ui, "Return this customer to the queue?", 20.);
+        let name = row.name.as_ref().map_or("—", |name| name.as_str());
+        let last = row
+            .last_transaction_at
+            .map_or_else(|| "None recorded".into(), |at| time(Some(at)));
+        let nik = row.nik_label(screen.reveal && screen.allows_reveal);
+        facts::list(
+            ui,
+            &[
+                fact("NIK", nik).code(),
+                fact("Name", name),
+                fact("Operator", screen.operator.as_deref().unwrap_or("—")),
+                fact("Months at Max kuota", months(entry)),
+                fact("Last transaction (WIB)", last),
+            ],
+        );
         ui.add_space(4.);
         ui.label(format!(
             "The database queue can offer this customer again from the next run. The \

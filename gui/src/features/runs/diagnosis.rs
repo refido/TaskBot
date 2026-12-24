@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, Ui};
 use serde::{Deserialize, Serialize};
 
-use crate::{page::setting, status::Tone};
+use crate::{
+    facts::{self, fact},
+    status::Tone,
+};
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Outcomes {
@@ -175,50 +178,51 @@ fn joined(parts: impl IntoIterator<Item = String>) -> String {
 
 fn body(ui: &mut Ui, diagnosis: &Diagnosis, settlement: Option<&Settlement>) {
     let (tone, sentence) = cause(&diagnosis.cause);
-    crate::status::dot(ui, tone, sentence);
+    crate::status::sentence(ui, tone, sentence);
+    let mut why = Vec::new();
     if let Some(name) = &diagnosis.error_type {
-        setting(ui, "Error", name.clone());
+        why.push(fact("Error", name).code());
     }
     if !diagnosis.factors.is_empty() {
-        setting(
-            ui,
-            "Reasons",
-            joined(diagnosis.factors.iter().map(|code| factor(code).to_owned())),
-        );
+        let reasons = diagnosis.factors.iter().map(|code| factor(code).to_owned());
+        why.push(fact("Reasons", joined(reasons)));
     }
+    facts::list(ui, &why);
     if !matches!(diagnosis.cause.as_str(), "queued" | "running") {
-        ui.label(joined(
-            outcome_rows(&diagnosis.outcomes)
-                .into_iter()
-                .map(|(label, value)| format!("{label} {}", count(value))),
-        ));
+        let split: Vec<_> = outcome_rows(&diagnosis.outcomes)
+            .into_iter()
+            .map(|(label, value)| (label, count(value)))
+            .collect();
+        facts::counts(ui, &split);
     }
+    let mut rekap = Vec::new();
     if let Some(fence) = &diagnosis.rekap_fence {
-        ui.label(joined([
-            format!(
-                "Rekap settlement {}",
-                settlement_state(fence.settlement_state.as_deref())
+        rekap.extend([
+            fact(
+                "Rekap settlement",
+                settlement_state(fence.settlement_state.as_deref()),
             ),
-            format!("Held at selection {}", count(fence.selection_held)),
-            format!("Held during the run {}", count(fence.sale_step_held)),
-            format!(
-                "Rekap hold check {}",
+            fact("Held at selection", count(fence.selection_held)),
+            fact("Held during the run", count(fence.sale_step_held)),
+            fact(
+                "Rekap hold check",
                 match fence.fence_failed {
-                    Some(true) => "could not be read",
-                    Some(false) => "read",
+                    Some(true) => "Could not be read",
+                    Some(false) => "Read",
                     None => UNAVAILABLE,
-                }
+                },
             ),
-        ]));
+        ]);
     }
     if let Some(settlement) = settlement {
-        ui.label(joined([
-            format!("Sales still held {}", settlement.held),
-            format!("Audit holds {}", settlement.audit_holds),
-        ]));
-        if settlement.publication == "pending" {
-            ui.weak("Settlement decisions are still being published.");
-        }
+        rekap.extend([
+            fact("Sales still held", settlement.held.to_string()),
+            fact("Audit holds", settlement.audit_holds.to_string()),
+        ]);
+    }
+    facts::show(ui, &rekap);
+    if settlement.is_some_and(|settlement| settlement.publication == "pending") {
+        ui.weak("Settlement decisions are still being published.");
     }
     if let Some(shadow) = &diagnosis.rekap_shadow {
         ui.label(shadow_text(shadow));

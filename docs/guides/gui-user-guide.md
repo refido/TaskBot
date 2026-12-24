@@ -61,8 +61,11 @@ to icons until you choose a layout for the session.
 
 ### Common controls
 
-- **A disabled button has its reason beside it**, with the step that makes it
-  available again, for example refreshing stale data.
+- **A disabled button has its reason beside or just below it**, with the step
+  that makes it available again, for example refreshing stale data.
+- **Grey bars** with a text such as **Loading…** stand where data will appear.
+  They show only until the first answer and are not data themselves. If the
+  read fails, the page says so instead.
 - **A round `?` button** explains the words used on that page, such as DB2,
   Recovery, run statuses and item states. Open it with the mouse or with Enter,
   and close it with Esc.
@@ -73,6 +76,10 @@ to icons until you choose a layout for the session.
   arrow marks the titles that sort.
 - **Drag the edge of a column title** to change its width. Double-click the
   edge to restore it.
+- **In a small window**, Batches and Runs show the button of a row before the
+  later columns. Scroll the table sideways to see those, or open the row.
+- **Next page** on Batches, batch items and Runs works only when there is
+  another row to show.
 - **Unavailable** in a customer number column means the record has no full
   16-digit number. **Masked by the API** means the backend sent a masked number.
   Reveal cannot change either one.
@@ -251,7 +258,7 @@ the runs have started, a failed run does not stop the other operators.
 The run list shows an **Action** column only when the current page has
 queued runs. A dash means the run cannot be cancelled.
 
-1. Open **Runs** → **Start a run**. Multi-operator mode starts with all
+1. Open **Runs** and choose **Start a run** beside the page title. Multi-operator mode starts with all
    active operators selected and follows the backend's database-queue
    setting. An explicit selection requires every selected operator to be
    eligible. Choose **Let the API select across all registered operators**

@@ -6,8 +6,9 @@
 //! customer number only; a number that arrives unmasked is hidden here too.
 use crate::{
     controller::Intent,
+    facts,
     model::{Page, wib},
-    read, status, theme,
+    read, status, table, theme,
 };
 use chrono::{DateTime, Utc};
 use eframe::egui;
@@ -138,7 +139,7 @@ pub fn show(ui: &mut egui::Ui, status: Option<&HoldStatus>, intents: &mut Vec<In
         return;
     };
     theme::card(ui, |ui| {
-        crate::theme::strong(ui, "Rekap holds");
+        theme::title(ui, "Rekap holds", 16.);
         let overdue = status.overdue();
         if overdue > 0 {
             status::dot(
@@ -156,32 +157,67 @@ pub fn show(ui: &mut egui::Ui, status: Option<&HoldStatus>, intents: &mut Vec<In
                 format!("{} open, none from an earlier day", status.open()),
             );
         }
-        ui.weak("A hold never expires on its own. Its operator starts no new run until you settle it in Recovery. The other operators go on.");
+        theme::hint(
+            ui,
+            "A hold never expires on its own. Its operator starts no new run until you settle it in Recovery. The other operators go on.",
+        );
         if ui.button("Open Recovery").clicked() {
             intents.push(Intent::Navigate(Page::Recovery));
         }
-        for operator in &status.operators {
-            ui.horizontal_wrapped(|ui| {
-                ui.monospace(&operator.operator);
-                ui.label(format!(
-                    "{} open · {} need action{}",
-                    operator.open,
-                    operator.overdue,
-                    operator
-                        .oldest_seconds
-                        .map(|seconds| format!(" · oldest {}", age_text(seconds)))
-                        .unwrap_or_default()
-                ));
-            });
-            for hold in operator.holds.iter().filter(|hold| hold.overdue) {
-                ui.horizontal_wrapped(|ui| {
-                    ui.monospace(hold.run_id.to_string());
-                    ui.label(format!("{} WIB", wib(hold.held_at).format("%d %b %H:%M")));
-                    ui.monospace(&hold.customer);
-                });
-            }
-        }
+        let summaries: Vec<_> = status
+            .operators
+            .iter()
+            .map(|operator| {
+                let oldest = operator
+                    .oldest_seconds
+                    .map(|seconds| format!(" · oldest {}", age_text(seconds)))
+                    .unwrap_or_default();
+                let text = format!(
+                    "{} open · {} need action{oldest}",
+                    operator.open, operator.overdue
+                );
+                facts::fact(&operator.operator, text)
+            })
+            .collect();
+        facts::list(ui, &summaries);
+        overdue_holds(ui, status);
     });
+}
+
+/// The holds from an earlier day, one row each.
+fn overdue_holds(ui: &mut egui::Ui, status: &HoldStatus) {
+    let rows: Vec<(&str, &Hold)> = status
+        .operators
+        .iter()
+        .flat_map(|operator| {
+            let overdue = operator.holds.iter().filter(|hold| hold.overdue);
+            overdue.map(|hold| (operator.operator.as_str(), hold))
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    table::show_sized(
+        ui,
+        "rekap-holds",
+        &[
+            table::text("Operator", 104.),
+            table::text("Held since (WIB)", 132.),
+            table::text("Customer number", 156.),
+            table::text("Run ID", 292.),
+        ],
+        rows.len(),
+        rows.len().min(6) as f32 * 35.,
+        |ui, index, col| {
+            let (operator, hold) = rows[index];
+            match col {
+                0 => ui.monospace(operator),
+                1 => ui.label(format!("{} WIB", wib(hold.held_at).format("%d %b %H:%M"))),
+                2 => ui.monospace(&hold.customer),
+                _ => ui.monospace(hold.run_id.to_string()),
+            };
+        },
+    );
 }
 
 #[cfg(test)]

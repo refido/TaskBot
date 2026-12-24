@@ -3,17 +3,34 @@ use eframe::egui::{self, Ui};
 use crate::{
     action::blocked,
     controller::Intent,
+    facts::{self, fact},
     model::{Drafts, Model},
-    page::{setting, time, waiting},
+    page::{time, waiting_record},
     read::{self, Data},
+    table,
     theme::card,
 };
 
 pub(crate) fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<Intent>) {
-    card(ui, |ui| connection(ui, model, drafts, intents));
+    let read = matches!(model.read, Some(Data::Settings(_)));
+    crate::theme::page_title(ui, "API settings", |ui| {
+        if read {
+            crate::edit::view::action(
+                ui,
+                model.can_write(),
+                "Edit settings",
+                crate::controller::EditIntent::Open(crate::edit::Form::Settings),
+                intents,
+            );
+        }
+    });
+    if read {
+        blocked(ui, model.write_block());
+    }
     card(ui, |ui| {
-        crate::theme::bar(ui, |ui| {
-            ui.label("Background illustrations");
+        crate::theme::title(ui, "This PC", 16.);
+        connection(ui, model, drafts, intents);
+        crate::form::row(ui, "Background illustrations", |ui, _| {
             for level in crate::doodle::Backdrop::ALL {
                 if crate::theme::option(ui, model.backdrop == level, level.label()).clicked() {
                     intents.push(Intent::Backdrop(level));
@@ -38,20 +55,11 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mu
         });
     }
     if let Some(Data::Settings(settings)) = &model.read {
-        crate::edit::view::action(
-            ui,
-            model.can_write(),
-            "Edit settings",
-            crate::controller::EditIntent::Open(crate::edit::Form::Settings),
-            intents,
-        );
-        blocked(ui, model.write_block());
-        show_settings(ui, settings);
-        crate::edit::view::history_limit(ui, model, settings.history.len(), intents);
+        show_settings(ui, model, settings, intents);
         crate::diagnostics::view::show(ui, &model.diagnostics);
         crate::maintenance::view::settings(ui, &model.maintenance, intents);
     } else {
-        waiting(ui, model);
+        waiting_record(ui, model);
     }
 }
 
@@ -61,12 +69,13 @@ pub(crate) fn connection(
     drafts: &mut Drafts,
     intents: &mut Vec<Intent>,
 ) {
-    crate::theme::bar(ui, |ui| {
-        let label = ui.label("API origin");
+    crate::form::row(ui, "API origin", |ui, label| {
+        // The button keeps its place in a narrow window; the field gives way.
+        let width = (ui.available_width() - 100.).clamp(120., 300.);
         ui.add(
             egui::TextEdit::singleline(&mut drafts.origin)
                 .char_limit(100)
-                .desired_width(230.0),
+                .desired_width(width),
         )
         .labelled_by(label.id);
         if ui
@@ -85,48 +94,77 @@ fn enabled(value: bool) -> &'static str {
     if value { "Enabled" } else { "Disabled" }
 }
 
-fn show_settings(ui: &mut Ui, settings: &read::Settings) {
+fn show_settings(ui: &mut Ui, model: &Model, settings: &read::Settings, intents: &mut Vec<Intent>) {
     ui.columns(if ui.available_width() >= 920. { 2 } else { 1 }, |cols| {
         let last = cols.len() - 1;
         card(&mut cols[0], |ui| {
-            crate::theme::strong(ui, format!("Settings version {}", settings.version));
-            setting(ui, "Headless", enabled(settings.headless));
-            setting(ui, "Customer-number masking", enabled(settings.mask_nik));
-            setting(
+            crate::theme::title(ui, format!("Settings version {}", settings.version), 16.);
+            let seconds = |value: f64| format!("{value} seconds");
+            facts::list(
                 ui,
-                "Pacing interval",
-                format!("{} seconds", settings.pacing),
-            );
-            setting(ui, "Pacing jitter", format!("{} seconds", settings.jitter));
-            setting(
-                ui,
-                "Concurrency",
-                settings
-                    .concurrency
-                    .map_or_else(|| "No configured limit".into(), |count| count.to_string()),
+                &[
+                    fact("Shop URL", &settings.shop_url).code(),
+                    fact("Headless", enabled(settings.headless)),
+                    fact("Customer-number masking", enabled(settings.mask_nik)),
+                    fact("Pacing interval", seconds(settings.pacing)),
+                    fact("Pacing jitter", seconds(settings.jitter)),
+                    fact(
+                        "Concurrency",
+                        settings.concurrency.map_or_else(
+                            || "No configured limit".into(),
+                            |count| count.to_string(),
+                        ),
+                    ),
+                    fact(
+                        "Database queue (read-only)",
+                        enabled(settings.database_queue),
+                    ),
+                ],
             );
             if settings.concurrency.is_none() {
                 ui.weak("The worker can claim up to 1,000 runs per group.");
             }
-            setting(ui, "Shop URL", &settings.shop_url);
-            setting(
-                ui,
-                "Database queue (read-only)",
-                enabled(settings.database_queue),
-            );
         });
         card(&mut cols[last], |ui| {
-            crate::theme::strong(ui, "Settings history");
+            crate::theme::title(ui, "Settings history", 16.);
             if settings.history.is_empty() {
                 ui.weak("No settings changes");
             }
-            for change in &settings.history {
-                ui.horizontal_wrapped(|ui| {
-                    ui.monospace(format!("v{}", change.version));
-                    ui.label(time(Some(change.at)));
-                    ui.label(change.fields.join(", "));
-                });
-            }
+            history(ui, &settings.history);
+            crate::edit::view::history_limit(ui, model, settings.history.len(), intents);
         });
     });
+}
+
+/// The newest change first, as the API returns them.
+fn history(ui: &mut Ui, changes: &[read::History]) {
+    // The names of the changed fields get what the two short columns leave.
+    let fields = (ui.available_width() - 80. - 176. - 16.).max(190.);
+    let columns = [
+        table::text("Version", 80.),
+        table::text("Changed (WIB)", 176.),
+        table::text("Fields", fields),
+    ];
+    let height = changes.len().min(8) as f32 * 35.;
+    table::show_sized(
+        ui,
+        "settings-history",
+        &columns,
+        changes.len(),
+        height,
+        |ui, index, col| {
+            let change = &changes[index];
+            match col {
+                0 => {
+                    ui.monospace(format!("v{}", change.version));
+                }
+                1 => {
+                    ui.label(time(Some(change.at)));
+                }
+                _ => {
+                    ui.label(change.fields.join(", "));
+                }
+            }
+        },
+    );
 }

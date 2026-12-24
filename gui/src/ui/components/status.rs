@@ -9,14 +9,12 @@ pub(crate) enum Tone {
 }
 
 pub(crate) fn tone_color(ui: &Ui, tone: Tone) -> Color32 {
-    match (ui.visuals().dark_mode, tone) {
-        (false, Tone::Good) => Color32::from_rgb(18, 117, 70),
-        (true, Tone::Good) => Color32::from_rgb(99, 204, 154),
-        (false, Tone::Warning) => Color32::from_rgb(154, 92, 0),
-        (true, Tone::Warning) => Color32::from_rgb(255, 189, 92),
-        (false, Tone::Failed) => Color32::from_rgb(184, 54, 63),
-        (true, Tone::Failed) => Color32::from_rgb(255, 135, 140),
-        (_, Tone::Neutral) => ui.visuals().weak_text_color(),
+    let dark = ui.visuals().dark_mode;
+    match tone {
+        Tone::Good => crate::theme::good(dark),
+        Tone::Warning => crate::theme::warning(dark),
+        Tone::Failed => crate::theme::failed(dark),
+        Tone::Neutral => ui.visuals().weak_text_color(),
     }
 }
 
@@ -30,7 +28,7 @@ pub(crate) fn dot(ui: &mut Ui, tone: Tone, label: impl Into<egui::WidgetText>) {
 }
 
 /// Like `dot`, for a sentence: a long one wraps beside its dot.
-pub(crate) fn sentence(ui: &mut Ui, tone: Tone, text: &str) {
+pub(crate) fn sentence(ui: &mut Ui, tone: Tone, text: impl Into<egui::WidgetText>) {
     let color = tone_color(ui, tone);
     ui.horizontal_top(|ui| {
         let height = ui.text_style_height(&egui::TextStyle::Body);

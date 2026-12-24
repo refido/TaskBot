@@ -6,6 +6,7 @@ use crate::{
     backend::{self, Activity, Backend, Purpose, Status},
     client::Origin,
     controller::Controller,
+    status::{Tone, sentence},
 };
 
 pub struct Panel {
@@ -134,7 +135,7 @@ impl Panel {
                     if discover {
                         self.session.controls(ui);
                     }
-                    ui.horizontal_wrapped(|ui| {
+                    crate::theme::bar(ui, |ui| {
                         let label = ui.label("TaskBot folder");
                         ui.add_enabled(
                             !self.backend.owned,
@@ -169,14 +170,16 @@ impl Panel {
                         }
                     });
                     if let Some(error) = self.error {
-                        ui.label(error);
+                        sentence(ui, Tone::Failed, error);
                     }
                     match self.backend.status {
                         Status::Failed(message) => {
-                            ui.label(message);
+                            sentence(ui, Tone::Failed, message);
                         }
                         Status::StartupTimedOut => {
-                            ui.label(
+                            sentence(
+                                ui,
+                                Tone::Failed,
                                 "Health did not respond before the startup timeout. Check the log.",
                             );
                         }
@@ -212,7 +215,9 @@ impl Panel {
                         }
                         Status::Unverified(code, forced) => {
                             ui.label(exit_text(code, forced));
-                            ui.label(
+                            sentence(
+                                ui,
+                                Tone::Warning,
                                 "The launcher ended without confirming that every backend process stopped. Check the backend log, Needs review and Rekap Penjualan before starting again.",
                             );
                         }
@@ -286,8 +291,10 @@ impl Panel {
         purpose: Purpose,
         activity: Activity,
     ) {
-        let modal = egui::Modal::new(egui::Id::new("backend_shutdown")).show(ctx, |ui| {
-            ui.heading(if purpose == Purpose::Close { "Close TaskBot GUI?" } else { "Stop the backend?" });
+        let modal = crate::theme::modal(&ctx.style(), "backend_shutdown").show(ctx, |ui| {
+            ui.set_max_width(480.);
+            let title = if purpose == Purpose::Close { "Close TaskBot GUI?" } else { "Stop the backend?" };
+            crate::theme::title(ui, title, 20.);
             match (purpose, activity) {
                 (Purpose::Close, Activity::Idle) => { ui.label("No queued or running runs were found. Choose whether to stop the backend."); }
                 (Purpose::Close, _) => { ui.label("The backend will keep running because runs are active or the GUI could not verify their status."); }
@@ -302,7 +309,7 @@ impl Panel {
                     ui.label("The worker will finish its current customer before stopping. If it gets stuck and the backend is forced to stop, check Needs review and Rekap Penjualan before retrying.");
                 }
             }
-            ui.horizontal(|ui| {
+            crate::theme::bar(ui, |ui| {
                 if purpose == Purpose::Close {
                     if ui.button("Close GUI, keep backend running").clicked() {
                         self.close(ctx);
