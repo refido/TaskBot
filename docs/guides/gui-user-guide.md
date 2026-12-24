@@ -82,7 +82,10 @@ to icons until you choose a layout for the session.
   another row to show.
 - **Unavailable** in a customer number column means the record has no full
   16-digit number. **Masked by the API** means the backend sent a masked number.
-  Reveal cannot change either one.
+  Neither Reveal nor privacy mode can change that.
+- **Privacy mode off** in the header means that pages can show full customer
+  numbers. **Hide numbers** beside it hides them at once.
+  [Privacy mode](#show-customer-numbers-on-every-page)
 
 ## Start and stop the backend
 
@@ -209,7 +212,8 @@ details are removed. An all-skipped intake can finish immediately.
 1. Open **Paste measurement** and select an active operator. Review that
    operator's open batches and confirm you have checked them.
 2. Paste comma-separated customer numbers. The preview masks digits and keeps
-   separators and lengths. Review the entry, character and JSON byte counts.
+   separators and lengths, unless [privacy mode](#show-customer-numbers-on-every-page)
+   is off. Review the entry, character and JSON byte counts.
    Correct any positions flagged by the API before submitting.
 3. Click **Review batch submission**, then **Submit batch** once. The result tells you when the API
    created a new batch or replayed the result of the same request. Use **Open
@@ -344,6 +348,10 @@ if masking is enabled, the setting cannot be checked, or the file has no full
 numbers. The next refresh, leaving the report or hiding the window masks them
 again. The table omits customer names and raw errors. [Run and report behavior](operator-api-guide.md)
 
+With [privacy mode](#show-customer-numbers-on-every-page) off, the customer lists and
+report rows show full numbers without these switches. Report rows that you loaded
+before turning it off must be loaded again.
+
 ### Synchronize a run's report again
 
 Use this when an ended run is missing results in the database, for example after a database
@@ -403,6 +411,33 @@ The **Administration** card creates operator tables that are missing in the curr
 Choose **Initialize tables** and confirm. Existing tables keep their rows and quotas. A new table
 needs the API login's rights once more; the card links to the steps. If maintenance is off, the card
 says what to set. [Turn it on](operator-api-guide.md#turn-on-database-maintenance)
+
+### Show customer numbers on every page
+
+**Privacy mode** hides customer numbers, and it is on when you unlock. To see full numbers without a
+reveal on each page, clear **Hide customer numbers on every page** in **Settings**. The header then says
+**Privacy mode off** on every page.
+
+- **It ends by itself.** Lock, minimizing or hiding the window, and closing TaskBot turn it on again. So do
+  a rejected token and a new API address. **Hide numbers** in the header does the same at once. The choice is
+  never saved.
+- **The API still decides.** Numbers appear only after the API has confirmed that **Customer-number masking**
+  is off. TaskBot asks again every ten seconds. While the answer is missing, failed or older than 20 seconds,
+  numbers stay hidden.
+- **No check, no numbers.** If TaskBot cannot set up its check for a hidden window, **Settings** says so and no page
+  shows a full number, also not with its own reveal. Restart TaskBot to try again.
+- **Old pages stay hidden.** When the settings changed after a page was read, the page says so. Load it
+  again to show its numbers.
+- **It changes nothing else.** The API, its masking setting, the logs, the reports and the CLI stay as they are.
+
+With privacy mode off, the reveal switches of the pages disappear and these places show full numbers: Queue
+preview, Owner review, DB2 preview, Daily list, Customer search, Deduplicate, the customer lists of a run
+summary, report rows, batch items, the paste preview and an open Recovery event. Queue preview and Daily list
+then also read their rows again every ten seconds.
+
+These places stay masked or show only the last four digits: Rekap holds, the number typed for a Rekap
+capture, the numbers pasted for Customer search or DB2 preview, sales waiting for a correction, runs started
+outside the API and the backend log.
 
 If the API reports **412** or a settings version conflict, compare the server
 state and your draft. Use **Reapply changed fields** when those changes are
@@ -482,6 +517,9 @@ description** or **Filter by code**. Choose the same option again to remove it.
 A code can have several descriptions. If you set both types of filter, records
 must match both. Review your selections and choose **Search customers**.
 
+With [privacy mode](#show-customer-numbers-on-every-page) off, results show full
+numbers without the reveal and its ten seconds. Pasted numbers stay a count.
+
 During reveal, **Unavailable** means that row did not contain a full 16-digit
 number. TaskBot does not guess missing digits.
 
@@ -530,6 +568,10 @@ masking is on. The number clears after ten seconds, on Lock, when the window is
 hidden, when you leave the page, when you select another event, or when you
 choose **Hide number**. If a refresh fails, refresh successfully before
 showing the number again.
+
+With [privacy mode](#show-customer-numbers-on-every-page) off and customer masking
+off in the API, each event you open shows its number by itself, for as long as it is
+open. While the API masks numbers, choose **Show number** for each event as before.
 
 For manual recovery, first enable the [worker queue](operator-api-guide.md#enable-recovery-actions).
 Without it, the page still shows evidence. Only a running run of the same
@@ -603,6 +645,7 @@ navigation, setting changes, hiding the window and Lock clear the reveal. Avoid 
 screen while full numbers are visible. The GUI drops customer rows when you
 leave the screen or Lock and keeps them off disk. The owner still needs to
 confirm the reveal behavior before live use.
+[Show the numbers on every page instead](#show-customer-numbers-on-every-page)
 
 **Owner review** is a tab on Queue preview. It lists the customers that the
 three-month rule keeps out of the database queue, and says whether the rule
@@ -646,7 +689,8 @@ alone does not hold a pair.
 Customer numbers start masked. **Reveal customer numbers** checks the current
 mask setting and shows full numbers for up to ten seconds only when the API
 allows it. Paging, hiding the window, navigating away, or locking clears the
-reveal.
+reveal. With [privacy mode](#show-customer-numbers-on-every-page) off, the pairs
+show full numbers without it.
 
 1. Select up to **100** safe pairs across pages. Tick **Operator approved**
    for each selection. Each checkbox includes the pair's position and area.
