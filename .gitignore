@@ -206,6 +206,8 @@ tmp*/
 !/db_query/migrations/011-maintenance-jobs.undo.sql
 !/db_query/migrations/012-owner-action.sql
 !/db_query/migrations/012-owner-action.undo.sql
+!/db_query/migrations/013-wait-times.sql
+!/db_query/migrations/013-wait-times.undo.sql
 !/db_query/queries/customer-anomalies.sql
 !/db_query/queries/db2-customer-selection-preview.sql
 .ruff_cache

@@ -26,6 +26,15 @@ from src.controllers.rekap_capture_files import ClickFailure, StoppedReason
 from src.controllers.rekap_correction import ALL_CHECKS, CheckName
 from src.database.operator_customer_views import SEARCH_LIMIT, SearchArea, SearchSort
 from src.shared.owner_passphrase import MAX_LENGTH
+from src.shared.wait_times import (
+    LOGIN_STOCK,
+    PUZZLE_IMAGE,
+    PUZZLE_RESULT,
+    SALE_RESULT,
+    WAIT_TIMES,
+    WaitProblem,
+    WaitTime,
+)
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
 OperatorId = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$", examples=["operator_01"])
@@ -58,6 +67,43 @@ class Health(BaseModel):
 # --- Settings ----------------------------------------------------------------------------
 
 
+_NOT_INSTALLED = " null until migration 013 is installed; runs then keep the default."
+_NO_PROOF = " A longer wait does not prove that no sale happened."
+
+
+class WaitRangeOut(BaseModel):
+    """What one wait time may be. All values are seconds."""
+
+    field: str = Field(examples=[SALE_RESULT.field])
+    default_seconds: float = Field(description="Also the lowest allowed value.")
+    slow_from_seconds: float = Field(
+        description="Suggested from here when the connection or the shop is slow."
+    )
+    slow_to_seconds: float = Field(description="Suggested up to here.")
+    maximum_seconds: float
+
+
+class SettingWarning(BaseModel):
+    """A value that was replaced. The value that was sent is never repeated."""
+
+    field: str = Field(examples=[SALE_RESULT.field])
+    reason: WaitProblem
+    used_seconds: float = Field(description="The default, which was saved instead.")
+
+
+def _wait_ranges() -> list[WaitRangeOut]:
+    return [
+        WaitRangeOut(
+            field=wait.field,
+            default_seconds=wait.default_seconds,
+            slow_from_seconds=wait.slow_seconds[0],
+            slow_to_seconds=wait.slow_seconds[1],
+            maximum_seconds=wait.maximum_seconds,
+        )
+        for wait in WAIT_TIMES
+    ]
+
+
 class SettingsOut(BaseModel):
     url_application: str = Field(examples=["https://your-app.example"])
     headless: bool
@@ -76,14 +122,61 @@ class SettingsOut(BaseModel):
     database_queue_enabled: bool = Field(
         description="Off until the DB6 cutover is approved."
     )
+    wait_puzzle_result_seconds: float | None = Field(
+        description="How long the puzzle may take to disappear after the slider is "
+        "released, on every attempt." + _NOT_INSTALLED + _NO_PROOF
+    )
+    wait_puzzle_image_seconds: float | None = Field(
+        description="How long each of the first two puzzle pictures may take after the "
+        "sale click. Later attempts keep the default." + _NOT_INSTALLED
+    )
+    wait_sale_result_seconds: float | None = Field(
+        description="How long the return-home button may take after the puzzle."
+        + _NOT_INSTALLED
+    )
+    wait_login_stock_seconds: float | None = Field(
+        description="How long the stock figure may take after a run's first login."
+        + _NOT_INSTALLED
+    )
+    wait_ranges: list[WaitRangeOut] = Field(
+        default_factory=_wait_ranges,
+        description="The default, the suggestion for a slow connection or shop, and the "
+        "maximum of each wait time.",
+    )
+    warnings: list[SettingWarning] = Field(
+        default_factory=list,
+        description="Only after a change: the wait times whose value was invalid and was "
+        "replaced by the default.",
+    )
     version: int = Field(description="Send it back in If-Match when changing settings.")
     updated_at: datetime
+
+
+def _wait_schema(wait: WaitTime) -> WithJsonSchema:
+    return WithJsonSchema(
+        {
+            "anyOf": [
+                {
+                    "type": "number",
+                    "minimum": wait.default_seconds,
+                    "maximum": wait.maximum_seconds,
+                },
+                {"type": "null"},
+            ],
+            "description": f"Seconds. Default {wait.default_seconds:g}. Suggested for a "
+            f"slow connection or shop: {wait.slow_seconds[0]:g} to "
+            f"{wait.slow_seconds[1]:g}. null, or anything else that is sent here, saves "
+            "the default instead and is named in `warnings`.",
+        }
+    )
 
 
 class SettingsPatch(BaseModel):
     """Only the fields to change; `max_concurrent_accounts: null` removes the cap.
 
-    Changes apply to runs that start afterwards.
+    Changes apply to runs that start afterwards. An invalid wait time (`wait_*`) is not
+    refused: its default is saved and `warnings` in the answer says so. Every other invalid
+    field refuses the whole change.
     """
 
     model_config = _STRICT
@@ -98,6 +191,11 @@ class SettingsPatch(BaseModel):
     batch_retention_days: int | None = Field(default=None, ge=1, le=3650)
     max_attempts: int | None = Field(default=None, ge=1, le=10)
     database_queue_enabled: bool | None = None
+    # Any JSON value: the controller replaces an invalid one by the default (DEC-107).
+    wait_puzzle_result_seconds: Annotated[Any, _wait_schema(PUZZLE_RESULT)] = None
+    wait_puzzle_image_seconds: Annotated[Any, _wait_schema(PUZZLE_IMAGE)] = None
+    wait_sale_result_seconds: Annotated[Any, _wait_schema(SALE_RESULT)] = None
+    wait_login_stock_seconds: Annotated[Any, _wait_schema(LOGIN_STOCK)] = None
 
 
 class SettingsChange(BaseModel):

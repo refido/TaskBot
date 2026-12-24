@@ -21,6 +21,7 @@ from playwright.sync_api import (
 
 from src.shared.config import Config
 from src.shared.logging_utils import logger
+from src.shared.wait_times import LOGIN_STOCK, waits_of
 from src.web_automation.page_observation.interaction_diagnostics import (
     InteractionDiagnostics,
     interaction_debug_enabled,
@@ -275,7 +276,11 @@ class PlaywrightSession:
         if profile_name is not None:
             dashboard.assert_profile_name_is(profile_name)
         self.profile_name = profile_name
-        dashboard.get_current_stock()
+        stock_ms = waits_of(self.config).ms(LOGIN_STOCK)
+        if stock_ms is None:
+            dashboard.get_current_stock()
+        else:
+            dashboard.get_current_stock(timeout_ms=stock_ms)
         self._start_interaction_diagnostics()
         logger.bind(
             event="operator.login.success",

@@ -68,9 +68,14 @@ class PuzzleImageCapture:
         )
         return str(path)
 
-    def capture_puzzle_images(self, nik: str) -> PuzzleImageBundle:
-        """Fetch, decode, and persist both puzzle images once for the current attempt."""
-        bg_src, piece_src = self.get_puzzle_image_sources()
+    def capture_puzzle_images(
+        self, nik: str, *, attach_timeout_ms: int | None = None
+    ) -> PuzzleImageBundle:
+        """Fetch, decode, and persist both puzzle images once for the current attempt.
+
+        `attach_timeout_ms` is the wait for each picture; None keeps the default.
+        """
+        bg_src, piece_src = self.get_puzzle_image_sources(attach_timeout_ms)
         bg_path, bg_img = self._save_data_uri_image_from_src(
             src=bg_src,
             output_name=self.build_puzzle_output_name(nik, "bg"),
@@ -93,15 +98,19 @@ class PuzzleImageCapture:
         nik_prefix = f"{artifact_nik(nik_text)}_" if nik_text else ""
         return f"{nik_prefix}{self.stamp}_image_puzzle_{image_type}.png"
 
-    def get_puzzle_image_sources(self) -> tuple[str, str]:
+    def get_puzzle_image_sources(
+        self, attach_timeout_ms: int | None = None
+    ) -> tuple[str, str]:
         """Return the current background and piece image sources."""
         bg_src = self._get_image_src(
             locator=self.piece_bg,
             missing_message="Puzzle background image not found on the page.",
+            timeout_ms=attach_timeout_ms,
         )
         piece_src = self._get_image_src(
             locator=self.piece_img,
             missing_message="Puzzle piece image not found on the page.",
+            timeout_ms=attach_timeout_ms,
         )
         return bg_src, piece_src
 
@@ -164,18 +173,24 @@ class PuzzleImageCapture:
         log_print(f"Image saved to {out_path}")
         return out_path, img
 
-    def _get_image_src(self, *, locator: Locator, missing_message: str) -> str:
-        self._wait_for_image(locator=locator, missing_message=missing_message)
+    def _get_image_src(
+        self, *, locator: Locator, missing_message: str, timeout_ms: int | None = None
+    ) -> str:
+        self._wait_for_image(
+            locator=locator, missing_message=missing_message, timeout_ms=timeout_ms
+        )
         src = locator.get_attribute("src")
         if not src:
             raise RuntimeError("Image 'src' attribute is missing.")
         return src
 
-    def _wait_for_image(self, *, locator: Locator, missing_message: str) -> None:
+    def _wait_for_image(
+        self, *, locator: Locator, missing_message: str, timeout_ms: int | None
+    ) -> None:
+        if timeout_ms is None:
+            timeout_ms = self._PUZZLE_IMAGE_ATTACH_TIMEOUT_MS
         try:
-            locator.wait_for(
-                state="attached", timeout=self._PUZZLE_IMAGE_ATTACH_TIMEOUT_MS
-            )
+            locator.wait_for(state="attached", timeout=timeout_ms)
         except PlaywrightTimeoutError as exc:
             raise RuntimeError(missing_message) from exc
 

@@ -50,6 +50,12 @@ from src.shared.transaction_outcome import (
     UnconfirmedSaleRequiresReview,
     requires_receipt_review,
 )
+from src.shared.wait_times import (
+    PUZZLE_IMAGE,
+    PUZZLE_RESULT,
+    SALE_RESULT,
+    waits_of,
+)
 from src.web_automation.browser_session.session_state import (
     SessionExpiredError,
     is_login_page,
@@ -945,7 +951,12 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
         nik = run.nik
         self._unconfirmed_transaction_niks.add(str(nik))
         try:
-            outcome = sale.sale_page.wait_for_transaction_outcome()
+            result_ms = waits_of(getattr(self, "config", None)).ms(SALE_RESULT)
+            outcome = (
+                sale.sale_page.wait_for_transaction_outcome()
+                if result_ms is None
+                else sale.sale_page.wait_for_transaction_outcome(timeout_ms=result_ms)
+            )
             if not isinstance(outcome, TransactionOutcome):
                 raise TransactionConfirmationError("Invalid transaction outcome")
         except Exception as exc:  # noqa: BLE001 - observation failure must be reported, never retried.
@@ -1392,6 +1403,7 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
     def _get_puzzle_service(self) -> PuzzleService:
         service = getattr(self, "_puzzle_service", None)
         if service is None:
+            waits = waits_of(self.config)
             helpers_factory: Callable[[Page], PuzzleImageCapture] = PuzzleImageCapture
             slider_solver = solve_slider_with_puzzle
             run_dir = getattr(
@@ -1417,7 +1429,9 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
                 puzzle_solver_factory=PuzzleSolver,
                 slider_solver=slider_solver,
                 max_attempts=self._MAX_PUZZLE_ATTEMPTS,
-                max_wait_success_ms=self._MAX_WAIT_SUCCESS_MS,
+                max_wait_success_ms=(
+                    waits.ms(PUZZLE_RESULT) or self._MAX_WAIT_SUCCESS_MS
+                ),
                 retry_modal_timeout_ms=self._PUZZLE_RETRY_MODAL_TIMEOUT_MS,
                 refresh_timeout_ms=self._PUZZLE_REFRESH_TIMEOUT_MS,
                 retry_process=self._PUZZLE_RETRY_PROCESS,
@@ -1425,6 +1439,7 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
                     self.config, "puzzle_debug_artifacts", False
                 ),
                 log_func=log_print,
+                first_image_timeout_ms=waits.ms(PUZZLE_IMAGE),
             )
             self._puzzle_service = service
         return service

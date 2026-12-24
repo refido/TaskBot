@@ -63,6 +63,10 @@ def settings(version: int, **changes: object) -> SimpleNamespace:
         "batch_retention_days": 30,
         "max_attempts": 3,
         "database_queue_enabled": False,
+        "wait_puzzle_result_seconds": 3.5,
+        "wait_puzzle_image_seconds": 5.0,
+        "wait_sale_result_seconds": 10.0,
+        "wait_login_stock_seconds": 5.0,
         "version": version,
         "updated_at": NOW,
     }

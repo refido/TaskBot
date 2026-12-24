@@ -525,8 +525,8 @@ class Dashboard(
         if name is not None and name.split() != expected_name.split():
             raise AssertionError("Dashboard profile name changed")
 
-    def get_current_stock(self) -> str:
-        expect(self.current_stock).to_be_visible(timeout=5000)
+    def get_current_stock(self, timeout_ms: int = 5000) -> str:
+        expect(self.current_stock).to_be_visible(timeout=timeout_ms)
         stock = self.current_stock.inner_text()
         log_print("Current stock retrieved:", stock)
         return stock

@@ -69,7 +69,8 @@ BOOTSTRAP_KEYS = (
 _DATABASE_OWNED = re.compile(
     r"^(?:EMAIL|PIN|NIK|OPERATOR_ID|URL_APPLICATION|HEADLESS|MASK|MAX_CONCURRENT_ACCOUNTS|"
     r"USE_DATABASE_CUSTOMERS|DB_PREVIEW_FIRST_PROCESSING_DAY|"
-    r"CUSTOMER_UPDATE_MIN_INTERVAL_SECONDS|CUSTOMER_UPDATE_JITTER_SECONDS)$|"
+    r"CUSTOMER_UPDATE_MIN_INTERVAL_SECONDS|CUSTOMER_UPDATE_JITTER_SECONDS|"
+    r"TASKBOT_WAIT_[A-Z_]+_SECONDS)$|"
     r"^(?:EMAIL|PIN|NIK|NAME_OPERATORS)_\d+$|^OPERATOR_\d+_ID$",
     re.IGNORECASE,
 )
@@ -543,6 +544,7 @@ def _run_accounts(
     from src.database.quota_delivery.quota_journal import quota_deferrals_enabled
     from src.shared.rekap_settlement_projection import settlement_enabled
     from src.shared.settings import AppSettings
+    from src.shared.wait_times import log_wait_warnings, waits_of
 
     settings = AppSettings.from_env(load_env_file=False)
     by_operator = {run.run.operator_id: run for run in prepared}
@@ -564,6 +566,7 @@ def _run_accounts(
         source="operator_api",
         api_runs=[str(run.run.run_id) for run in prepared],
     ).info("TaskBot API run started")
+    log_wait_warnings(waits_of(config), cli.logger)
     account_configs = config.account_configs()
     outcomes: dict[str, dict[str, Any]] = {
         account.operator_id: {} for account in account_configs

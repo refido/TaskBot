@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from src.shared.settings import AccountSettings, AppSettings
+from src.shared.wait_times import WaitTimes
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _RUN_SUFFIX_PATTERN = re.compile(r"^[0-9a-fA-F]{4}$")
@@ -28,6 +29,7 @@ class AccountRunContext:
     operator_id: str = "operator_01"
     use_database_customers: bool = False
     database_first_processing_day: bool = False
+    waits: WaitTimes = field(default_factory=WaitTimes)
 
     @classmethod
     def from_settings(
@@ -43,6 +45,7 @@ class AccountRunContext:
             operator_id=account_settings.operator_id,
             use_database_customers=app_settings.use_database_customers,
             database_first_processing_day=app_settings.database_first_processing_day,
+            waits=app_settings.waits,
         )
 
     def to_settings(self) -> AppSettings:
@@ -60,6 +63,7 @@ class AccountRunContext:
             mask_nik=self.mask_nik,
             use_database_customers=self.use_database_customers,
             database_first_processing_day=self.database_first_processing_day,
+            waits=self.waits,
         )
 
 
