@@ -200,6 +200,13 @@ tmp*/
 !/db_query/migrations/008-recovery-actions.undo.sql
 !/db_query/migrations/009-recovery-correction.sql
 !/db_query/migrations/009-recovery-correction.undo.sql
+!/db_query/migrations/010-customer-month-history.sql
+!/db_query/migrations/010-customer-month-history.undo.sql
+!/db_query/migrations/011-maintenance-jobs.sql
+!/db_query/migrations/011-maintenance-jobs.undo.sql
+!/db_query/migrations/012-owner-action.sql
+!/db_query/migrations/012-owner-action.undo.sql
+!/db_query/queries/customer-anomalies.sql
 !/db_query/queries/db2-customer-selection-preview.sql
 .ruff_cache
 .pytest*

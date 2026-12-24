@@ -488,8 +488,14 @@ fn advanced_filters(ui: &mut Ui, state: &search::State, draft: &mut search::Draf
         );
         let (from, to) = draft.updated_range();
         let (no_earlier, no_later) = (
-            calendar::Range { from, to: None },
-            calendar::Range { from: None, to },
+            calendar::Range {
+                from,
+                ..calendar::Range::ANY
+            },
+            calendar::Range {
+                to,
+                ..calendar::Range::ANY
+            },
         );
         edited |= date(
             &mut columns[0],

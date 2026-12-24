@@ -1,5 +1,29 @@
 # Rekap settlement and continuation implementation plan
 
+**Status 2026-12-24.** The dummy-shop rehearsal of [owner gate 5](#owner-gates-and-supervised-pilots) is done:
+the stop at the second hold in a row, the owner's Stop and a restart, with the real API, worker, browser and
+PostgreSQL ([note](../activities/2026-12-24-hold-rehearsal.md)). It found and closed F831. Nothing is left in this
+plan that an agent can do without the real shop or an answer. Missing are the first real held sale (W09), which
+the supervised pilot waits for, and an example of a detail with more than one page (Q11).
+
+**Status 2026-12-23 (history).** Both items below are closed as far as they can be proved without the real
+shop (DEC-096). The [crash table has a test for each row](../activities/2026-12-23-recovery-lane.md#crash-and-restart-cases),
+nine of them with a process that is really killed. A detail with more than one page stays held
+with its own reason, and the owner decides. A reader for a second page still waits for a real
+example (Q11). The first real held sale (W09) still gates the release of #26.
+
+**Status 2026-12-22 (history).** Two items are left from Phase 3 of this plan.
+
+- **Detail with more than one page.** Today the matcher accepts exactly one transaction and no
+  next page. Everything else is held as `detail_pagination_unverified`, which is safe. Nobody has
+  seen the shape of a second page, so building a reader now would be a guess. It waits for
+  [Rekap pilot Q11](2026-11-26-plan-owner-questions-and-answers.md#rekap-pilot-q11--bukti-detail-rekap-lebih-dari-satu-halaman).
+- **Stop and restart validation.** Ready now, on the dummy shop. See the
+  [note under the crash table](#crash-and-restart-cases-across-packages).
+
+The first real held sale (W09) still gates the release of #26.
+[Audit](../activities/2026-12-22-plan-audit.md#7-paket-untuk-poin-5)
+
 **Status 2026-12-21.** The owner reports the recovery activation done. The first
 real held sale still has to be compared with Rekap Penjualan before Phase 3 or the
 release of #26. [Open-work register](../activities/2026-12-21-plan-handoff-recap.md#2-open-work-register)
@@ -494,6 +518,22 @@ sharing the worker process.
 | Settlement or recovery started across WIB midnight or the first of the month | Each touched day is read and checked separately. A sale credits the receipt's WIB month, and newer customer status stays. A failed check on either day holds the attempt. |
 | After run/batch commit, before ack; after all acks, before retirement | Replays preserve final state/counts with no repeated increment or retry. Retirement leaves the retained claim available for future conflict checks. |
 
+**Status 2026-12-23.** Done, see the [row-to-test map](../activities/2026-12-23-recovery-lane.md#crash-and-restart-cases).
+
+**Status 2026-12-22 (history).** Many rows already have unit or PostgreSQL tests, for example
+`test_crash_replays_the_stored_decision_once`,
+`test_crash_after_resolver_completes_from_the_settlement_record`,
+`test_the_command_settles_a_stopped_run_once` and
+`test_attempt_across_wib_midnight_and_month_reads_both_days`. This was read from test names, and
+no row-to-test map exists. The harness kills a real process only right after a confirmed sale
+(`api_crash`) and in the older recovery cases, not between the settlement writes. Next step:
+
+1. Map each row to a test by ID, and mark the rows without one.
+2. Add a harness case that ends the process between the decision, the database delivery, the
+   report commit and the resolver, then restarts twice. Count shop submits and quota
+   independently.
+3. Add the separate owner Stop at the same points. The original stop code must stay.
+
 Run new focused tests, `uv run --locked ruff format --check .`,
 `uv run --locked ruff check .`, `uv run --locked mypy .`, Markdown and
 contract drift checks, and compare complete default suites by ID with
@@ -557,7 +597,8 @@ mutations and comparison outputs in its activity note.
    pilot only after automatic settlement is live and verified. Confirm
    the designated operator, small queue, eligibility rules and hold
    handling; rehearse the second-Unverified stop, owner Stop and restart
-   on the dummy shop first. Keep the continuation switch off if Phase 2
+   on the dummy shop first (done on 2026-12-24,
+   [note](../activities/2026-12-24-hold-rehearsal.md)). Keep the continuation switch off if Phase 2
    fails, any fence can be bypassed or the owner has not cleared rollout.
    Disable continuation first on rollback and freeze new automatic
    decisions if the evidence rule is suspect. Replay already-approved

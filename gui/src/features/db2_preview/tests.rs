@@ -735,7 +735,8 @@ fn tabs_harness(screen: Screen) -> Harness<'static, Screen> {
             |ctx, screen: &mut Screen| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let mut intents = Vec::new();
-                    super::view::tabs(ui, screen, &mut intents);
+                    super::view::tab(ui, screen, &mut intents);
+                    super::view::switch_note(ui, screen);
                     for action in intents {
                         screen.dispatch(action);
                     }

@@ -8,6 +8,7 @@ request. The loopback dummy shop and receipt recording need no value.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +31,12 @@ from src.business_workflow.operator_run.rekap_reader import (
 from src.business_workflow.operator_run.rekap_receipt import ReceiptRecorder
 from src.business_workflow.operator_run.rekap_run import PilotObserver, ShadowRun
 from src.business_workflow.operator_run.rekap_shadow import Settings
-from src.controllers import run_execution, worker_ownership
+from src.controllers import (
+    rekap_capture_job,
+    run_execution,
+    session_export_job,
+    worker_ownership,
+)
 from src.database.app_store.connection import AppDatabase
 from src.database.operator_quota_store.operator_targets import DatabaseConfig
 from src.shared import environment
@@ -326,6 +332,8 @@ def test_worker_passes_the_value_to_each_run_child(
         run_execution, "recover_interrupted_runs", Mock(return_value=[])
     )
     monkeypatch.setattr(run_execution, "apply_retention", lambda _: None)
+    monkeypatch.setattr(session_export_job, "purging", nullcontext)
+    monkeypatch.setattr(rekap_capture_job, "purging", nullcontext)
     run_id = uuid4()
     monkeypatch.setattr(
         run_execution,

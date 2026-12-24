@@ -56,6 +56,8 @@ uv run --locked python -m scripts.taskbot_api runs --help
 | `operators set-credentials OPERATOR!` | PUT `/v1/operators/{operator_id}/credentials` |
 | `customers preview OPERATOR! [--limit] [--first-processing-day]` | GET `/v1/operators/{operator_id}/queue-preview` |
 | `customers daily OPERATOR! [--day] [--limit] [--offset]` | GET `/v1/operators/{operator_id}/daily` |
+| `customers anomalies OPERATOR! [--limit] [--offset]` | GET `/v1/operators/{operator_id}/anomalies` ([three-month rule](three-month-rule.md)) |
+| `customers return OPERATOR! REVIEW! --fingerprint VALUE!` | POST `/v1/operators/{operator_id}/anomalies/{review_id}/return` |
 | `customers search [--operator]… [--area] [--status]… [--exclude-status]… [--status-code]… [--quota-min] [--quota-max] [--max-quota-min] [--max-quota-max] [--updated-from] [--updated-to] [--sort] [--limit] [--offset] [--numbers FILE]` | POST `/v1/customers/search` (a read) |
 | `customers counts` | GET `/v1/customers/status-counts` |
 | `customers db2 OPERATOR! [--area inside\|outside] [--first-processing-day] [--inside-sales] [--outside-sales] [--outside-state open\|closed] [--limit] [--offset]` | GET `/v1/operators/{operator_id}/db2-preview` (needs `TASKBOT_API_DB2_PREVIEW=1`) |
@@ -74,7 +76,7 @@ uv run --locked python -m scripts.taskbot_api runs --help
 | `batches items BATCH! [--state] [--skip-reason] [--limit] [--offset]` | GET `/v1/batches/{batch_id}/items` |
 | `batches delete BATCH!` | DELETE `/v1/batches/{batch_id}` |
 | `runs start OPERATOR! [--source] [--batch-id] [--max-items] [--first-processing-day] [--area] [--outside-sales I,O,open\|closed] [--replay-key]` | POST `/v1/operators/{operator_id}/runs` |
-| `runs start-all [--operator]… [--input OPERATOR=FILE]… [--outside OPERATOR=I,O,open\|closed]… [--area] [--first-processing-day] [--max-items] [--replay-key]` | POST `/v1/runs` |
+| `runs start-all [--operator]… [--input OPERATOR=FILE]… [--batch OPERATOR=BATCH_ID]… [--outside OPERATOR=I,O,open\|closed]… [--area] [--first-processing-day] [--max-items] [--replay-key]` | POST `/v1/runs` |
 | `runs holds [--limit]` | GET `/v1/rekap-holds` |
 | `runs worker` | GET `/v1/worker` |
 | `runs evidence [--day]` | GET `/v1/run-evidence` |

@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING, Literal
 
 from psycopg2 import sql
 
+from src.database import customer_anomalies
 from src.database.app_store.operator_registry import LEGACY_TABLE_PATTERN
 from src.database.customer_selection_preview import (
     LOWOKWARU_PREFIX,
     PREVIEW_OPERATOR_TABLES,
     preview_snapshot,
     preview_statement,
+    read_anomalies,
 )
 
 if TYPE_CHECKING:
@@ -177,6 +179,33 @@ class PreviewDatabase:
             )
             return business_day, eligible_count, total_count, rows
 
+    def anomalies(
+        self, operator: int
+    ) -> tuple[date, customer_anomalies.History, dict[int, CustomerRow]]:
+        """Who waits for the owner under the three-month rule, with their current rows."""
+        with preview_snapshot(
+            host=self.host,
+            port=self.port,
+            database=self.name,
+            user=self.user,
+            statement_timeout_ms=_STATEMENT_TIMEOUT_MS,
+        ) as (db_cursor, business_day):
+            history = customer_anomalies.read_history(
+                db_cursor, operator=operator, business_day=business_day
+            )
+            db_cursor.execute(
+                f"""
+                SELECT customer."NIK", {_CUSTOMER_FIELDS}
+                FROM {PREVIEW_OPERATOR_TABLES[operator]} AS customer
+                WHERE customer."NIK" = ANY(%s::bigint[])
+                """,
+                ([customer.customer_number for customer in history.customers],),
+            )
+            rows = {
+                number: CustomerRow(*fields) for number, *fields in db_cursor.fetchall()
+            }
+            return business_day, history, rows
+
     def recovery_customers(
         self, table: str, customer_numbers: list[int]
     ) -> dict[int, RecoveryCustomer]:
@@ -252,6 +281,7 @@ def read_queue(
         business_day=business_day,
         first_processing_day=first_processing_day,
         outside_sales=None,
+        anomalies=read_anomalies(db_cursor, operator, business_day),
     )
     # Preserve the existing DB2 result shape. Look up display fields only for
     # the selected page. Both counts come from the same classified rows.

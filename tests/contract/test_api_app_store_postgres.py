@@ -106,6 +106,16 @@ def context(tmp_path: Path) -> Iterator[ControllerContext]:
         reports_root=tmp_path / "reports",
     )
     _run_script(database, UNDO)
+    with (
+        closing(_connect(database)) as connection,
+        connection,
+        connection.cursor() as cursor,
+    ):
+        # The settlement and recovery files that use this fixture add receipts.
+        cursor.execute(
+            'DROP TABLE IF EXISTS public."OPERATOR_1", public."OPERATOR_2", '
+            "public.taskbot_quota_receipts"
+        )
 
 
 def add_operator(context: ControllerContext, operator_id: str = "operator_01") -> None:
@@ -1162,7 +1172,7 @@ def test_worker_uses_short_connection_timeout_for_live_report(monkeypatch, tmp_p
     )
     monkeypatch.setattr(run_execution, "run_environment", Mock(return_value={}))
 
-    def accounts(database, _prepared, *, report_database):
+    def accounts(database, _prepared, *, report_database, journals):
         database.connect()
         report_database.connect()
         return 0

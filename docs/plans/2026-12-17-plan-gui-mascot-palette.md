@@ -4,6 +4,11 @@
 v3 tanpa bintang sudah disetujui (K5) dan dipasang sebagai ikon jendela dan tanda
 header ([catatan aktivitas](../activities/2026-12-17-gui-mascot-v3.md))
 
+**Status 2026-12-22.** Semua angka di bagian 6 dan 7 cocok saat dihitung ulang, dan K5 sudah ada di
+kode. Audit menemukan token yang belum ditentukan ([5.1](#51-token-yang-ditambahkan-audit-22-desember)),
+tiga cacat yang sudah ada sekarang (tahap T0), dan T1 tidak perlu menunggu K1. K1 sampai K4 tetap
+terbuka. [Audit](../activities/2026-12-22-plan-audit.md#5-review-gui-dan-palet-maskot-impeccable)
+
 Pemilik bertanya apakah GUI TaskBot cocok memakai empat warna maskot: oranye
 `#F4B776`, krem `#FBF6EC`, cokelat tua `#3B2E29` dan slate `#96A7BB`. Dokumen ini
 menjawab pertanyaan itu, mengusulkan pemetaan token, dan mencatat keputusan yang
@@ -150,6 +155,42 @@ Tema gelap dirancang sendiri, bukan hasil membalik tema terang. Permukaan naik
 setingkat dari panel ke sidebar ke kartu, dan tombol utama memakai slate asli
 dengan teks gelap.
 
+### 5.1 Token yang ditambahkan audit 22 Desember
+
+Peran berikut terlihat di layar, tetapi tidak ada di dua tabel di atas (F816). Nilainya usulan dan
+ikut disetujui atau ditolak bersama K1.
+
+| Token | Dipakai untuk | Terang | Gelap |
+| --- | --- | --- | --- |
+| `control` | Isi tombol sekunder dan pilihan saat diam | `#F1E9DC` | `#3A2F2A` |
+| `control-hover` | Isi yang sama saat hover. Sekarang abu-abu bawaan egui | `#E8DECF` | `#463A34` |
+| `row-stripe` | Baris belang di tabel | `#F8F2E8` | `#332A25` |
+| `popup-edge` | Tepi menu dan jendela. Sekarang abu-abu bawaan egui | sama dengan `card-border` | sama dengan `card-border-dark` |
+| `field-fill` | Isi field | sama dengan `card` | sama dengan `card-dark` |
+| `error-text`, `warning-text` | Teks galat dan peringatan | sama dengan `failed`, `warning` | sama dengan `failed-dark`, `warning-dark` |
+
+Rasio yang dihitung (minimal 4,5 untuk teks, 3 untuk tepi):
+
+| Pasangan | Terang | Gelap |
+| --- | --- | --- |
+| Teks / teks redup di `control` | 10,83 / 5,44 | 12,03 / 7,22 |
+| Teks / teks redup di `control-hover` | 9,81 / 4,92 | 10,18 / 6,11 |
+| Teks / teks redup di `row-stripe` | 11,72 / 5,88 | 13,01 / 7,81 |
+| Tepi field di `control` / `control-hover` | 3,37 / 3,05 | **2,93 / 2,48, gagal** |
+| Peringatan di `control` / `control-hover` | **4,46 / 4,04, gagal** | 7,83 / 6,62 |
+| Gagal di `control` / `control-hover` | 4,79 / **4,34, gagal** | 5,62 / 4,75 |
+
+Aturan tambahan:
+
+- Jangan menaruh teks status di atas tombol atau `control`. Status tetap titik dan kata di kartu,
+  panel atau baris belang.
+- Di baris terpilih, teks peringatan terang (4,44) dan teks gagal gelap (4,10) tidak lulus. Pakai
+  titik berwarna dan kata dengan warna teks biasa.
+- Di tema gelap, tepi field tidak menjadi satu-satunya tanda di atas `control` atau baris terpilih
+  (2,14). Isi yang berbeda dan label harus ikut menandainya.
+- `text-faint` dan `text-faint-dark` tidak dipakai kode mana pun. Hapus dari T2, kecuali ada peran
+  yang jelas.
+
 ## 6. Bukti kontras
 
 Rasio dihitung dengan rumus luminans relatif WCAG 2.x. Syarat: teks biasa 4,5:1;
@@ -291,6 +332,18 @@ atau teks isi.
 
 Setiap tahap adalah cabang sendiri dari `forge` dan melewati review A.
 
+**Urutan setelah audit 22 Desember.** T0 dan T1 tidak menunggu keputusan. T2 menunggu K1, K2 dan K3.
+T4 menunggu K1 dan K4.
+
+0. **T0 Perbaiki cacat sekarang, dengan palet sekarang.**
+   - Ganti 11 pemakaian warna galat dan peringatan bawaan egui dengan warna status yang sudah lulus
+     (F813).
+   - Buat `action::primary` menerima tema dan keadaan (F814). Sekarang isinya tetap, dan di tema
+     terang tepi hover, tekan dan fokus berwarna sama dengan isinya. Pakai juga untuk tombol Search.
+     Tanpa ini, tabel keadaan di bagian 8 tidak bisa dipenuhi.
+   - Naikkan kontras tepi field ke minimal 3:1 di kartu dan panel (F815).
+   - Uji: rasio setiap pasangan dihitung dari token, isi tombol berbeda saat diam, hover dan
+     ditekan, dan cincin fokus minimal 3:1 terhadap isi atau kartu di kedua tema.
 1. **T1 Pusatkan warna, tanpa perubahan tampilan.** Pindahkan semua warna dari
    `status.rs`, `action.rs`, `table.rs`, `search/view.rs`, `db2_preview/view.rs`
    dan `dedupe/view.rs` ke fungsi di `ui/theme.rs`. Tambahkan uji yang gagal jika
@@ -338,7 +391,8 @@ diulang di repositori.
 - **Saran:** A.
 - **Mengapa penting:** mengganti seluruh tampilan dan menjadi komitmen merek
   pertama di PRODUCT.md.
-- **Menghambat:** T1 sampai T4.
+- **Menghambat:** T2 sampai T4. Koreksi 22 Desember: T1 tidak mengubah tampilan, jadi tidak
+  menunggu keputusan ini. Usulan token di bagian 5.1 ikut diputuskan di sini.
 - **Dicatat di:** DEC baru, PRODUCT.md, DESIGN.md.
 - **Keputusan Anda:**
 

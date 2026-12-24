@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, MutableMapping
 from collections.abc import Set as AbstractSet
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.api.http.models import (
+    AnomalyReturnIn,
     CorrectionIn,
     CustomerSearchIn,
     DedupeApprovalIn,
@@ -24,11 +26,17 @@ from src.api.http.models import (
     DedupePlanIn,
     ErrorItem,
     ErrorResponse,
+    MaintenanceConfirmIn,
+    OwnerChallengeIn,
+    OwnerConfirmationIn,
+    RekapCaptureIn,
 )
 from src.controllers import (
     ConflictError,
     ControllerError,
+    ForbiddenError,
     InvalidInputError,
+    LockedError,
     NotFoundError,
     PreconditionFailedError,
     UnavailableError,
@@ -36,10 +44,12 @@ from src.controllers import (
 
 MAX_BODY_BYTES = 1024 * 1024
 _STATUS = (
+    (ForbiddenError, 403),
     (NotFoundError, 404),
     (ConflictError, 409),
     (PreconditionFailedError, 412),
     (InvalidInputError, 422),
+    (LockedError, 429),
     (UnavailableError, 503),
 )
 
@@ -70,7 +80,18 @@ def install_error_handlers(app: FastAPI) -> None:
 
 async def _controller_error(_: Request, exc: ControllerError) -> JSONResponse:
     status = next((code for kind, code in _STATUS if isinstance(exc, kind)), 500)
-    return error_json(status, exc.code, exc.message, exc.items)
+    headers = (
+        {"Retry-After": str(exc.retry_after)} if isinstance(exc, LockedError) else None
+    )
+    return error_json(status, exc.code, exc.message, exc.items, headers)
+
+
+_OWNER_ACTIONS = frozenset({"owner-actions", "session-exports", "rekap-captures"})
+
+
+def is_owner_action_path(path: str) -> bool:
+    """A route of the owner's confirmation, whose body may hold the passphrase."""
+    return not _OWNER_ACTIONS.isdisjoint(unquote(path.split("?", 1)[0]).split("/"))
 
 
 async def validation_error(
@@ -88,8 +109,18 @@ async def validation_error(
             )
         elif request.url.path.startswith("/v1/deduplication/plans/"):
             fields = DedupeConfirmIn.model_fields.keys()
+        elif "/anomalies/" in request.url.path:
+            fields = AnomalyReturnIn.model_fields.keys()
         elif request.url.path.startswith("/v1/recovery/"):
             fields = CorrectionIn.model_fields.keys()
+        elif request.url.path.endswith(("/database/init", "/sync-report")):
+            fields = MaintenanceConfirmIn.model_fields.keys()
+        elif is_owner_action_path(request.url.path):
+            fields = (
+                OwnerChallengeIn.model_fields.keys()
+                | OwnerConfirmationIn.model_fields.keys()
+                | RekapCaptureIn.model_fields.keys()
+            )
         if fields is not None and parts[:1] == ("body",):
             # Extra JSON keys are request data too. Keep known fields and list indexes.
             parts = (
@@ -106,7 +137,7 @@ async def validation_error(
         if (
             request.url.path == "/v1/runs"
             and len(location) > 1
-            and location[0] in {"customer_numbers", "outside_sales"}
+            and location[0] in {"batch_ids", "customer_numbers", "outside_sales"}
         ):
             del location[1]  # The operator map key is request data.
         items.append(

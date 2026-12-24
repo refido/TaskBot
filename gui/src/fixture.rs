@@ -1,11 +1,16 @@
 //! Synthetic loopback fixture shared by the standalone binary and contract tests.
+mod anomalies;
 mod correction;
 mod customers;
 mod dedupe;
 pub(crate) mod diagnostics;
+mod maintenance;
+mod owner_action;
 mod recovery;
+mod rekap_capture;
 mod run_queue;
 mod search;
+mod session_export;
 pub(crate) mod standalone_runs;
 mod writes;
 use writes::{
@@ -41,10 +46,17 @@ use crate::{
 };
 
 pub use crate::synthetic::TOKEN;
+pub use anomalies::AnomalyEdge;
 pub use correction::CorrectionEdge;
 pub use dedupe::Kind as DedupeScenario;
 #[cfg(test)]
 pub use dedupe::REFUSALS as DEDUPE_REFUSALS;
+pub use maintenance::MaintenanceEdge;
+pub use owner_action::OwnerActionEdge;
+#[cfg(test)]
+pub use owner_action::{JOB, PASSPHRASE};
+pub use rekap_capture::RekapCaptureEdge;
+pub use session_export::SessionExportEdge;
 
 #[derive(Clone, Copy)]
 pub enum Scenario {
@@ -100,6 +112,16 @@ pub enum Scenario {
     RecoveryEdge(RecoveryEdge),
     /// TASKBOT_REKAP_MANUAL_CORRECTION=1: the correction list, preview and submit.
     RecoveryCorrection(CorrectionEdge),
+    /// The three-month rule: how its list and its return answer.
+    OwnerReview(AnomalyEdge),
+    /// Database maintenance: how its requests and jobs answer.
+    Maintenance(MaintenanceEdge),
+    /// The owner's confirmation: how its challenge and the confirmed request answer.
+    OwnerAction(OwnerActionEdge),
+    /// Shop tools: how the export's job and its list answer.
+    SessionExport(SessionExportEdge),
+    /// Shop tools: how the capture's job answers.
+    RekapCapture(RekapCaptureEdge),
     /// The backend runs with `TASKBOT_API_DOCS=0`: `/v1/docs` and `/v1/openapi.json` are 404.
     DocsOff,
     /// The docs paths answer 307 to the same path on another loopback port, so a test can
@@ -151,6 +173,45 @@ impl Scenario {
             "recovery_identity" => Self::RecoveryIdentity,
             "recovery_number_unavailable" => Self::RecoveryNumberUnavailable,
             "recovery_correction" => Self::RecoveryCorrection(CorrectionEdge::Plain),
+            "owner_review_many" => Self::OwnerReview(AnomalyEdge::Many),
+            "owner_review_stale" => Self::OwnerReview(AnomalyEdge::Stale),
+            "owner_review_lost_reply" => Self::OwnerReview(AnomalyEdge::LostReply),
+            "owner_review_gone" => Self::OwnerReview(AnomalyEdge::Gone),
+            "owner_review_no_grant" => Self::OwnerReview(AnomalyEdge::NoGrant),
+            "owner_review_no_route" => Self::OwnerReview(AnomalyEdge::NoRoute),
+            "owner_review_not_installed" => Self::OwnerReview(AnomalyEdge::NotInstalled),
+            "owner_review_unreadable" => Self::OwnerReview(AnomalyEdge::Unreadable),
+            "owner_review_stopped" => Self::OwnerReview(AnomalyEdge::Stopped),
+            "owner_review_moved" => Self::OwnerReview(AnomalyEdge::Moved),
+            "owner_review_foreign" => Self::OwnerReview(AnomalyEdge::Foreign),
+            "maintenance_off" => Self::Maintenance(MaintenanceEdge::Off),
+            "maintenance_not_installed" => Self::Maintenance(MaintenanceEdge::NotInstalled),
+            "maintenance_lost_reply" => Self::Maintenance(MaintenanceEdge::LostReply),
+            "maintenance_queued" => Self::Maintenance(MaintenanceEdge::Queued),
+            "maintenance_masked" => Self::Maintenance(MaintenanceEdge::Rejected("report_masked")),
+            "maintenance_refused" => Self::Maintenance(MaintenanceEdge::Ended(
+                "refused",
+                "journal_events_outstanding",
+            )),
+            "owner_action_off" => Self::OwnerAction(OwnerActionEdge::Off),
+            "owner_action_not_installed" => Self::OwnerAction(OwnerActionEdge::NotInstalled),
+            "owner_action_locked" => Self::OwnerAction(OwnerActionEdge::Locked),
+            "owner_action_lost_reply" => Self::OwnerAction(OwnerActionEdge::LostReply),
+            "owner_action_busy" => Self::OwnerAction(OwnerActionEdge::Busy),
+            "session_export_off" => Self::SessionExport(SessionExportEdge::Off),
+            "session_export_queued" => Self::SessionExport(SessionExportEdge::Queued),
+            "session_export_failed" => {
+                Self::SessionExport(SessionExportEdge::Ended("failed", "export_failed"))
+            }
+            "session_export_in_use" => Self::SessionExport(SessionExportEdge::InUse),
+            "rekap_capture_off" => Self::RekapCapture(RekapCaptureEdge::Off),
+            "rekap_capture_queued" => Self::RekapCapture(RekapCaptureEdge::Queued),
+            "rekap_capture_incomplete" => Self::RekapCapture(RekapCaptureEdge::Incomplete),
+            "rekap_capture_leak" => Self::RekapCapture(RekapCaptureEdge::Leak),
+            "rekap_capture_failed" => {
+                Self::RekapCapture(RekapCaptureEdge::Ended("failed", "capture_failed"))
+            }
+            "rekap_capture_no_worker" => Self::RekapCapture(RekapCaptureEdge::NoWorker),
             "docs_off" => Self::DocsOff,
             _ => match diagnostics::Kind::parse(raw) {
                 Some(kind) => Self::Diagnostics(kind),
@@ -184,6 +245,11 @@ struct Store {
     dedupe: dedupe::Ledger,
     queue: run_queue::Ledger,
     correction: correction::Ledger,
+    anomalies: anomalies::Ledger,
+    maintenance: maintenance::Ledger,
+    owner_action: owner_action::Ledger,
+    session_export: session_export::Ledger,
+    rekap_capture: rekap_capture::Ledger,
     #[cfg(test)]
     summary_reads: usize,
     #[cfg(test)]
@@ -205,6 +271,11 @@ fn router(scenario: Scenario, now: DateTime<Utc>) -> Router {
             dedupe: Default::default(),
             queue: Default::default(),
             correction: Default::default(),
+            anomalies: Default::default(),
+            maintenance: Default::default(),
+            owner_action: Default::default(),
+            session_export: Default::default(),
+            rekap_capture: Default::default(),
             #[cfg(test)]
             summary_reads: 0,
             #[cfg(test)]
@@ -235,6 +306,14 @@ fn router(scenario: Scenario, now: DateTime<Utc>) -> Router {
             get(customers::queue_preview),
         )
         .route("/v1/operators/{operator_id}/daily", get(customers::daily))
+        .route(
+            "/v1/operators/{operator_id}/anomalies",
+            get(anomalies::list),
+        )
+        .route(
+            "/v1/operators/{operator_id}/anomalies/{review_id}/return",
+            axum::routing::post(anomalies::give_back),
+        )
         .route(
             "/v1/customers/search",
             axum::routing::post(search::customers),
@@ -274,6 +353,19 @@ fn router(scenario: Scenario, now: DateTime<Utc>) -> Router {
             "/v1/runs/{run_id}/summary/customers",
             get(summary_customers),
         )
+        .route(
+            "/v1/database/init",
+            axum::routing::post(maintenance::initialize),
+        )
+        .route(
+            "/v1/runs/{run_id}/sync-report",
+            axum::routing::post(maintenance::synchronize),
+        )
+        .route("/v1/maintenance/jobs/{job_id}", get(maintenance::job))
+        .route(
+            "/v1/maintenance/jobs/{job_id}/cancel",
+            axum::routing::post(maintenance::cancel),
+        )
         .route("/v1/standalone-runs", get(standalone_runs::list))
         .route(
             "/v1/standalone-runs/{report_run_id}",
@@ -297,11 +389,40 @@ fn router(scenario: Scenario, now: DateTime<Utc>) -> Router {
         .route(
             "/v1/recovery/corrections/jobs/{job_id}",
             get(correction::read_job),
+        )
+        .route(
+            "/v1/owner-actions/challenges",
+            axum::routing::post(owner_action::challenge),
+        )
+        .route(
+            "/v1/owner-actions/challenges/{challenge_id}/close",
+            axum::routing::post(owner_action::close),
+        )
+        .route(
+            "/v1/operators/{operator_id}/session-exports",
+            axum::routing::post(owner_action::export),
+        )
+        .route(
+            "/v1/operators/{operator_id}/rekap-captures",
+            axum::routing::post(owner_action::capture),
+        )
+        .route("/v1/rekap-captures/jobs/{job_id}", get(rekap_capture::job))
+        .route("/v1/session-exports", get(session_export::list))
+        .route(
+            "/v1/session-exports/jobs/{job_id}",
+            get(session_export::job),
+        )
+        .route(
+            "/v1/session-exports/{export_name}",
+            axum::routing::delete(session_export::delete),
         );
     #[cfg(test)]
     let router = router
         .route("/__recovery_requests", get(recovery::requests))
-        .route("/__correction_submits", get(correction::submits));
+        .route("/__correction_submits", get(correction::submits))
+        .route("/__anomaly_returns", get(anomalies::returns))
+        .route("/__maintenance_submits", get(maintenance::submits))
+        .route("/__owner_action_sent", get(owner_action::sent));
     router
         .fallback(|| async { not_found().into_response() })
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -830,6 +951,14 @@ async fn run_summary(
             "reason_counts": {"confirmed_matched": 2, "confirmed_missing": 1},
             "rereads": 3,
             "max_visible_after_seconds": 12.5
+        });
+        payload["rekap_policy"] = json!({
+            "status": "on",
+            "limits": {
+                "seconds": 90, "requests": 25, "interval_ms": 750, "rereads": 1,
+                "reread_seconds": 12, "skew": 7, "window_seconds": 240
+            },
+            "limits_used": true
         });
     }
     Ok(summary_json(

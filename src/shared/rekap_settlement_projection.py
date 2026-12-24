@@ -86,6 +86,7 @@ P1_REASON_CODES = frozenset(
         "count_rows_ambiguous",
         "day_unsafe",
         "detail_conflict",
+        "detail_pagination_unverified",
         "exact_detail_match",
         "exact_rechecks_incomplete",
         "fresh_day_incomplete",

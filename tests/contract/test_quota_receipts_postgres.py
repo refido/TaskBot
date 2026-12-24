@@ -44,6 +44,11 @@ def pg_delivery():
         )
         manager.ensure_delivery_receipts(conn)
         yield conn, manager
+        conn.rollback()  # A failed test can leave its transaction broken.
+        with conn, conn.cursor() as cursor:
+            cursor.execute(
+                'DROP TABLE public."OPERATOR_1", public.taskbot_quota_receipts'
+            )
 
 
 def record(pg_delivery, event, nik, when):
@@ -130,8 +135,15 @@ def test_unlogged_table_cannot_acknowledge_quota(pg_delivery):
     targets = OperatorTargets(
         (OperatorTarget("OPERATOR_99", "Fixture", operator_id="operator_99"),)
     )
-    with pytest.raises(RuntimeError, match="permanent logged table"):
-        OperatorDatabaseManager(manager.config, targets).ensure_delivery_receipts(conn)
+    try:
+        with pytest.raises(RuntimeError, match="permanent logged table"):
+            OperatorDatabaseManager(manager.config, targets).ensure_delivery_receipts(
+                conn
+            )
+    finally:
+        # Later files read every operator table, and this one has no customer column.
+        with conn, conn.cursor() as cursor:
+            cursor.execute('DROP TABLE public."OPERATOR_99"')
 
 
 def test_legacy_report_reimport_keeps_the_already_delivered_quota(pg_delivery):

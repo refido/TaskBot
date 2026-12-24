@@ -23,12 +23,13 @@ pub enum Page {
     Recovery,
     Deduplication,
     Settings,
+    ShopTools,
     Help,
     Setup,
 }
 
 impl Page {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Dashboard,
         Self::Operators,
         Self::Batches,
@@ -39,6 +40,7 @@ impl Page {
         Self::Recovery,
         Self::Deduplication,
         Self::Settings,
+        Self::ShopTools,
         Self::Help,
         Self::Setup,
     ];
@@ -54,6 +56,7 @@ impl Page {
             Self::Recovery => "Recovery",
             Self::Deduplication => "Deduplicate",
             Self::Settings => "Settings",
+            Self::ShopTools => "Shop tools",
             Self::Help => "Help",
             Self::Setup => "Setup",
         }
@@ -262,6 +265,8 @@ pub struct Model {
     pub standalone_runs: crate::standalone_runs::State,
     pub dedupe: crate::dedupe::State,
     pub diagnostics: crate::diagnostics::Reading,
+    pub maintenance: crate::maintenance::Screen,
+    pub session_export: crate::session_export::Screen,
     pub read: Option<crate::read::Data>,
     pub unlocked: bool,
     pub page: Page,
@@ -294,13 +299,21 @@ pub struct Drafts {
     pub remember: bool,
     pub origin: String,
     pub queue: crate::run_queue::Draft,
+    /// Batches ticked on the Batches page to run together, one per operator.
+    pub batch_picks: std::collections::BTreeMap<String, uuid::Uuid>,
     pub run_operator: String,
     pub customer_day: String,
     pub incoming_paste: Option<Zeroizing<String>>,
     pub search: crate::search::Draft,
     pub search_paste: Option<Zeroizing<String>>,
+    /// The owner review tab of Queue preview.
+    pub anomaly: crate::anomaly::Screen,
     /// The DB2 preview tab of Queue preview. Its view edits its own inputs.
     pub db2: crate::db2_preview::Screen,
+    /// The capture of Shop tools. Its view edits the day and the searched number.
+    pub rekap_capture: crate::rekap_capture::Screen,
+    /// The owner's confirmation, above every page. Its view edits the passphrase.
+    pub owner_action: crate::owner_action::Dialog,
     pub hold_label: String,
     pub hold_label_problem: Option<crate::hold::label::Problem>,
 }

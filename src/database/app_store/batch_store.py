@@ -817,7 +817,11 @@ def require_settlement_schema(cursor: Cursor) -> None:
 
 
 def held_customer_numbers(
-    cursor: Cursor, numbers: Sequence[str], *, queue_rules: bool = False
+    cursor: Cursor,
+    numbers: Sequence[str],
+    *,
+    queue_rules: bool = False,
+    read_status: bool = True,
 ) -> set[str]:
     """The numbers fenced by a Rekap hold, from any operator, run or batch.
 
@@ -829,6 +833,10 @@ def held_customer_numbers(
     fences: an open hold, a decision not yet acknowledged or a `held` item. A final
     decision is left to the queue's own rules, which already see its written sale and
     never offer a blocked status, so a sold customer queues again next month.
+
+    `read_status=False` leaves the status out, for the API login, which may read only
+    `"NIK"` of the operator tables. Such a caller must refuse every customer with an
+    operator row itself: only a row can hold a blocked status.
     """
     if not numbers:
         return set()
@@ -846,7 +854,7 @@ def held_customer_numbers(
     rows = cursor.fetchall()
     fenced = {number for number, fences in rows if fences}
     settled = [number for number, fences in rows if not fences]
-    if settled and not queue_rules:
+    if settled and read_status and not queue_rules:
         fenced |= existing_in_operator_tables(
             cursor,
             operator_tables(cursor),
@@ -908,6 +916,27 @@ def publish_holds(
             (stored,) = cursor.fetchone()
             if stored != outcome and outcome != "unverified_hold":
                 raise ValueError("This hold already has a different settlement")
+
+
+def can_publish_hold(
+    cursor: Cursor, operator_id: str, run_id: uuid.UUID, customer_number: str
+) -> bool:
+    """Whether a stopped run's uncertain sale has no hold although it should have one.
+
+    `apply_settlement` then builds it. False while the run still executes, and for a sale
+    whose batch item a later run already took.
+    """
+    cursor.execute(
+        "SELECT 1 FROM taskbot_app.run r WHERE r.run_id = %(run)s "
+        "AND r.operator_id = %(operator)s AND r.status NOT IN ('queued', 'running') "
+        "AND NOT EXISTS (SELECT 1 FROM taskbot_app.rekap_hold h "
+        "WHERE h.run_id = r.run_id AND h.customer_number = %(number)s) "
+        "AND (r.source = 'database_queue' OR EXISTS (SELECT 1 FROM taskbot_app.batch_item i "
+        "WHERE i.last_run_id = r.run_id AND i.customer_number = %(number)s "
+        "AND i.state IN ('in_run', 'pending', 'held', 'done')))",
+        {"run": str(run_id), "operator": operator_id, "number": customer_number},
+    )
+    return cursor.fetchone() is not None
 
 
 def apply_settlement(

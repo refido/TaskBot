@@ -34,3 +34,11 @@ def test_sanitize_text_reads_actual_characters_of_a_string_subclass():
         privacy.sanitize_text(CustomString("user@example.invalid"))
         == "<redacted-email>"
     )
+
+
+@pytest.mark.parametrize("turn", ["first", "second"])
+def test_a_registered_credential_is_forgotten_after_its_test(turn: str) -> None:
+    """F792: a dummy PIN of one test redacted the synthetic IDs of a later one."""
+    assert privacy.sanitize_text("fixture-pin-f792") == "fixture-pin-f792", turn
+    privacy.register_private_values("fixture-pin-f792")
+    assert privacy.sanitize_text("fixture-pin-f792") == "<redacted>"

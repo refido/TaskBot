@@ -26,6 +26,11 @@ struct App {
     docs_probe: Option<crate::read_transport::docs::DocsProbe>,
     standalone_probe: Option<crate::standalone_runs::transport::Probe>,
     diagnostics_probe: Option<crate::diagnostics::Probe>,
+    anomaly_task: Option<crate::anomaly::transport::Task>,
+    maintenance_task: Option<crate::maintenance::transport::Task>,
+    owner_action_task: Option<crate::owner_action::transport::Task>,
+    session_export_task: Option<crate::session_export::transport::Task>,
+    rekap_capture_task: Option<crate::rekap_capture::transport::Task>,
     db2_probe: Option<crate::db2_preview::transport::Task>,
     /// DB2 requests in flight, each with the token it was sent with. A request is never
     /// dropped unanswered: an open that answers after Lock must still be discarded.
@@ -94,6 +99,11 @@ pub fn run() -> eframe::Result {
                 docs_probe: None,
                 standalone_probe: None,
                 diagnostics_probe: None,
+                anomaly_task: None,
+                maintenance_task: None,
+                owner_action_task: None,
+                session_export_task: None,
+                rekap_capture_task: None,
                 db2_probe: None,
                 db2_tasks: Vec::new(),
                 #[cfg(all(feature = "bench", windows))]
@@ -176,6 +186,13 @@ impl eframe::App for App {
         self.poll_api_docs(ctx);
         self.poll_standalone_probe(ctx);
         self.poll_diagnostics(ctx);
+        self.poll_anomaly(ctx);
+        self.poll_maintenance(ctx);
+        self.poll_owner_action(ctx, &clock);
+        self.controller.model.session_export.local = self.backend.local();
+        self.poll_session_export(ctx, &clock);
+        self.controller.drafts.rekap_capture.local = self.backend.local();
+        self.poll_rekap_capture(ctx, &clock);
         self.poll_db2(ctx);
 
         // Render the model with scoped draft access.
@@ -325,6 +342,148 @@ impl App {
         }
     }
 
+    /// One owner review request at a time. A newer request replaces an older one, whose
+    /// answer then goes nowhere; a decision blocks new requests until it is answered.
+    fn poll_anomaly(&mut self, ctx: &egui::Context) {
+        if let Some(task) = &self.anomaly_task
+            && let Some(reply) = task.poll()
+        {
+            self.controller.anomaly_reply(task.session(), reply);
+            self.anomaly_task = None;
+        }
+        if let Some((session, token, request)) = self.controller.anomaly_take_request() {
+            let api = self.origin.clone().and_then(Api::from_origin);
+            let context = ctx.clone();
+            match api {
+                Ok(api) => {
+                    self.anomaly_task = Some(crate::anomaly::transport::spawn(
+                        api,
+                        token,
+                        request,
+                        session,
+                        move || context.request_repaint(),
+                    ));
+                }
+                Err(_) => self.controller.anomaly_reply(session, None),
+            }
+        }
+    }
+
+    /// One maintenance request at a time, like the owner review. Only a read of the job is
+    /// ever replaced; a request that changes something is always answered first.
+    fn poll_maintenance(&mut self, ctx: &egui::Context) {
+        if let Some(task) = &self.maintenance_task
+            && let Some(reply) = task.poll()
+        {
+            self.controller.maintenance_reply(task.session(), reply);
+            self.maintenance_task = None;
+            ctx.request_repaint();
+        }
+        if let Some((token, request)) = self.controller.maintenance_take_request() {
+            let api = self.origin.clone().and_then(Api::from_origin);
+            let context = ctx.clone();
+            match api {
+                Ok(api) => {
+                    self.maintenance_task = Some(crate::maintenance::transport::spawn(
+                        api,
+                        token,
+                        request,
+                        move || context.request_repaint(),
+                    ));
+                }
+                Err(_) => self.controller.maintenance_reply(request.ticket, None),
+            }
+        }
+    }
+
+    /// One challenge at a time. The dialog drops an answer that it no longer waits for.
+    fn poll_owner_action(&mut self, ctx: &egui::Context, clock: &Clock) {
+        if let Some(task) = &self.owner_action_task
+            && let Some(reply) = task.poll()
+        {
+            self.controller
+                .owner_action_reply(task.session(), reply, clock);
+            self.owner_action_task = None;
+            ctx.request_repaint();
+        }
+        if let Some((token, request)) = self.controller.owner_action_take_request() {
+            let api = self.origin.clone().and_then(Api::from_origin);
+            let context = ctx.clone();
+            match api {
+                Ok(api) => {
+                    self.owner_action_task = Some(crate::owner_action::transport::spawn(
+                        api,
+                        token,
+                        request,
+                        move || context.request_repaint(),
+                    ));
+                }
+                Err(_) => self
+                    .controller
+                    .owner_action_reply(request.ticket, None, clock),
+            }
+        }
+    }
+
+    /// One request of Shop tools at a time. Only a read is ever replaced: the owner's
+    /// confirmation and a deletion are always answered first.
+    fn poll_session_export(&mut self, ctx: &egui::Context, clock: &Clock) {
+        if let Some(task) = &self.session_export_task
+            && let Some(reply) = task.poll()
+        {
+            self.controller
+                .session_export_reply(task.session(), reply, clock);
+            self.session_export_task = None;
+            ctx.request_repaint();
+        }
+        if let Some((token, request)) = self.controller.session_export_take_request() {
+            let api = self.origin.clone().and_then(Api::from_origin);
+            let context = ctx.clone();
+            match api {
+                Ok(api) => {
+                    self.session_export_task = Some(crate::session_export::transport::spawn(
+                        api,
+                        token,
+                        request,
+                        move || context.request_repaint(),
+                    ));
+                }
+                Err(_) => self
+                    .controller
+                    .session_export_reply(request.ticket, None, clock),
+            }
+        }
+    }
+
+    /// Like the export, and beside it: neither waits for the answer of the other.
+    fn poll_rekap_capture(&mut self, ctx: &egui::Context, clock: &Clock) {
+        if let Some(task) = &self.rekap_capture_task
+            && let Some(reply) = task.poll()
+        {
+            self.controller
+                .rekap_capture_reply(task.session(), reply, clock);
+            self.rekap_capture_task = None;
+            ctx.request_repaint();
+        }
+        if let Some((token, request)) = self.controller.rekap_capture_take_request() {
+            let api = self.origin.clone().and_then(Api::from_origin);
+            let context = ctx.clone();
+            match api {
+                Ok(api) => {
+                    self.rekap_capture_task = Some(crate::rekap_capture::transport::spawn(
+                        api,
+                        token,
+                        request,
+                        move || context.request_repaint(),
+                    ));
+                }
+                Err(_) => self
+                    .controller
+                    .rekap_capture_reply(request.ticket, None, clock),
+            }
+        }
+    }
+
     /// The DB2 preview's route check and requests run on their own threads, outside the
     /// read poll: a preview read can take longer than the poll's timeout.
     fn poll_db2(&mut self, ctx: &egui::Context) {
@@ -406,6 +565,16 @@ impl App {
     }
 
     fn dispatch(&mut self, intent: Intent, clock: &Clock) {
+        if let Intent::SessionExport(crate::session_export::Action::OpenFolder(name)) = &intent
+            && !crate::session_export::folder::open(name)
+        {
+            self.controller.model.session_export.no_folder();
+        }
+        if let Intent::RekapCapture(crate::rekap_capture::Action::OpenFolder(name)) = &intent
+            && !crate::rekap_capture::folder::open(name)
+        {
+            self.controller.drafts.rekap_capture.no_folder();
+        }
         if matches!(
             intent,
             Intent::CheckApiDocs | Intent::Navigate(crate::model::Page::Help)

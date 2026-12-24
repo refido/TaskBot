@@ -13,6 +13,27 @@ use crate::{
     theme::card,
 };
 
+/// The views of Queue preview: the queue, the customers held back for the owner, and DB2.
+fn queue_tabs(ui: &mut Ui, drafts: &Drafts, intents: &mut Vec<Intent>) {
+    let (review, db2) = (drafts.anomaly.active, drafts.db2.active);
+    let mut actions = Vec::new();
+    ui.horizontal_wrapped(|ui| {
+        if crate::theme::option(ui, !review && !db2, "Queue list").clicked() {
+            if review {
+                intents.push(Intent::Anomaly(crate::anomaly::Action::Hide));
+            } else if db2 {
+                intents.push(Intent::Db2(crate::db2_preview::Action::Hide));
+            }
+        }
+        if crate::theme::option(ui, review, "Owner review").clicked() && !review {
+            intents.push(Intent::Anomaly(crate::anomaly::Action::Show));
+        }
+        crate::db2_preview::view::tab(ui, &drafts.db2, &mut actions);
+    });
+    crate::db2_preview::view::switch_note(ui, &drafts.db2);
+    intents.extend(actions.into_iter().map(Intent::Db2));
+}
+
 pub fn render(
     context: &egui::Context,
     model: &Model,
@@ -84,9 +105,17 @@ pub fn render(
             page_status(ui, model);
             match model.page {
                 Page::QueuePreview => {
-                    let mut actions = Vec::new();
-                    crate::db2_preview::view::tabs(ui, &drafts.db2, &mut actions);
-                    if drafts.db2.active {
+                    queue_tabs(ui, drafts, &mut intents);
+                    if drafts.anomaly.active {
+                        let mut actions = Vec::new();
+                        egui::ScrollArea::vertical()
+                            .id_salt("owner-review")
+                            .show(ui, |ui| {
+                                crate::anomaly::view::show(ui, &drafts.anomaly, &mut actions);
+                            });
+                        intents.extend(actions.into_iter().map(Intent::Anomaly));
+                    } else if drafts.db2.active {
+                        let mut actions = Vec::new();
                         egui::ScrollArea::vertical()
                             .id_salt("db2-preview")
                             .show(ui, |ui| {
@@ -97,10 +126,10 @@ pub fn render(
                                     &mut actions,
                                 );
                             });
+                        intents.extend(actions.into_iter().map(Intent::Db2));
                     } else {
                         crate::customer::view::show(ui, model, drafts, &mut intents);
                     }
-                    intents.extend(actions.into_iter().map(Intent::Db2));
                 }
                 Page::DailyList => crate::customer::view::show(ui, model, drafts, &mut intents),
                 Page::CustomerSearch => crate::search::view::show(ui, model, drafts, &mut intents),
@@ -156,6 +185,7 @@ pub fn render(
                         });
                 }
             }
+            crate::owner_action::view::show(ui, &mut drafts.owner_action, &mut intents);
         });
     intents
 }
@@ -170,6 +200,7 @@ fn browse(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<Int
         Page::Batches => "Customer batches",
         Page::Runs => "Run queue",
         Page::Settings => "API settings",
+        Page::ShopTools => "Shop tools",
         Page::Help => "TaskBot help",
         Page::Dashboard
         | Page::QueuePreview
@@ -184,7 +215,12 @@ fn browse(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<Int
     match model.page {
         Page::Settings => crate::settings::show(ui, model, drafts, intents),
         Page::Operators => crate::operators::show(ui, model, intents),
-        Page::Batches => crate::batches::show(ui, model, intents),
+        Page::ShopTools => {
+            let data = model.read.as_ref();
+            crate::session_export::view::show(ui, &model.session_export, data, intents);
+            crate::rekap_capture::view::show(ui, &mut drafts.rekap_capture, data, intents);
+        }
+        Page::Batches => crate::batches::show(ui, model, &mut drafts.batch_picks, intents),
         Page::Runs => crate::runs::view::show(ui, model, drafts, intents),
         Page::Help => crate::help::show(ui, model, intents),
         Page::Dashboard
@@ -458,6 +494,7 @@ mod tests {
             "Recovery",
             "Deduplicate",
             "Settings",
+            "Shop tools",
             "Help",
         ] {
             harness.key_press(egui::Key::Tab);

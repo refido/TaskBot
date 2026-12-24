@@ -24,7 +24,6 @@ def run(root: Path, cluster: Path) -> None:
     root.mkdir()
     exit_code = 0
     for module in MODULES:
-        # Some modules intentionally leave schema fixtures in their database.
         with disposable_database(
             cluster, password, "direct", accounts=((),), clear_operator_tables=True
         ) as database:

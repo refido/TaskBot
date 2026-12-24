@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::{Clock, Controller, WriteAction};
 use crate::{
     model::{Page, RunStatus},
@@ -8,16 +10,7 @@ use crate::{
 
 impl Controller {
     pub(super) fn prepare_batch(&mut self, id: uuid::Uuid, clock: &Clock) {
-        let model = &self.model;
-        if model.page != Page::Batches
-            || !model.can_write()
-            || model.dedupe.writing
-            || model.run_queue.retry.is_some()
-            || model.run_queue.reconcile
-        {
-            return;
-        }
-        let batch = match &model.read {
+        let batch = match &self.model.read {
             Some(Data::Batch(detail)) => &detail.batch,
             Some(Data::Batches(rows)) => {
                 let Some(batch) = rows.iter().find(|batch| batch.id == id) else {
@@ -27,16 +20,29 @@ impl Controller {
             }
             _ => return,
         };
-        if batch.id != id || batch.status != "Open" || batch.pending == 0 {
+        if batch.id != id || !batch.runnable() {
             return;
         }
-        let target = (id, batch.operator.clone());
+        let batches = [(batch.operator.clone(), id)].into();
+        self.prepare_batches(batches, clock);
+    }
+
+    /// Open the run form for these batches, one per operator. The form reads every batch
+    /// again, and the owner still reviews and starts the run there.
+    pub(super) fn prepare_batches(&mut self, batches: BTreeMap<String, uuid::Uuid>, clock: &Clock) {
+        let model = &self.model;
+        if batches.is_empty()
+            || model.page != Page::Batches
+            || !model.can_write()
+            || model.dedupe.writing
+            || model.run_queue.retry.is_some()
+            || model.run_queue.reconcile
+        {
+            return;
+        }
         self.dispatch(super::Intent::Navigate(Page::Runs), clock);
         self.model.run_queue.notice = None;
-        self.queue_write(
-            WriteAction::RunQueue(Box::new(Job::Open(Some(target)))),
-            clock,
-        );
+        self.queue_write(WriteAction::RunQueue(Box::new(Job::Open(batches))), clock);
     }
 
     pub(super) fn run_queue_action(&mut self, action: Action, clock: &Clock) {
@@ -63,7 +69,7 @@ impl Controller {
         }
         let queue = &mut self.model.run_queue;
         let job = match action {
-            Action::Open if queue.retry.is_none() && !queue.reconcile => Job::Open(None),
+            Action::Open if queue.retry.is_none() && !queue.reconcile => Job::Open(BTreeMap::new()),
             Action::Review if queue.retry.is_none() && !queue.reconcile => {
                 let Some(setup) = &queue.setup else { return };
                 match setup.request(&self.drafts.queue) {
@@ -116,26 +122,29 @@ impl Controller {
     pub(super) fn apply_run_queue(&mut self, outcome: Outcome) {
         let queue = &mut self.model.run_queue;
         match outcome {
-            Outcome::Open(setup, target) => {
-                self.drafts.queue = if let Some((id, operator)) = target {
-                    if !setup
-                        .operators
-                        .iter()
-                        .any(|op| op.active && op.operator_id == operator)
-                        || !setup.batches.iter().any(|b| {
-                            b.batch_id == id && b.operator_id == operator && b.pending_count > 0
+            Outcome::Open(setup, batches) => {
+                self.drafts.queue = if !batches.is_empty() {
+                    let draft = Draft::for_batches(batches);
+                    let gone: Vec<_> = draft
+                        .batches
+                        .keys()
+                        .filter(|id| {
+                            !setup
+                                .operators
+                                .iter()
+                                .any(|op| op.active && op.operator_id == **id)
+                                || setup.chosen(&draft, id).is_none()
                         })
-                    {
-                        queue.notice = Some("Batch unavailable. Check the active operator and pending items in Batches.".into());
+                        .map(String::as_str)
+                        .collect();
+                    if !gone.is_empty() {
+                        queue.notice = Some(format!(
+                            "Batch unavailable for {}. Check the active operator and pending items in Batches.",
+                            gone.join(", ")
+                        ));
                         return;
                     }
-                    Draft {
-                        single: true,
-                        batch_source: true,
-                        selected: [operator].into(),
-                        batch_id: Some(id),
-                        ..Default::default()
-                    }
+                    draft
                 } else {
                     Draft {
                         selected: setup

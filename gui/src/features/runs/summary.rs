@@ -17,6 +17,7 @@ pub struct RekapShadow {
 
 #[derive(Deserialize)]
 pub struct Snapshot {
+    pub running: bool,
     pub last_updated_at: Option<DateTime<Utc>>,
     pub progress: Metrics,
     pub counts: Metrics,
@@ -36,6 +37,7 @@ pub struct Snapshot {
     pub parsing_failure_reasons: Metrics,
     pub customer_groups: BTreeMap<String, usize>,
     pub rekap_shadow: Option<RekapShadow>,
+    pub rekap_policy: Option<super::rekap_policy::RekapPolicy>,
 }
 
 #[derive(Default)]

@@ -775,6 +775,7 @@ def create_run(
     summary="Queue runs across operators",
     description=ACTS_ON_REAL_SHOP
     + "\n\nUses the global database switch to choose database or input mode. "
+    "`batch_ids` instead names one open batch per operator. "
     "202 queues eligible operators in one transaction. 200 returns the existing runs.",
     responses={**CONFLICT, 200: {"model": RunAllOut, "description": "Replayed."}},
 )
@@ -791,7 +792,16 @@ def create_run_all(
                         "max_items": 1,
                         "operator_ids": ["operator_01"],
                     },
-                }
+                },
+                "batches": {
+                    "summary": "Queue one named batch per operator",
+                    "value": {
+                        "batch_ids": {
+                            "operator_01": "00000000-0000-4000-8000-000000000001",
+                            "operator_02": "00000000-0000-4000-8000-000000000002",
+                        }
+                    },
+                },
             }
         ),
     ],
@@ -801,7 +811,8 @@ def create_run_all(
     result = run_cases.create_run_all(
         context,
         idempotency_key=idempotency_key,
-        request=body.model_dump(exclude_unset=True),
+        # `batch_ids` only when sent, so earlier requests keep their stored digest.
+        request=body.model_dump(exclude_unset=True, mode="json"),
         area=body.area,
         first_processing_day=body.first_processing_day,
         max_items=body.max_items,
@@ -810,6 +821,7 @@ def create_run_all(
         },
         customer_numbers=body.customer_numbers,
         operator_ids=body.operator_ids,
+        batch_ids=body.batch_ids or None,
     )
     if not result.created:
         response.status_code = 200
@@ -873,14 +885,14 @@ def list_runs(
 )
 def read_run(context: Context, run_id: uuid.UUID) -> RunOut:
     run = run_cases.get_run(context, run_id)
-    if holds := recovery_review.queued_review_count(context, run):
+    if wait := recovery_review.queued_wait(context, run):
         run = dataclasses.replace(
             run,
             counts={
                 **(run.counts or {}),
                 "review": {
-                    "hold_count": holds,
-                    "stop_cause": "waiting_for_settlement",
+                    "hold_count": wait.count,
+                    "stop_cause": wait.cause,
                     "recovery_path": "/v1/recovery",
                 },
             },

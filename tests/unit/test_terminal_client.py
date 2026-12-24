@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -308,6 +309,26 @@ def test_ambiguous_write_prints_the_replay_key(cli: Harness, tmp_path: Path) -> 
     key = cli.transport.sent[0].headers["Idempotency-Key"]
     assert f"--replay-key {key}" in cli.err
     assert FULL not in cli.out + cli.err
+
+
+def test_a_replay_key_drawn_as_digits_only_can_be_resent_as_printed(
+    cli: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F772: 16 digits in a row are masked as a customer number."""
+    monkeypatch.setattr(
+        "src.api.terminal_client.secrets.token_hex", lambda size: "5" * size * 2
+    )
+    numbers = tmp_path / "numbers.txt"
+    numbers.write_text(f"{FULL}\n", encoding="utf-8")
+    path = "/v1/operators/operator_01/batches"
+    argv = ("--origin", ORIGIN, "--yes", "batches", "create", "operator_01")
+    cli.transport.routes[("POST", path)] = NoReplyError("reset")
+    assert cli(*argv, "--input", str(numbers)) == 5
+    printed = cli.err.split("--replay-key ", 1)[1].split()[0].removesuffix(".")
+    cli.transport.routes[("POST", path)] = _batch_reply(201)
+    assert cli(*argv, "--input", str(numbers), "--replay-key", printed) == 0
+    first, second = (sent.headers["Idempotency-Key"] for sent in cli.transport.sent)
+    assert first == second == printed
 
 
 def test_ambiguous_non_idempotent_write_is_exit_5(cli: Harness) -> None:
@@ -755,6 +776,23 @@ COMMANDS: list[tuple[list[str], str, str]] = [
         "/v1/operators/operator_01/queue-preview?limit=10&first_processing_day=true",
     ),
     (
+        ["customers", "anomalies", "operator_01", "--limit", "5", "--offset", "10"],
+        "GET",
+        "/v1/operators/operator_01/anomalies?limit=5&offset=10",
+    ),
+    (
+        [
+            "customers",
+            "return",
+            "operator_01",
+            EVENT_ID,
+            "--fingerprint",
+            SNAPSHOT,
+        ],
+        "POST",
+        f"/v1/operators/operator_01/anomalies/{EVENT_ID}/return",
+    ),
+    (
         [
             "customers",
             "daily",
@@ -926,7 +964,7 @@ def test_command_table_covers_every_schema_operation() -> None:
         (method, _template(target.split(Q, 1)[0])) for _, method, target in COMMANDS
     }
     assert operations == covered
-    assert len(operations) == 39
+    assert len(operations) == 41
 
 
 def _template(path: str) -> str:
@@ -935,6 +973,7 @@ def _template(path: str) -> str:
         f"/batches/{RUN_ID}": "/batches/{batch_id}",
         f"/runs/{RUN_ID}": "/runs/{run_id}",
         f"/recovery/events/{EVENT_ID}": "/recovery/events/{event_id}",
+        f"/anomalies/{EVENT_ID}": "/anomalies/{review_id}",
         f"/plans/{RUN_ID}": "/plans/{plan_id}",
         f"/jobs/{RUN_ID}": "/jobs/{job_id}",
     }
@@ -990,6 +1029,31 @@ def test_run_start_all_reads_inline_numbers_from_files(
     assert "operator_01: 1 entries" in cli.err
 
 
+def test_run_start_all_names_one_batch_per_operator(cli: Harness) -> None:
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    body = _capture(
+        cli, "POST", "/v1/runs",
+        "runs", "start-all", "--batch", f"operator_01={first}",
+        "--batch", f"operator_02={second}", "--max-items", "4",
+    )  # fmt: skip
+    assert body == {
+        "batch_ids": {"operator_01": first, "operator_02": second},
+        "max_items": 4,
+    }
+    # Both batches are in the review the owner confirms.
+    assert first in cli.err and second in cli.err
+
+
+def test_run_start_all_refuses_two_batches_for_one_operator(cli: Harness) -> None:
+    arguments = [f"operator_01={uuid.uuid4()}" for _ in range(2)]
+    code = cli(
+        "--origin", ORIGIN, "--yes", "runs", "start-all",
+        "--batch", arguments[0], "--batch", arguments[1],
+    )  # fmt: skip
+    assert code == 2
+    assert cli.transport.sent == []
+
+
 def test_run_start_all_rejects_numbers_in_the_input_argument(cli: Harness) -> None:
     code = cli(
         "--origin",
@@ -1042,6 +1106,22 @@ def test_customer_search_is_a_read_without_confirmation(cli: Harness) -> None:
     assert cli("--origin", ORIGIN, "customers", "search") == 0
     assert cli.confirmations == []
     assert cli.transport.sent[0].json() == {}
+
+
+def test_a_customer_return_sends_the_reviewed_fingerprint(cli: Harness) -> None:
+    path = f"/v1/operators/operator_01/anomalies/{EVENT_ID}/return"
+    cli.transport.routes[("POST", path)] = ok({"review_id": EVENT_ID})
+    command = ("--origin", ORIGIN, "customers", "return", "operator_01", EVENT_ID)
+    # Nothing is sent without the reviewed fingerprint or without the confirmation.
+    assert cli(*command) == 2
+    assert cli(*command, "--fingerprint", SNAPSHOT) == 2
+    assert cli.transport.sent == []
+    cli.confirm_answer = True
+    assert cli(*command, "--fingerprint", SNAPSHOT) == 0
+    (sent,) = cli.transport.sent
+    assert sent.headers["If-Match"] == f'"{SNAPSHOT}"'
+    assert sent.json() == {"decision": "return_to_queue", "source": "cli"}
+    assert "next full month" in cli.err
 
 
 def test_dedupe_bodies(cli: Harness) -> None:

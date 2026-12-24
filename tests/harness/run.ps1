@@ -8,8 +8,9 @@ param(
         'api_db_missing', 'api_db_writer', 'api_db_writable',
         'api_db_outside_refused', 'api_db_outside_cap', 'api_db_outside_closed',
         'api_db_outside_max', 'api_db_outside_below', 'api_db_switch_inflight', 'api_db_switch_claim',
-        'api_db_run_all', 'api_run_all_input', 'api_db_settlement', 'api_input_settlement',
-        'review_audit')]
+        'api_db_run_all', 'api_db_anomaly', 'api_run_all_input', 'api_batches_parallel', 'api_batches_isolated', 'api_db_settlement', 'api_input_settlement',
+        'api_hold_limit', 'api_hold_stop',
+        'gui_recovery', 'review_audit')]
     [string]$Case,
     [Parameter(Mandatory = $true)][string]$Artifact,
     [ValidateRange(0, 65535)][int]$Port = 0,
@@ -41,13 +42,13 @@ $start.EnvironmentVariables['PILOT_DB_PASSWORD'] = [System.Net.NetworkCredential
 $entry = if ($Case -in 'after_confirm', 'after_commit', 'journal_order') { 'recovery_runner.py' }
     elseif ($Case -in 'operator_01_first', 'operator_02_first') { 'worker_runner.py' }
     elseif ($Case.StartsWith('api_')) { 'api_runner.py' }
-    elseif ($Case -eq 'review_audit') { 'review_audit.py' }
+    elseif ($Case -in 'gui_recovery', 'review_audit') { $Case + '.py' }
     else { 'pilot.py' }
 $argumentCase = if ($entry -eq 'api_runner.py') { $Case.Substring(4) } else { $Case }
-if ($Case -eq 'review_audit') { $argumentCase = '' }
+if ($Case -in 'gui_recovery', 'review_audit') { $argumentCase = '' }
 $start.Arguments = '-B "' + (Join-Path $PSScriptRoot $entry) + '" ' + $argumentCase + ' "' +
     [IO.Path]::GetFullPath($Artifact) + '"'
-if ($entry -notin 'api_runner.py', 'review_audit.py') { $start.Arguments += ' --port ' + $Port }
+if ($entry -notin 'api_runner.py', 'gui_recovery.py', 'review_audit.py') { $start.Arguments += ' --port ' + $Port }
 if ($Compare) { $start.Arguments += ' --compare "' + [IO.Path]::GetFullPath($Compare) + '"' }
 . (Join-Path $PSScriptRoot 'postmaster.ps1')
 exit (Invoke-TrackedHarnessCase $start $cluster $Artifact)

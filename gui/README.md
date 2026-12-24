@@ -162,6 +162,26 @@ on the card until the next lock and unlock. In the fixture, use
 `diagnostics_hidden` or `diagnostics_broken`; every other scenario answers
 404, like a backend with the switch off.
 
+**Administration** on Settings and **Re-sync report** on an ended run ask the worker
+for database maintenance. The GUI asks once per unlock whether the backend has it.
+With `TASKBOT_API_DB_MAINTENANCE` off, Settings says so and a run shows nothing new.
+In the fixture, `populated` finishes each request. Use `maintenance_off`,
+`maintenance_not_installed`, `maintenance_queued`, `maintenance_lost_reply`,
+`maintenance_masked` or `maintenance_refused` for the other answers.
+
+**Shop tools** exports an operator's shop session after the owner's confirmation
+([guide](../docs/guides/gui-user-guide.md#shop-tools)). The page asks once per unlock whether the
+backend has it. The API sends no path: **Open folder** makes it from the export's name, refuses links, and
+appears only beside a local launcher. In the fixture the passphrase is `synthetic owner phrase`, and
+`populated` finishes each export. Use `session_export_off`, `session_export_queued`,
+`session_export_failed` or `session_export_in_use`, and for the dialog `owner_action_off`,
+`owner_action_not_installed`, `owner_action_locked`, `owner_action_lost_reply` or `owner_action_busy`.
+
+The same page starts a Rekap capture, with an optional search for one customer number. The number is masked
+and has no undo, and another page, Lock or a hidden window wipes it. Use `rekap_capture_off`,
+`rekap_capture_queued`, `rekap_capture_incomplete`, `rekap_capture_leak`, `rekap_capture_failed` or
+`rekap_capture_no_worker`.
+
 Queue preview and Daily list read customer rows on entry, on a filter or page
 change, or when refreshed. While the current API settings allow raw customer numbers,
 the switch that shows full customer numbers reveals them temporarily. Entry and refresh start masked.
@@ -215,6 +235,18 @@ starts the API on a non-default loopback port, checks cleanup and stops the
 cluster. The scratch JSON records the Git commit, clean-tree flag, executable
 SHA-256, observed step outcomes and verified cluster shutdown. The rehearsal
 runs only the API.
+
+The Recovery page has its own case with the API, the recovery journals and the
+worker's recovery handler. It needs the running test cluster and a checkout
+without a dotenv file. From the repository root:
+
+```powershell
+$artifact = Join-Path $env:LOCALAPPDATA "TaskBot\phase1-pg18\verification\gui-recovery-$(Get-Date -Format yyyyMMdd-HHmmss)"
+.\tests\harness\run.ps1 -Case gui_recovery -Artifact $artifact
+```
+
+It builds into this checkout's own `gui/target` and fails unless every test ran.
+[What it covers](../docs/activities/2026-12-24-gui-recovery-real-api.md)
 
 ## Benchmark
 

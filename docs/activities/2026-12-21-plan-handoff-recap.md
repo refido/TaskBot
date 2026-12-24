@@ -13,6 +13,16 @@ Agents did not see the installation, its database, its configuration or which
 GUI executable and backend revision it runs. Do not repeat the activation. The
 guide stays the reference for rollback.
 
+**Update 2026-12-22.** The [cross-plan audit](2026-12-22-plan-audit.md) orders this register by
+urgency, places every W row, and corrects four of them: W15 and W16 are built, W18 covers 18
+switch-gated operations, W28 is built inside one run, and the anomaly rule in W40 is already
+decided. The rows below stay as written on December 21.
+
+**Update 2026-12-24.** W17 to W21 and the anomaly rule in W40 are built since then. W17 and W18 are tests
+and need no installation. What runs on the owner's PC is not verified for the others, and no record says that
+migrations 010 to 012 are installed. The other rows were not checked again one by one. The current order is in
+the [December 24 handoff](../handoff/2026-12-24-handoff.md#prioritas-berikutnya).
+
 ## Method
 
 - Read the 21 files that `git ls-tree -r --name-only d98ca9d docs/plans`

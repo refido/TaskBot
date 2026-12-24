@@ -17,6 +17,7 @@ from src.database.app_store import settings_store
 from src.database.app_store.run_store import RunRecord
 from src.reporting.run_summaries import classification as reasons
 from src.shared.privacy import sanitize_text
+from src.shared.rekap_policy import read_run_policy
 from src.shared.rekap_settlement_projection import (
     NO_SALE_STATUS,
     read_settlement_summary,
@@ -139,6 +140,12 @@ def load_projected_summary(root: Path, run: RunRecord) -> dict[str, Any]:
     shadow = read_shadow_summary(path.parent)
     if shadow is not None:
         payload["rekap_shadow"] = shadow
+    # What the run recorded, never what this process is set to (P4).
+    policy = read_run_policy(
+        path.parent, run_id=run.report_run_id or "", operator_id=run.operator_id
+    )
+    if policy is not None:
+        payload["rekap_policy"] = policy
     if isinstance(review := (run.counts or {}).get("review"), dict):
         payload["review"] = review
     settlement = _settlement(path, snapshot)

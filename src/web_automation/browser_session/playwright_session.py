@@ -34,6 +34,17 @@ from src.web_automation.pages.login_page import Login
 _VISIBLE_WINDOW_PREFS: dict[str, str | float | bool] = {
     "widget.windows.window_occlusion_tracking.enabled": False
 }
+# Firefox writes what somebody typed into its temporary profile: every 15 seconds with the
+# open pages, after a form was sent, and as an address in its cache and its history. After a
+# crash those files stay. The addresses and titles of the open pages are still written, as no
+# setting is against that. Firefox's private mode writes nothing, but it also hides the
+# cookies from Playwright, and the capture's check for leaks needs those.
+_PRIVATE_INPUT_PREFS: dict[str, str | float | bool] = {
+    "browser.sessionstore.privacy_level": 2,  # No typed text and no cookies of any page.
+    "browser.formfill.enable": False,
+    "browser.cache.disk.enable": False,
+    "places.history.enabled": False,
+}
 
 _SocketPair = tuple[WebSocketRoute, WebSocketRoute]
 
@@ -65,14 +76,19 @@ class PlaywrightSession:
         service_workers: Literal["allow", "block"] = "allow",
         accept_downloads: bool = True,
         rekap_shadow: bool = False,
+        private_input: bool = False,
     ) -> None:
         self.config = config
+        self._private_input = private_input
         self.service_workers = service_workers
         self.accept_downloads = accept_downloads
         self.playwright: Playwright | None = None
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
         self.page: Page | None = None
+        # The shop's profile name at login, in memory only. A later login in the same
+        # run must show the same one (DEC-094).
+        self.profile_name: str | None = None
         self.interaction_diagnostics: InteractionDiagnostics | None = None
         self._interaction_debug_enabled = interaction_debug_enabled()
         # Only the account runner asks for the shadow environment. Other users of
@@ -94,12 +110,17 @@ class PlaywrightSession:
     def __enter__(self) -> Self:
         try:
             self.playwright = sync_playwright().start()
+            prefs = {
+                **({} if self.config.headless else _VISIBLE_WINDOW_PREFS),
+                **(_PRIVATE_INPUT_PREFS if self._private_input else {}),
+            }
+            firefox = self.playwright.firefox
             self.browser = (
-                self.playwright.firefox.launch(headless=True)
-                if self.config.headless
-                else self.playwright.firefox.launch(
-                    headless=False, firefox_user_prefs=_VISIBLE_WINDOW_PREFS
+                firefox.launch(
+                    headless=bool(self.config.headless), firefox_user_prefs=prefs
                 )
+                if prefs
+                else firefox.launch(headless=True)
             )
             service_workers = (
                 "block" if self._rekap_shadow_enabled else self.service_workers
@@ -253,6 +274,7 @@ class PlaywrightSession:
         profile_name = dashboard.get_profile_name()
         if profile_name is not None:
             dashboard.assert_profile_name_is(profile_name)
+        self.profile_name = profile_name
         dashboard.get_current_stock()
         self._start_interaction_diagnostics()
         logger.bind(

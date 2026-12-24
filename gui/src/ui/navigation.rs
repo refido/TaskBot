@@ -199,6 +199,12 @@ fn icon(ui: &Ui, c: egui::Pos2, page: Page) {
                 line(x + 2., y, 7., y);
             }
         }
+        Page::ShopTools => {
+            circle(-3., 3., 3.5);
+            line(-0.5, 0.5, 7., -7.);
+            line(3., -3., 6., 0.);
+            line(6., -6., 8., -4.);
+        }
         Page::Help => {
             circle(0., 0., 7.);
             line(0., -4., 0., -3.);

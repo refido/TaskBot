@@ -796,6 +796,7 @@ def test_day_results_must_cover_every_touched_day():
         ("no_match_yet", "confirmed_missing", (Search.EMPTY, Detail.NONE)),
         ("ambiguous", "detail_conflict", (Search.UNIQUE, Detail.CONFLICT)),
         ("ambiguous", "search_attribution_ambiguous", (Search.AMBIGUOUS, Detail.NONE)),
+        ("ambiguous", "search_report_id_changed", (Search.AMBIGUOUS, Detail.NONE)),
         ("error", "timeout", (Search.UNAVAILABLE, Detail.UNAVAILABLE)),
     ],
 )
@@ -1075,6 +1076,7 @@ def test_vocabulary_covers_every_emitted_reason(world, monkeypatch):
         "host_offset_not_wib",
         "no_sale_switch_off",
         "no_sale_rule_unset",
+        "detail_pagination_unverified",
     }
     assert emitted <= rs.REASON_CODES
     assert rs.REASON_CODES == emitted

@@ -280,6 +280,10 @@ def merchant(
                   }});
                   document.querySelector('input').addEventListener('input', e => {{
                     if (/^[0-9]{{16}}$/.test(e.target.value)) {{
+                      if (variant === 'address') {{
+                        history.pushState(null, '', '?mode=saleRecap&search=' + e.target.value);
+                        document.title = e.target.value;
+                      }}
                       list('nik=' + e.target.value).then(x => results.innerHTML = row(x.data[0]));
                     }}
                   }});

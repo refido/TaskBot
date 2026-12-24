@@ -61,7 +61,7 @@ def queue_preview(
     first_processing_day: bool,
     limit: int,
 ) -> QueuePreview:
-    with _customer_view(context, operator_id) as (database, operator, mask):
+    with customer_view(context, operator_id) as (database, operator, mask):
         day, eligible_count, total_count, rows = database.queue(
             operator, first_processing_day=first_processing_day, limit=limit
         )
@@ -70,7 +70,7 @@ def queue_preview(
         first_processing_day,
         eligible_count,
         total_count,
-        [_display(row, mask) for row in rows],
+        [display_row(row, mask) for row in rows],
     )
 
 
@@ -82,12 +82,12 @@ def daily_list(
     limit: int,
     offset: int,
 ) -> DailyList:
-    with _customer_view(context, operator_id) as (database, operator, mask):
+    with customer_view(context, operator_id) as (database, operator, mask):
         selected_day, total, rows = database.daily(
             operator, day=day, limit=limit, offset=offset
         )
     return DailyList(
-        selected_day, limit, offset, total, [_display(row, mask) for row in rows]
+        selected_day, limit, offset, total, [display_row(row, mask) for row in rows]
     )
 
 
@@ -111,16 +111,7 @@ def search_customers(
         filters.limit,
         filters.offset,
         total,
-        [
-            # BIGINT can contain values outside the normal 16-digit format.
-            _display(
-                replace(row, nik="****")
-                if mask and (len(row.nik) != 16 or not row.nik.isdigit())
-                else row,
-                mask,
-            )
-            for row in rows
-        ],
+        [display_any_row(row, mask) for row in rows],
     )
 
 
@@ -140,7 +131,7 @@ def _operator_slot(cursor: Cursor, operator_id: str) -> int:
 
 
 @contextmanager
-def _customer_view(
+def customer_view(
     context: ControllerContext, operator_id: str
 ) -> Iterator[tuple[PreviewDatabase, int, bool]]:
     with context.transaction() as cursor:
@@ -163,7 +154,7 @@ def _preview_connection(context: ControllerContext) -> Iterator[PreviewDatabase]
         ) from exc
 
 
-def _display[Row: CustomerRow](row: Row, mask: bool) -> Row:
+def display_row[Row: CustomerRow](row: Row, mask: bool) -> Row:
     return replace(
         row,
         nik=cast("str", display_customer_number(row.nik, mask=mask)),
@@ -174,3 +165,9 @@ def _display[Row: CustomerRow](row: Row, mask: bool) -> Row:
             else row.last_transaction_at.astimezone(UTC)
         ),
     )
+
+
+def display_any_row[Row: CustomerRow](row: Row, mask: bool) -> Row:
+    """Like `display_row`; BIGINT can also hold values outside the 16-digit format."""
+    unusual = len(row.nik) != 16 or not row.nik.isdigit()
+    return display_row(replace(row, nik="****") if mask and unusual else row, mask)

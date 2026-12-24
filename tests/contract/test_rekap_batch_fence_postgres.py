@@ -13,12 +13,16 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import psycopg2
 import pytest
 from test_api_app_store_postgres import (
+    _connect,
     _run_script,
     add_operator,
     number,
@@ -27,6 +31,7 @@ from test_api_app_store_postgres import context as app_context  # noqa: F401 - f
 
 from src.controllers import ConflictError, ControllerContext, batches, run_execution
 from src.database.app_store import batch_store, dedupe_store
+from src.database.app_store.connection import AppDatabase
 from src.database.operator_quota_store import report_payload_records
 from src.shared import status_rules
 
@@ -737,6 +742,68 @@ def test_intake_reports_rekap_hold_when_enabled(context, monkeypatch) -> None:
         items = _items(cursor, on)
     assert items[number(1)] == ("skipped", "rekap_hold", None)
     assert items[number(5)] == ("pending", None, None)
+
+
+@pytest.fixture
+def api_context(context) -> Iterator[ControllerContext]:
+    """The same database with the API login's own rights (004 and 007 grants)."""
+    name = os.environ["TASKBOT_QUOTA_TEST_DB"]
+    role = f"taskbot_test_intake_{uuid.uuid4().hex[:12]}"
+    _run_script(name, MIGRATION.with_name("004-taskbot-app-grants.sql"))
+
+    def connect() -> Any:
+        connection = _connect(name)
+        with connection.cursor() as cursor:
+            cursor.execute(f"SET ROLE {role}")
+        connection.commit()
+        return connection
+
+    with closing(_connect(name)) as admin:
+        admin.autocommit = True
+        with admin.cursor() as cursor:
+            cursor.execute(f"CREATE ROLE {role} NOLOGIN")
+            try:
+                for grant in ("grant_access", "grant_rekap_settlement_access"):
+                    cursor.execute(
+                        f"SELECT taskbot_app.{grant}(%s, current_user::text)", (role,)
+                    )
+                yield replace(context, database=AppDatabase(connect))
+            finally:
+                cursor.execute(f"DROP OWNED BY {role}")
+                cursor.execute(f"DROP ROLE {role}")
+
+
+def test_the_api_login_queues_a_customer_after_a_no_sale(
+    context, api_context, monkeypatch
+) -> None:
+    monkeypatch.setenv("TASKBOT_REKAP_SETTLEMENT", "1")
+    add_operator(context)
+    blocked = batch_store.REQUEUE_BLOCKED_STATUSES[0]
+    with context.transaction() as cursor:
+        _settled_no_sale(cursor, number(1))
+        _settled_no_sale(cursor, number(2))
+        cursor.execute(
+            'INSERT INTO public."OPERATOR_2" '
+            '("NIK", "OPERATOR", "STATUS_CODE_DESCRIPTION") VALUES (%s, %s, %s)',
+            (int(number(2)), "Second Operator", blocked),
+        )
+        batch_store.publish_holds(
+            cursor,
+            operator_id="operator_01",
+            run_id=uuid.uuid4(),
+            batch_id=None,
+            holds={number(3): "unverified_hold"},
+        )
+    batch_id = _batch(api_context, "fence-intake-api-login", 1, 2, 3)
+    with context.transaction() as cursor:
+        items = _items(cursor, batch_id)
+        # The worker reads the status itself, and asks again before it takes a customer.
+        assert _take(cursor, batch_id, uuid.uuid4()) == [number(1)]
+    assert items == {
+        number(1): ("pending", None, None),
+        number(2): ("skipped", "already_in_database", None),
+        number(3): ("skipped", "rekap_hold", None),
+    }
 
 
 def test_recovery_skips_a_customer_fenced_by_another_run(context) -> None:

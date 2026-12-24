@@ -138,6 +138,11 @@ ReaderFailure = Literal[
     "shop_throttled",
 ]
 READER_FAILURES: frozenset[str] = frozenset(get_args(ReaderFailure))
+# A stray page or a request lost in the browser, after which `restart` may open a blank
+# tab. Every other failure is the shop's own refusal and stays final.
+RESTARTABLE_FAILURES: frozenset[ReaderFailure | None] = frozenset(
+    {None, "unexpected_route", "guarded_request_failed"}
+)
 # The guard branches that abort a request without setting `failure`
 # (DEC-074, F693), in the order the guard tests them. Fixed keys only.
 AbortBranch = Literal[
@@ -568,6 +573,12 @@ class BrowserReader:
         self.expecting: ReadKey | None = None
         self.seen: deque[tuple[ReadKey, object]] = deque(maxlen=12)
         self.failure: ReaderFailure | None = None
+        # The failure that `restart` cleared, kept for the run's evidence.
+        self.restarted_after: ReaderFailure | None = None
+        # Time with at least one request in flight (`_sending`).
+        self.sends = 0
+        self.send_started = 0.0
+        self.send_seconds = 0.0
         self.on_recap = False
         self.current_day: date | None = None
         self.blocked = False
@@ -902,7 +913,35 @@ class BrowserReader:
         except Error as error:
             self._ui_read_failed(route, error)
 
+    @contextmanager
+    def _sending(self) -> Iterator[None]:
+        """Measure how long requests keep the shop page waiting; they can overlap."""
+        if self.sends == 0:
+            self.send_started = monotonic()
+        self.sends += 1
+        try:
+            yield
+        finally:
+            self.sends -= 1
+            if self.sends == 0:
+                self.send_seconds += monotonic() - self.send_started
+
+    def _busy_seconds(self) -> float:
+        running = monotonic() - self.send_started if self.sends else 0.0
+        return self.send_seconds + running
+
     def _send(
+        self,
+        route: Route,
+        key: ReadKey | None = None,
+        *,
+        ui: bool = False,
+        intended_dashboard: bool = False,
+    ) -> None:
+        with self._sending():
+            self._fetch(route, key, ui=ui, intended_dashboard=intended_dashboard)
+
+    def _fetch(
         self,
         route: Route,
         key: ReadKey | None = None,
@@ -1006,16 +1045,23 @@ class BrowserReader:
 
     def _response(self, path: str, day: date, selector: str = "") -> object:
         key = ReadKey(path, day, day, selector)
-        deadline = monotonic() + self.budget.milliseconds() / 1000
-        while monotonic() < deadline:
+        # A slow answer to another request is not this read missing (F807): only time
+        # with nothing in flight counts, up to three times the limit in all. The run's
+        # budget still ends every wait.
+        limit = self.budget.milliseconds() / 1000
+        started, busy = monotonic(), self._busy_seconds()
+        while True:
             if self.failure:
                 raise RekapError(self.failure)
             while self.seen:
                 seen, body = self.seen.popleft()
                 if seen == key:
                     return body
+            waited = monotonic() - started
+            idle = waited - (self._busy_seconds() - busy)
+            if idle >= limit or waited >= 3 * limit:
+                raise RekapError("expected_read_missing")
             self._pump()
-        raise RekapError("expected_read_missing")
 
     def wait(self, seconds: int) -> None:
         until = monotonic() + seconds
@@ -1105,9 +1151,14 @@ class BrowserReader:
         first read from one worked in the shop. The old tab closes without running
         its unload handlers; there is never a second login or context.
         """
+        if (
+            self.operator_page not in (None, self.page)
+            and self.page.url != "about:blank"
+        ):
+            self._open_blank_tab()
+
+    def _open_blank_tab(self) -> None:
         old = self.page
-        if self.operator_page in (None, old) or old.url == "about:blank":
-            return
         try:
             fresh = old.context.new_page()
         except Exception:  # noqa: BLE001 - a failed tab creation is unavailable.
@@ -1124,6 +1175,33 @@ class BrowserReader:
                 # The read can go on: the guard refuses the old tab, and the
                 # account's context teardown closes it. `finish` reports this.
                 self.tab_close_failed = True
+
+    def restart(self) -> bool:
+        """Start again from a blank tab after a read that failed in passing (F807).
+
+        False when the shop signed out, throttled or refused the reader, or when no
+        time is left. The session, guard and budget stay the same: there is no login, and
+        the new tab may read exactly what the old one could.
+        """
+        if (
+            self.blocked
+            or self.operator_page in (None, self.page)
+            or self.failure not in RESTARTABLE_FAILURES
+            or (not self.page.is_closed() and is_login_page(self.page))
+        ):
+            return False
+        try:
+            self.budget.milliseconds()
+            self._open_blank_tab()
+        except RekapError:
+            return False
+        self.restarted_after = self.failure
+        self.failure = None
+        self.expecting = None
+        self.seen.clear()
+        self.on_recap = False
+        self.current_day = None
+        return True
 
     def _open_report(self, day: date) -> object:
         self.on_recap = False

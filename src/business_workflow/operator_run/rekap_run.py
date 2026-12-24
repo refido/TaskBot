@@ -4,7 +4,7 @@ import json
 from bisect import insort
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from os import getenv
 from pathlib import Path
@@ -51,6 +51,7 @@ from src.business_workflow.operator_run.rekap_reader import (
 )
 from src.business_workflow.operator_run.rekap_receipt import ReceiptRecorder
 from src.business_workflow.operator_run.rekap_shadow import Comparison, Settings
+from src.shared.rekap_policy import PolicyStatus, write_run_policy
 from src.shared.rekap_shadow_summary import REASON_CODES
 from src.shared.transaction_outcome import (
     DASHBOARD_UNUSABLE,
@@ -147,6 +148,42 @@ def start(reporter: Any, syncer: Any, logger: Any) -> ShadowRun | None:
     with contained():
         return ShadowRun(reporter, syncer, logger)
     return None
+
+
+def record_policy(
+    reporter: Any, shadow: ShadowRun | None, logger: Any, *, switched_on: bool
+) -> None:
+    """Leave what this run's check has in its report folder, for display (P4).
+
+    Never raises: a run sells the same without the record, and a reader then says that
+    the policy is not recorded.
+    """
+    run_id = getattr(reporter, "run_id", None)
+    if not isinstance(run_id, str):
+        return
+    status: PolicyStatus = "off"
+    limits: dict[str, int] | None = None
+    if switched_on:
+        if shadow is None:
+            status = "not_started"
+        elif shadow.settings is None:
+            status = "invalid_limits"
+        else:
+            status, limits = "on", asdict(shadow.settings)
+
+    def failed() -> None:
+        logger.bind(
+            event="account.rekap_policy_unrecorded", operator_id=reporter.operator_id
+        ).warning("The Rekap check settings of this run could not be recorded")
+
+    with contained(failed):
+        write_run_policy(
+            Path(reporter.run_dir),
+            run_id=run_id,
+            operator_id=reporter.operator_id,
+            status=status,
+            limits=limits,
+        )
 
 
 PRODUCTS_PATH = "/general/products/v1/products/user"
@@ -450,6 +487,13 @@ class ShadowRun:
         self.reporter = reporter
         self.logger = logger
         self.started = datetime.now(WIB)
+        # Read once, so the check uses exactly the limits that the run recorded at its
+        # start. None: a limit is not valid, and the check refuses to read.
+        self.settings: Settings | None = None
+        with suppress(RekapError):
+            self.settings = Settings.from_environment()
+        # True once the check starts to read Rekap Penjualan with these limits.
+        self.limits_used = False
         self.completed = False
         self.evidence_incomplete = False
         self.pilot: PilotObserver | None = None
@@ -780,9 +824,10 @@ class ShadowRun:
             outcome_in_flight = bool(pilot and pilot.outcome_requests)
             with contained():
                 self._finish_pilot()
-            comparison = Comparison(
-                self.attempts(finished, review=review), Settings.from_environment()
-            )
+            attempts = self.attempts(finished, review=review)
+            if self.settings is None:
+                raise RekapError("invalid_settings")
+            comparison = Comparison(attempts, self.settings)
             if review and outcome_in_flight:
                 raise RekapError("review_outcome_in_flight")
             if not session.prepare_rekap_shadow():
@@ -791,6 +836,7 @@ class ShadowRun:
                 session.require_page(), shop_url, comparison.settings
             )
             reader.install()
+            self.limits_used = True
             comparison.run(reader, self.started, finished)
             self._settle(reader, comparison.settings)
         except RekapError as exc:
@@ -823,8 +869,9 @@ class ShadowRun:
                     self.guard_failure_request = reader.guard_failure_request
                 # The reader's own stop code, which a Playwright error from
                 # goto would otherwise hide (F670).
-                if reader.failure in READER_FAILURES:
-                    comparison.reasons.add(reader.failure)
+                for stopped in (reader.failure, reader.restarted_after):
+                    if stopped in READER_FAILURES:
+                        comparison.reasons.add(stopped)
                 # The guard's first exception caused what followed.
                 if reader.failure_class in FAILURE_CLASSES:
                     self.failure_class = reader.failure_class
@@ -962,6 +1009,7 @@ class ShadowRun:
         if self.evidence_incomplete:
             comparison.reasons.add("pre_click_evidence_unavailable")
         payload = comparison.payload()
+        payload["limits_used"] = self.limits_used
         payload["failed_step"] = self.failed_step
         payload["ui_reads_refused"] = self.ui_reads_refused
         payload["ui_reads_failed"] = self.ui_reads_failed

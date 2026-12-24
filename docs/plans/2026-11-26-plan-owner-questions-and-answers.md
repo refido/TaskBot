@@ -27,6 +27,15 @@
 - **Added on 2026-12-14.** API Q27 (a covered or minimized browser window), Test migration Q15 (ports blocked by Firefox) and Lifecycle Q1 (run ownership and the launcher). GUI Q6 was added and answered the same day. [Handoff](../handoff/2026-12-14-handoff.md#4-what-needs-you-most-urgent-first)
 - **Added on 2026-12-21.** Publication Q1–Q3 (license, push, numbers in the test history), Privacy Q1 (leftover Orca index), Structure Q37 (R11–R13), API Q29 (closing A7) and Parity Q22 (order of the remaining packages). After the W01 publication check the same day, Publication Q1–Q3 were corrected and Publication Q4 (the target application's name and hosts) was added. [Publication questions](#publication-and-privacy-questions) · [Structure Q37](#structure-q37--scope-of-r11-to-r13) · [API Q29](#operator-api-q29--close-the-a7-pilot-with-the-evidence-that-exists) · [Parity Q22](#parity-q22--order-of-the-remaining-parity-packages) · [Handoff](../handoff/2026-12-21-handoff.md) · [W01 note](../activities/2026-12-21-w01-publication-check.md) W15 added Lifecycle Q2 (the stop budget when no GUI can confirm a force stop). [Lifecycle Q2](#lifecycle-q2--keep-170-seconds-for-the-customer-when-no-gui-can-confirm-a-force-stop)
 - **Answered on 2026-12-22.** Publication Q3 yes and Publication Q4 no (DEC-093). The original `forge` and every branch made from it must never be pushed, so Publication Q2 now waits for the SHA of a separate sanitized snapshot. [Publication questions](#publication-and-privacy-questions) · [Push rule](../activities/2026-12-22-publication-push-rule.md) · [Snapshot](../activities/2026-12-22-publication-sanitize.md#publication-snapshot)
+- **Added on 2026-12-22.** Rekap pilot Q4–Q6: continue after a sign-out, start a run while a hold is open, and the hold limits. [Rekap pilot Q4](#rekap-pilot-q4--continue-after-the-shop-signs-out)
+- **Answered on 2026-12-22.** Rekap pilot Q4 yes, as the default (DEC-094). Q5 and Q6 stay open. [Change](../activities/2026-12-22-login-after-hold.md)
+- **Ditambahkan 2026-12-22.** Rekap pilot Q7–Q10: login otomatis untuk recovery, recovery saat run antre, masa tunggu keputusan, serta recovery paralel dan saat idle. Status 2026-12-24: Q7 dan Q8 dijawab, Q9 dan Q10 belum. [Rekap pilot Q7](#rekap-pilot-q7--login-otomatis-khusus-untuk-recovery) · [Rencana](2026-12-22-plan-automatic-recovery.md)
+- **Ditambahkan 2026-12-22, audit lintas plan.** Rekap pilot Q11 (bukti detail lebih dari satu halaman), Database Q27 (pengisian mundur riwayat bulanan), Structure Q38 (menggantikan Q37), GUI Q8 (arti persetujuan heartbeat) dan GUI Q9 (tutup versi web). Koordinator menanyakan Rekap pilot Q8 dan Q11 kepada owner pada hari itu. Status 2026-12-24: Q8 dijawab ya (DEC-096), untuk Q11 owner belum punya contoh, dan Database Q27 tidak (DEC-101). Structure Q38, GUI Q8 dan GUI Q9 belum dijawab. [Pertanyaan mana menahan apa](../activities/2026-12-22-plan-audit.md#pertanyaan-material)
+- **Ditambahkan 2026-12-23.** Database Q28 (kapan hitungan mulai lagi setelah kustomer dikembalikan dari aturan tiga bulan). Sudah ada pilihan bawaan, jadi tidak menahan apa pun. [Database Q28](#database-q28--hitungan-setelah-kustomer-dikembalikan)
+- **Ditambahkan 2026-12-23, perawatan database.** Database Q29 (apakah perintah `sync-report` yang lama ikut diamankan). [Database Q29](#database-q29--mengamankan-perintah-sync-report-yang-lama)
+- **Dijawab 2026-12-23.** Database Q27 tidak (DEC-101): riwayat bulanan tidak diisi mundur. Database Q29 ya (DEC-102): perintah `sync-report` ikut diamankan. [Database Q27](#database-q27--pengisian-mundur-riwayat-bulanan-sebelum-arsip-1-januari) · [Database Q29](#database-q29--mengamankan-perintah-sync-report-yang-lama) · [Perubahan](../activities/2026-12-23-sync-report-command.md)
+- **Ditambahkan 2026-12-24.** Parity Q23 (nomor kustomer di profil browser saat penjualan). Tidak menahan apa pun. [Parity Q23](#parity-q23--nomor-kustomer-di-profil-browser-saat-penjualan) · [Rekap pilot Q11](#rekap-pilot-q11--bukti-detail-rekap-lebih-dari-satu-halaman) mendapat koreksi: capture dengan pencarian belum bisa menjadi buktinya.
+- **Dijawab 2026-12-24.** Rekap pilot Q7: recovery tetap tanpa login otomatis, dengan fallback manual (DEC-105). Q5, Q6, Q9 dan Q10 tetap belum dijawab. [Rekap pilot Q7](#rekap-pilot-q7--login-otomatis-khusus-untuk-recovery) · [Prioritas berikutnya](../handoff/2026-12-24-handoff.md#prioritas-berikutnya)
 
 ### Confirmations
 
@@ -43,7 +52,9 @@ On 2026-11-30 the owner said “Approved” for DB6 daily cutover to database-qu
 
 ## Everything still open
 
-Last checked on 2026-12-21. Entries marked **Done** stay only so older links keep their context. For status, priority and gates, use the [December 21 open-work register](../activities/2026-12-21-plan-handoff-recap.md#2-open-work-register), which also covers the plans written after this list. The [December 14 handoff](../handoff/2026-12-14-handoff.md#4-what-needs-you-most-urgent-first) keeps the older order of urgency.
+**Current order of work:** the [December 24 handoff](../handoff/2026-12-24-handoff.md#prioritas-berikutnya).
+
+Last checked on 2026-12-21, with the order of urgency and three corrections from the [December 22 audit](../activities/2026-12-22-plan-audit.md#3-urutan-urgensi-semua-pekerjaan-terbuka). Entries marked **Done** stay only so older links keep their context. For status, priority and gates, use the [December 21 open-work register](../activities/2026-12-21-plan-handoff-recap.md#2-open-work-register), which also covers the plans written after this list. The [December 14 handoff](../handoff/2026-12-14-handoff.md#4-what-needs-you-most-urgent-first) keeps the older order of urgency.
 
 ### Modernization
 
@@ -84,7 +95,7 @@ Last checked on 2026-12-21. Entries marked **Done** stay only so older links kee
 - **December 1 ranking and inside-only pilot** — Overtaken by the DB6 cutover approval of 2026-11-30. What stays optional is a review of the order under limited stock: 11 of 15 and 2 of 15 manual entries were in the opening top 15 for Operators 1 and 2. [December 1 resume note](2026-11-25-plan-database-customer-selection.md#resume-on-december-1-2026-wib) · [Database Q14–Q15 and Q21](#database-plan-questions)
 - **DB6 operational evidence** — Use the November 28 capture to explain every membership and order difference. Prove equal outcomes for identical selected inputs and verify restart and fallback on the operational path. Pause new runs and reconcile uncertain outcomes before restoring the remaining manual list. [November 28 comparison](../activities/2026-11-28-db2-db6-operator-comparison.md) · [DB6 acceptance](2026-11-25-plan-database-customer-selection.md#phases-proof-and-rollback) · [Fallback procedure](../activities/2026-11-27-db6-daily-input-rehearsal.md#proposed-first-switch-and-fallback) · [Database Q20](#database-plan-questions)
 - **Outside-Lowokwaru operation** — API requests supply the operator’s confirmed totals and closure state. Verify those inputs and the outside workflow with operational evidence before daily use. Check the two legacy area labels against their filters. [Rollout scope](2026-11-25-plan-database-customer-selection.md#resume-on-december-1-2026-wib) · [Database Q17](#database-plan-questions)
-- **Three-month anomaly rule** — Verify the monthly outcome source. Exclude a customer from the selection queue when each of three consecutive WIB calendar months has at least one “Max kuota reached” observation and zero confirmed sales. Show excluded customers in a separate anomaly review list. Only the owner can reinstate them. [DB6 open acceptance](../activities/2026-11-27-db6-daily-input-rehearsal.md#open-acceptance-items) · [Database Q16 and Q23](#database-plan-questions)
+- **Three-month anomaly rule** — Verify the monthly outcome source. Exclude a customer from the selection queue when each of three consecutive WIB calendar months has at least one “Max kuota reached” observation and zero confirmed sales. Show excluded customers in a separate anomaly review list. Only the owner can reinstate them. Status 2026-12-23: built (DEC-097) and not installed. It needs [the owner's steps](../guides/three-month-rule.md) before January, then three complete months ([status](2026-11-25-plan-database-customer-selection.md#anomaly-rule-and-monthly-history--status-2026-12-23), Database Q27 and Q28). [DB6 open acceptance](../activities/2026-11-27-db6-daily-input-rehearsal.md#open-acceptance-items) · [Database Q16 and Q23](#database-plan-questions)
 - **Independent DB1 replay** — Repeat the synthetic queue examples on a second machine with the tracked DB1 fixture and confirm all expected orders. The separate legacy comparison launcher in F140 is machine-specific. [DB1 open items](2026-11-25-plan-database-customer-selection.md#open-items) · [Legacy launcher](2026-11-25-plan-database-customer-selection.md#f140--partial--the-dummy-example-can-be-repeated-on-one-machine-only) · [Database Q12](#database-plan-questions) · [Database Q25](#database-q25--review-the-six-dummy-queues)
 - **Exact list-position resume** — The preview ranks eligible customers again. If the owner needs yesterday's exact position, agree on that scope and prove a saved-list prototype across an interruption. [Selection finding](2026-11-25-plan-database-customer-selection.md#f120--verified--eligibility-comes-before-priority) · [DB2 acceptance](2026-11-25-plan-database-customer-selection.md#phases-proof-and-rollback) · [Database Q5 and Q20](#database-plan-questions)
 - **Operational clocks** — Verify the operator machine and PostgreSQL session both use WIB. Use `Get-TimeZone` and `SHOW TimeZone;`. [Database open items](2026-11-25-plan-database-customer-selection.md#open-items) · [Database Q9](#database-plan-questions)
@@ -101,7 +112,7 @@ Last checked on 2026-12-21. Entries marked **Done** stay only so older links kee
 - **Operational settings import** — Confirm the owner successfully reran the corrected import. The fix has synthetic evidence. [F291](../activities/2026-11-28-operator-api-a0-a5.md#f291--verified--the-grants-file-and-the-import-script-failed-on-the-owners-first-run-now-fixed) · [API Q3–Q5 and Q11](#operator-api-plan-questions) · [Database Q11](#database-plan-questions)
 - **Worker supervisor and launcher** — Exercised on the synthetic dummy shop in T5. Live evidence belongs to the A7 pilot. [T5 supervisor loop](../activities/2026-12-01-test-migration-t5.md#supervisor-loop)
 - **CLI/API business-file parity** — Compared on synthetic inputs in T5. The comparison with archived API evidence stays PARTIAL. [T5 parity](../activities/2026-12-01-test-migration-t5.md#cli-and-api-parity)
-- **A6 recovery and maintenance endpoints** — Partly built. Execution is decided: the worker does it (DEC-045). The read-only recovery review is available. The recovery actions, database init and report re-sync over HTTP are approved (Parity Q9 and Q11) and not built. Status 2026-12-21: the recovery actions are built behind `TASKBOT_API_RECOVERY_ACTIONS` (`63602c2`), and the owner reports them activated. Database init and report re-sync (parity P6) remain open. [API phases](2026-11-28-plan-operator-api.md#phases-proof-and-rollback) · [Parity plan](2026-12-06-plan-cli-api-gui-parity.md)
+- **A6 recovery and maintenance endpoints** — Partly built. Execution is decided: the worker does it (DEC-045). The read-only recovery review is available. The recovery actions, database init and report re-sync over HTTP are approved (Parity Q9 and Q11) and not built. Status 2026-12-21: the recovery actions are built behind `TASKBOT_API_RECOVERY_ACTIONS` (`63602c2`), and the owner reports them activated. Database init and report re-sync (parity P6) remain open. Status 2026-12-23: both are built behind `TASKBOT_API_DB_MAINTENANCE` (DEC-099) and wait for the owner's migration 011. [Activity doc](../activities/2026-12-23-database-maintenance.md) [API phases](2026-11-28-plan-operator-api.md#phases-proof-and-rollback) · [Parity plan](2026-12-06-plan-cli-api-gui-parity.md)
 - **API database-queue proof** — Inside and outside queues were exercised on synthetic data in T5. Live DB6 evidence stays open. [T5 inside queue](../activities/2026-12-01-test-migration-t5.md#inside-database-queue) · [T5 outside queue](../activities/2026-12-01-test-migration-t5.md#outside-database-queue)
 - **Database-queue setup and live retry** — Configure the separate SELECT-only `DB_PREVIEW_USER` login and passfile, then restart `taskbot_serve.py` and verify the first live database run. The November 30 attempt ended before selection. [Database switch setup](../guides/operator-api-guide.md#database-switch) · [Live follow-up](../activities/2026-11-30-api-run-all-and-database-switch.md#live-follow-up-2026-11-30)
 - **A7 one-operator pilot** — Wait for operational setup, an approved owner-only GUI and dummy-shop proof. Obtain separate owner approval before live sale starts. Compare normal-day reports and spot-check receipts. [GUI pilot decision](2026-11-29-plan-gui.md#owner-decisions-needed) · [A7 acceptance](2026-11-28-plan-operator-api.md#phases-proof-and-rollback) · [Structure Q7](#project-structure-plan-questions) · [API Q1](#operator-api-plan-questions)
@@ -456,6 +467,24 @@ The previous scheme—involving pgAdmin queries, spreadsheets, or exports—is n
   **S:** run the query and share only the true/false results and the owner role names. If `DB_USER` is `postgres`, say so: a superuser passes every privilege check, so the query proves nothing, and moving the worker to a dedicated writer login becomes a separate decision.  
   **A:** *(Partly answered on 2026-12-15: PostgreSQL 18.4, `postgres` owns the app schema and both operator tables, and the checked login has `can_read` and `can_delete` on both. Still open: whether that login is a superuser, which would make the result prove nothing.)* `rolsuper` is `true` (owner, 2026-12-15, DEC-087): the login is a superuser, so the check proves nothing. Proposal, pending the owner's approval: before the first live deduplicate, a dedicated writer login with only the rights it needs, as a separate change with a backup. Nothing is built.
 
+#### Database Q27 · Pengisian mundur riwayat bulanan sebelum arsip 1 Januari
+
+**Q:** Aturan anomali (Q16) memerlukan tiga bulan berturut-turut. Kejadian "Max kuota reached" di bulan lalu hanya ada di file laporan 2026, yang diarsipkan pada 1 Januari (Q7). Bolehkah dibuat satu perintah yang **Anda jalankan sendiri** untuk membaca laporan Oktober sampai Desember 2026 dan mengisi riwayat bulanan? Pencatatan bulan berjalan tidak menunggu jawaban ini. Ditambahkan 2026-12-22. Status 2026-12-23: pencatatannya sudah dibangun, pengisian mundur belum. [Langkah dan waktunya](2026-11-25-plan-database-customer-selection.md#anomaly-rule-and-monthly-history--status-2026-12-23)\
+**S:** Ya. Perintah itu lebih dulu menampilkan jumlah saja, tidak mengubah apa pun tanpa konfirmasi, dan agen tidak membaca laporannya. Dengan pengisian mundur, aturan bisa mulai pada Januari 2027. Tanpa itu, paling cepat 1 April 2027, dan arsip laporan tidak perlu ditunda.\
+**A:** "Tidak, hitung dari bulan penuh setelah pemasangan" (owner, 2026-12-23, DEC-101). Tidak ada perintah pengisian mundur dan laporan lama tidak dibaca. Yang sudah dibangun memang menghitung begitu. Bila migrasi 010 dipasang sebelum 1 Januari 2027, aturan paling cepat berlaku 1 April 2027.
+
+#### Database Q28 · Hitungan setelah kustomer dikembalikan
+
+**Q:** Setelah Anda mengembalikan kustomer dari daftar aturan tiga bulan, kapan hitungannya mulai lagi? Q16 tidak menyebutkannya. Ditambahkan 2026-12-23. [Yang dibangun](../activities/2026-12-23-three-month-rule.md#how-it-works)\
+**S:** Mulai dari bulan penuh berikutnya. Contoh: dikembalikan 10 April, maka Mei sampai Juli dihitung, dan kustomer itu paling cepat tertahan lagi pada 1 Agustus. Ini sudah dibangun sebagai asumsi dan mudah diubah. Pilihan lain: bulan pengembalian ikut dihitung, atau kustomer yang pernah dikembalikan tidak pernah ditahan lagi.\
+**A:**
+
+#### Database Q29 · Mengamankan perintah sync-report yang lama
+
+**Q:** Perintah `scripts/db_management.py sync-report` bisa menghitung satu penjualan dua kali bila waktu resinya berbeda dari laporan, dan bisa menghidupkan lagi baris yang sudah dibuang deduplikasi ([F826](../activities/2026-12-23-database-maintenance.md#f826--verified--the-command-line-sync-can-count-a-sale-twice)). Bolehkah perintah itu memakai pemeriksaan yang sama dengan **Re-sync report**? Ditambahkan 2026-12-23.\
+**S:** Ya. Akibatnya, sinkronisasi manual bisa menahan lebih banyak baris daripada sekarang. Sampai diputuskan, pakai **Re-sync report** untuk run dari API atau GUI.\
+**A:** "Ya, amankan CLI juga" (owner, 2026-12-23, DEC-102). Pertanyaan yang dijawab menyebutkan akibatnya: lebih banyak baris yang meragukan akan ditahan. Sudah dibangun. [Perubahan](../activities/2026-12-23-sync-report-command.md)
+
 ### Project structure plan questions
 
 From the [project structure plan](2026-11-25-plan-project-structure.md). The “was S-Q…” notes give the earlier IDs.
@@ -579,6 +608,13 @@ From the [project structure plan](2026-11-25-plan-project-structure.md). The “
 
 **Q:** The read-only root review of 2026-12-17 recommends R11 (tidy the diagnostic tool and root files, judging `inspect_env.py` without running it), R12 (move the session export modules to `src/session_export`, keeping `user_sessions.py`) and R13 (move the CLI logic to `src/command_line`, leaving `main.py` thin). R14 to R16 are later proposals tied to packaging (#28). Which of R11 to R13 should be built, and before or after the first push? Added 2026-12-21. [Root review](../handoff/2026-12-17-handoff.md#6-review-root-rekomendasi-dan-usulan)\
 **S:** All three, after the first push, one phase per branch with the golden master, the GUI tests and a check that every moved patch target still intercepts. They change no behavior, so they need not delay the first push.\
+**A:** *(Replaced by Q38 on 2026-12-22. Please answer Q38 instead.)*
+
+#### Structure Q38 · Revised scope of R11 to R16
+
+**Q:** A second review on 2026-12-22 changes the proposal of Q37. May these steps be built, each on its own branch and without a behavior change? (a) R14a, one module for the worker supervisor's turn. (b) R12, session export moves to `src/session_export`. (c) R11, delete `inspect_env.py`. (d) R13, one module that prepares and runs the accounts of a run, used by the CLI and the worker, later. R14b, R15 and R16 would be dropped. Added 2026-12-22. [Revised R11–R16](2026-11-25-plan-project-structure.md#r11r16--revised-after-the-december-22-review)\
+**S:** Yes to (a), (b) and (c) now, and (d) after the packages that change `api_worker.py`. No other work waits for this answer. `inspect_env.py` prints the lengths of values from your real `.env` and nothing uses it. Say so if you still run it yourself, and it stays.\
+**S (updated 2026-12-24):** Yes to (b) with (c) as one small package, then (d), which no longer waits because the packages that changed `api_worker.py` are merged. Reduce (a) to moving the deduplication step: P6 and the recovery lane already gave the other jobs their own modules. [Recheck](2026-11-25-plan-project-structure.md#r11r16--revised-after-the-december-22-review)\
 **A:**
 
 ### Operator API plan questions
@@ -777,6 +813,19 @@ From the [GUI plan](2026-11-29-plan-gui.md#owner-decisions-needed) and the [2026
 **Q:** The [mascot palette plan](2026-12-17-plan-gui-mascot-palette.md) checks orange `#F4B776`, cream `#FBF6EC`, dark brown `#3B2E29` and slate `#96A7BB` for the GUI. The raw colours fail contrast as action colours (white on orange 1.77:1, slate on cream 2.28:1), and in dark mode the orange is very close to the warning amber (OKLab distance 0.037, below the plan's 0.05 working threshold). Which direction, and decisions K2 to K5 in that plan? Added 2026-12-17.\
 **S:** Option A: cream and dark brown as warm surfaces and text, slate darkened to `#4B5F77` (light) and kept as `#96A7BB` (dark) as the only action colour, and orange only around the mascot, never on buttons, status or charts. The pairs tested in section 6 of the plan pass WCAG AA; three pairs that fail (a field edge on the pane and faint text on selected rows in both themes) are avoided by explicit rules there, and any new pair needs its own check. Approve the mascot first if it should appear in the GUI.\
 **A:** Partly answered on 2026-12-17: the owner approved the v3 mascot without stars (K5) with "lalu implementasikan maskot v3 tanpa bintang ke GUI". It now shows as the window icon and the header mark, and the theme colours are unchanged. [Activity note](../activities/2026-12-17-gui-mascot-v3.md). The direction (K1) and K2 to K4 are still open.
+Update 2026-12-22: the plan now also lists tokens for button fills, hover, table stripes and popup edges, and they belong to K1. Fixing the contrast and button defects of today's colours (T0) and moving all colours into one file (T1) wait for no answer. [Added tokens](2026-12-17-plan-gui-mascot-palette.md#51-token-yang-ditambahkan-audit-22-desember)
+
+#### GUI Q8 · Arti persetujuan heartbeat
+
+**Q:** Parity Q10 butir (f) berbunyi "keep the worker heartbeat". Apakah artinya heartbeat boleh dibangun, atau tetap ditunda sampai disetujui terpisah? Dashboard sekarang hanya menunjukkan apakah supervisor hidup, bukan apa yang sedang dikerjakannya. Ditambahkan 2026-12-22. [Rancangan](2026-11-29-plan-gui.md#api-changes-needing-owner-approval)\
+**S:** Boleh dibangun dalam bentuk kecil: "aktivitas terakhir" beserta waktunya pada status worker yang sudah ada, tanpa rute baru. Jangan pernah menyebutnya "sehat". Tidak mendesak.\
+**A:**
+
+#### GUI Q9 · Tutup versi web
+
+**Q:** Rencana GUI masih menyimpan versi web sebagai pilihan. Bolehkah pilihan itu ditutup? Ditambahkan 2026-12-22. [Audit](../activities/2026-12-22-plan-audit.md#butir-gui-lain)\
+**S:** Ya, tutup sampai Anda perlu membuka TaskBot dari perangkat kedua. GUI desktop sudah mencakup semuanya, dan versi web memerlukan hosting, CORS dan pengujian browser sendiri.\
+**A:**
 
 ### Packaged backend plan questions
 
@@ -1170,7 +1219,14 @@ belongs to the GUI flow.
 #### Parity Q22 · Order of the remaining parity packages
 
 **Q:** P4 (Rekap shadow policy view), P6 (database init and report re-sync), I2 (owner passphrase), P10 (session export) and P11 (Rekap capture with search) are approved and not built. The built DB2 preview, standalone run history and logging view are off by default, and their use is not recorded. In which order should the rest be built, and which switches do you use today? Added 2026-12-21. [Recap](../activities/2026-12-21-plan-handoff-recap.md#3-effectiveness-and-efficiency-of-completed-plans)\
-**S:** Keep the default order: P6 first, because it replaces two CLI-only maintenance steps, then P4, then I2 with P10 and P11 together, since both need the passphrase. Work follows this order without waiting for an answer, and an answer only changes the order. Tell us which of `TASKBOT_API_DB2_PREVIEW`, `TASKBOT_API_STANDALONE_RUNS` and `TASKBOT_API_DIAGNOSTICS` you turned on, so features you use come first.\
+**S:** Keep the default order: P6 first, because it replaces two CLI-only maintenance steps, then P4, then I2 with P10 and P11 together, since both need the passphrase. Work follows this order without waiting for an answer, and an answer only changes the order. Update 2026-12-22: P6, P10 and P11 all need the shared job table I1 first, which is part of the approved plan but not built, so the order is I1, P6, P4 at any time, I2, P10, P11. Tell us which of `TASKBOT_API_DB2_PREVIEW`, `TASKBOT_API_STANDALONE_RUNS` and `TASKBOT_API_DIAGNOSTICS` you turned on, so features you use come first.\
+**Note 2026-12-24:** All five packages are built, P4 as its read-only stage A, so the order needs no answer any more. Only the part about the three switches is open, and no work waits for it.\
+**A:**
+
+#### Parity Q23 · Nomor kustomer di profil browser saat penjualan
+
+**Q:** Saat run penjualan, Firefox menyimpan nomor kustomer yang diketik TaskBot di profil sementaranya. Profil itu terhapus saat browser ditutup, tetapi bisa tertinggal di folder sementara Windows bila TaskBot atau PC mati mendadak. Capture Rekap sudah tidak menyimpannya. Bolehkah browser penjualan memakai pengaturan yang sama? Ditambahkan 2026-12-24. [F828](../activities/2026-12-24-rekap-capture.md#f828--verified--the-browser-of-a-sale-run-writes-typed-customer-numbers-into-its-profile)\
+**S:** Ya, sebagai perubahan kecil tersendiri dengan golden master, lalu satu run yang Anda awasi. Yang dimatikan hanya riwayat, isian formulir, cache di disk dan teks ketikan dalam catatan sesi. Bila halaman toko menampilkan nomor di alamat atau judulnya, bagian itu masih bisa tersimpan. Tidak mendesak, dan tidak ada yang berubah sampai Anda menjawab.\
 **A:**
 
 ### Manual correction and logging questions
@@ -1259,6 +1315,78 @@ From the [first Rekap shadow pilot](../activities/2026-12-07-rekap-shadow-pilot-
 **Q:** Pilot 6 matched 200 of 200 confirmed sales with Rekap, with no ambiguous or unmatched result ([F770](../activities/2026-12-15-rekap-shadow-pilot-6.md#f770--verified--pilot-6-compared-every-sale-with-rekap)). It used the values of `TASKBOT_REKAP_SKEW` and `TASKBOT_REKAP_WINDOW_SECONDS` that the backend read at start. The run does not record them, and agents do not read `.env`; the code defaults are 5 and 300 seconds. Settlement accepts only the limits you approve. Does your `.env` set either variable, and which values do you approve? Added 2026-12-15.\
 **S:** The values pilot 6 used. If `.env` sets neither variable, that is 5 seconds and 300 seconds. The pilot does not record per-sale time differences, so tighter limits would need another pilot first. After your answer a reviewed change sets `rekap_settlement.APPROVED`; settlement stays off until you also apply migration 007 and turn on the switches.\
 **A:** 5 seconds and 300 seconds (owner, 2026-12-15, "ya keduanya pakai default, saya setuju 5/300 detik", DEC-088). The owner confirmed that pilot 6 ran with the default values. Whether `.env` names the variables was not stated, so pilot 6 used the defaults. [Change](../activities/2026-12-15-rekap-approve-limits.md)
+
+#### Rekap pilot Q4 · Continue after the shop signs out
+
+**Q:** Most stops come from this rule: after an uncertain sale the operator continues only when the same shop session is still healthy (DEC-077, DEC-078). If the shop signs the operator out, the run stops. May TaskBot log in again once and continue with the next customer? The uncertain customer stays held and is never retried. Added 2026-12-22. [Diagnosis](../activities/2026-12-22-recovery-continuation.md)\
+**S:** Yes, as a separate change behind a switch that is off by default: one new login per run, only after the uncertain sale is stored as a hold, and with the existing limits of 2 holds in a row and 3 in total. The first use is a supervised run.\
+**A:** Yes, as the default, without a switch (owner, 2026-12-22, "Setujui login ulang sekali sebagai default", DEC-094). The question the owner approved: "Aturan saat ini menghentikan operator jika sesi toko hilang setelah transaksi yang belum pasti. Apakah Anda menyetujui login ulang otomatis sekali per run setelah hold tersimpan, lalu lanjut ke kustomer berikutnya tanpa mengulang penjualan? Batas 2 hold beruntun atau 3 total tetap berlaku." [Change](../activities/2026-12-22-login-after-hold.md)
+
+#### Rekap pilot Q5 · Start a new run while a hold is open
+
+**Q:** An open hold blocks the operator's whole next run until it is settled. May the next run start while the held customers alone stay blocked? Added 2026-12-22.\
+**S:** Not yet. First see in the next supervised runs whether the automatic check can match a held sale at all ([F806](../activities/2026-12-22-recovery-continuation.md) is still a hypothesis). If holds still block runs, allow at most 2 open holds per operator.\
+**A:**
+
+#### Rekap pilot Q6 · Hold limits and automatic no-sale
+
+**Q:** Keep the stop at 2 holds in a row or 3 in total, and keep automatic no-sale off? Added 2026-12-22.\
+**S:** Yes, keep both. Several uncertain sales together usually mean that the shop has a problem, and an empty search does not prove that no sale happened.\
+**A:**
+
+#### Rekap pilot Q7 · Login otomatis khusus untuk recovery
+
+**Q:** Sebelum run yang antre dimulai, bolehkah worker login sendiri ke akun operator itu, hanya untuk membaca Rekap dan menyelesaikan hold lama? Login ini mengeluarkan sesi lain di akun yang sama. Aksi login yang diminta lewat API memakai frasa sandi owner (Parity Q14), sedangkan login ini dimulai worker sendiri. Ditambahkan 2026-12-22. [Izin login dan pembatalan](2026-12-22-plan-automatic-recovery.md#izin-login-dan-pembatalan)\
+**S:** Ya, tanpa frasa sandi, karena run yang antre adalah permintaan owner untuk akun itu. Izin gugur bila run dibatalkan. Paling banyak 1 percobaan per run dan 3 per hari per operator. Mulai dengan mode amati, dan terapkan hanya setelah [gerbang pengamatan](2026-12-22-plan-automatic-recovery.md#gerbang-pengamatan-tahap-1c) terpenuhi.\
+**A:** "Pertahankan recovery tanpa login otomatis dan fallback manual" (owner, 2026-12-24, DEC-105, disampaikan koordinator). Pertanyaan yang dijawab owner: "Jika ada run antre dan transaksi belum pasti, bolehkah worker login sendiri untuk membaca Rekap? Login dapat mengeluarkan sesi manual pada akun itu. Izin ini diperlukan karena worker akan login tanpa frasa sandi. Mode amati tetap meminta Anda memutuskan hasil, maksimal sekali per run dan tiga kali sehari per operator."
+
+Akibatnya, ditetapkan koordinator dan agen, bukan kata-kata owner:
+
+- **Ditutup:** worker tidak login sendiri untuk memeriksa penjualan lama, baik ada run antre maupun saat operator idle. Tahap 1c dan bagian tahap 3 yang memerlukan login tidak dibangun.
+- **Tetap berjalan:** jalur paralel tanpa login mencatat keputusan owner dan hasil yang sudah pasti (DEC-096). Operator yang buktinya kurang tetap terkunci, GUI menyebut alasannya, dan owner memutuskan di **Recovery**.
+- **Tidak terkena:** satu login ulang di dalam run yang sedang berjualan (DEC-094, Q4), ekspor sesi dan capture yang dimulai owner dengan frasa sandi (P10, P11), dan `scripts/rekap_reconcile.py` yang dijalankan owner sendiri.
+
+#### Rekap pilot Q8 · Recovery saat operator punya run antre
+
+**Q:** Bolehkah keputusan recovery dijalankan saat operator punya run yang antre? Sekarang worker menolaknya, padahal run itu menunggu hold selesai. Ditambahkan 2026-12-22, sudah ditanyakan koordinator pada hari yang sama. [Jalan buntu antrean](2026-12-22-plan-automatic-recovery.md#3-jalan-buntu-antrean-dan-operator_busy)\
+**S:** Ya, bersama aturan eksklusif per operator. Run yang sedang berjalan tetap menghalangi. Layar mengingatkan bahwa kustomer "tidak terjual" bisa langsung dijual lagi oleh run yang antre.\
+**A:** Ya (owner, 2026-12-23, DEC-096, disampaikan koordinator): "bukannya bisa pararel pengecekannya? [...] kalau bisa yang minim interaksi/automatis dan tidak membuat saling tunggu dalam antrian yang dapat menyebabkan bottleneck proses. Buatkan fallbacknya agar di selesaikan recovery manual di akhir sesi run atau sebelum menjalankan run baru kunci per operator dan peringatan di GUI." Sudah dibangun: keputusan recovery dan penyelesaian hasil yang sudah diketahui berjalan paralel dengan penjualan operator lain, tanpa login. Hanya run yang sedang berjalan yang menahan operatornya. [Perubahan](../activities/2026-12-23-recovery-lane.md)
+
+#### Rekap pilot Q9 · Masa tunggu keputusan recovery
+
+**Q:** Keputusan yang menunggu lebih dari 10 menit ditolak, juga bila worker hanya sibuk. Perlukah batas itu diperpanjang? Pilihan ini terpisah dari Q8 dan tidak menahan pekerjaan lain. Ditambahkan 2026-12-22.\
+**S:** Belum perlu. Pertahankan 10 menit, lalu ubah menjadi 60 menit hanya bila penolakan ini sering terjadi setelah Q8 dibangun. Bukti tetap diperiksa ulang sebelum diterapkan.\
+**A:**
+
+#### Rekap pilot Q10 · Recovery paralel dan recovery saat idle
+
+**Q:** Dua izin yang bisa dijawab terpisah. (a) Bolehkah recovery satu operator berjalan bersamaan dengan penjualan operator lain? (b) Bolehkah worker login untuk operator yang idle tanpa run antre, dan untuk operator mana, pada jam berapa dan sampai tanggal berapa? Ditambahkan 2026-12-22. [Rencana, tahap 3](2026-12-22-plan-automatic-recovery.md#tahap-3--recovery-paralel-di-latar-belakang)\
+**S:** (a) Ya, satu recovery pada satu waktu, setelah tes di toko dummy lulus dan dimulai dengan pilot terawasi. (b) Belum. Login itu mengeluarkan Anda bila sedang memakai akun yang sama. Bila nanti diizinkan, paling banyak 1 percobaan per jendela jam, dalam jatah 3 per hari.\
+**A:**\
+**Catatan 2026-12-23:** Bagian yang tidak memerlukan login sudah berjalan paralel (DEC-096, lihat Q8). Pertanyaan ini sekarang hanya tentang recovery yang **login sendiri** ke toko. Bagian itu tidak dibangun dan tetap menunggu jawaban.\
+**Catatan 2026-12-24:** Koordinator membaca jawaban Q7 (DEC-105) sebagai penutup semua recovery yang login sendiri, termasuk saat idle. Jadi Q10 tidak menahan pekerjaan apa pun. Kolom jawabannya tetap kosong karena owner tidak menjawab Q10 secara terpisah.
+
+#### Rekap pilot Q11 · Bukti detail Rekap lebih dari satu halaman
+
+**Q:** Bila detail Rekap satu kustomer lebih dari satu halaman, TaskBot selalu menahan penjualannya untuk ditinjau. Bentuk halaman kedua belum pernah terlihat, jadi pembacanya belum bisa dibangun. Bila ada kustomer yang detailnya lebih dari satu halaman, bersediakah Anda sendiri menjalankan satu capture dengan pencarian kustomer itu (DEC-051), lalu memeriksa hasilnya sebelum dibagikan? Agen tidak menjalankannya. Ditambahkan 2026-12-22, sudah ditanyakan koordinator. [Status](2026-12-06-plan-rekap-settlement-continuation.md)\
+**S:** Ya, hanya bila kasus itu muncul sendiri. Jangan membuat penjualan untuk pengujian. Sampai ada contoh, penahanan tetap perilaku yang aman.\
+**A:** Belum ada contoh (owner, 2026-12-23, disampaikan koordinator): "gimana maksudnya? ada contoh yang kamu maksud seperti apa? kalau dari saya rekap saat ini menggunakan report summary.json yang ada di tiap run operator. Kalau maksudnya recovery rekap, saya belum menemukan dan menggunakannya, jadi lihat rekap manual yang ada di target aplikasi."\
+**Penjelasan:** Yang dimaksud adalah halaman **Rekap Penjualan di aplikasi toko**, bukan `summary.json`. `summary.json` ditulis TaskBot sendiri, jadi tidak bisa membuktikan apa yang tercatat di toko. Contoh dengan data karangan:
+
+| Yang tampil saat satu baris Rekap dibuka | Yang dilakukan TaskBot |
+| --- | --- |
+| Satu penjualan, 10.02 WIB, dan tidak ada halaman berikutnya | Dibaca otomatis dan bisa membuktikan penjualan |
+| Dua penjualan, 10.02 dan 15.40 WIB | Tidak dibaca otomatis. Penjualan tetap ditahan |
+| Satu penjualan, dan toko memberi tanda masih ada halaman berikutnya | Tidak dibaca otomatis. Penjualan tetap ditahan |
+
+Baris kedua dan ketiga belum pernah terlihat di toko nyata, jadi bentuk aslinya tidak diketahui dan pembacanya tidak dibuat. Bila terjadi, halaman **Recovery** menulis bahwa Rekap menunjukkan lebih dari satu penjualan atau halaman. Anda lalu membuka Rekap Penjualan, mencocokkan jam percobaan itu, dan memilih **Record verified sale** atau **Record no sale**. Tidak ada yang perlu dilakukan sekarang. Bila kasusnya muncul, beri tahu agen sebelum menutup halamannya, tanpa mengirim nomor kustomer. [Bukti](../activities/2026-12-23-recovery-lane.md#detail-with-more-than-one-page)
+
+**Koreksi 2026-12-24:** Capture dengan pencarian **tidak** bisa menjadi bukti untuk pertanyaan ini, berbeda dari saran di atas. Pencarian hanya menghitung baris yang tampil dan tidak membuka kustomernya ([F829](../activities/2026-12-24-rekap-capture.md#f829--verified--a-capture-with-a-search-does-not-open-the-searched-customer)). Yang aman dan sudah berguna adalah keterangan dengan kata-kata Anda:
+
+1. Berapa penjualan yang tampil di detail itu, dan jam berapa saja.
+2. Bagaimana sisanya dibuka: tombol, nomor halaman, atau muncul sendiri saat digulir.
+
+Jangan mengirim nomor kustomer, alamat halaman, atau screenshot yang memuat nama. Keterangan itu belum cukup untuk membuat pembacanya. Untuk itu capture perlu diubah agar membuka kustomer yang dicari, sebagai paket terpisah, dan baru dikerjakan bila kasusnya benar-benar muncul.
 
 ### Status mapping questions
 

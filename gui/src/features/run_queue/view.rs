@@ -4,7 +4,7 @@ use crate::{
     controller::Intent,
     model::{Model, RunStatus, wib},
     read::Run,
-    run_queue::{Action, Draft, Mode, Review, Setup},
+    run_queue::{Action, Draft, Mode, Review, Setup, Waiting},
     status::{Tone, dot},
 };
 
@@ -115,7 +115,7 @@ pub fn panel(ui: &mut Ui, model: &Model, draft: &mut Draft, intents: &mut Vec<In
                 .id_salt("review-body")
                 .max_height(body)
                 .min_scrolled_height(body)
-                .show(ui, |ui| show_review(ui, review));
+                .show(ui, |ui| show_review(ui, review, intents));
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 let dismiss = ui.add(egui::Button::new("Dismiss").min_size(egui::vec2(96., 32.)));
@@ -170,10 +170,24 @@ fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
             && draft.selected.len() > 1
         {
             draft.selected.clear();
-            draft.batch_id = None;
+            draft.batches.clear();
         }
     });
-    if !draft.single {
+    let queue = setup.queue_mode(draft.single).label();
+    let batch_chosen = ui
+        .horizontal_wrapped(|ui| {
+            crate::theme::option_value(ui, &mut draft.batch_source, false, queue);
+            crate::theme::option_value(ui, &mut draft.batch_source, true, "Batch").changed()
+        })
+        .inner;
+    if batch_chosen {
+        // Only operators with a batch to run stay selected. The owner picks each batch.
+        draft
+            .selected
+            .retain(|id| setup.runnable(id).next().is_some());
+    }
+    let mode = setup.mode(draft);
+    if !draft.single && mode != Mode::Batch {
         ui.checkbox(
             &mut draft.server_all,
             "Let the API select across all registered operators",
@@ -183,7 +197,7 @@ fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
         }
     }
     let selection_changed = ui
-        .add_enabled_ui(draft.single || !draft.server_all, |ui| {
+        .add_enabled_ui(!draft.everyone(), |ui| {
             let mut changed = false;
             egui::ScrollArea::vertical()
                 .max_height(138.0)
@@ -213,47 +227,22 @@ fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
         })
         .inner;
     if selection_changed {
-        draft.batch_id = None;
+        draft.batches.retain(|id, _| draft.selected.contains(id));
         draft
             .numbers
             .retain(|id, _| draft.selected.contains(id) || draft.server_all);
     }
-    if draft.single {
-        ui.horizontal(|ui| {
-            crate::theme::option_value(ui, &mut draft.batch_source, false, "Database queue");
-            crate::theme::option_value(ui, &mut draft.batch_source, true, "Batch");
-        });
-    }
-    let mode = setup.mode(draft);
-    ui.label(mode.label());
-    if mode == Mode::Batch
-        && !setup
-            .batches
-            .iter()
-            .any(|batch| draft.selected.contains(&batch.operator_id) && batch.pending_count > 0)
-    {
-        ui.weak(if draft.selected.is_empty() {
-            "Select an operator to see its open batches."
-        } else {
-            "This operator has no batch with pending items. Paste one in Batches first."
-        });
-    } else if mode == Mode::Batch {
-        let picked = draft
-            .batch_id
-            .map_or_else(|| "Select an open batch".into(), |id| id.to_string());
-        egui::ComboBox::from_id_salt("run_batch")
-            .selected_text(picked)
-            .show_ui(ui, |ui| {
-                for batch in setup.batches.iter().filter(|batch| {
-                    draft.selected.contains(&batch.operator_id) && batch.pending_count > 0
-                }) {
-                    ui.selectable_value(
-                        &mut draft.batch_id,
-                        Some(batch.batch_id),
-                        format!("{} · {} pending", batch.batch_id, batch.pending_count),
-                    );
-                }
-            });
+    let targets: Vec<_> = setup
+        .target(draft)
+        .map(|row| row.operator_id.clone())
+        .collect();
+    if mode == Mode::Batch {
+        if targets.is_empty() {
+            ui.weak("Select an operator to see its open batches.");
+        }
+        for id in &targets {
+            batch_picker(ui, setup, draft, id);
+        }
     }
     input(ui, "Item cap (blank for all)", &mut draft.cap);
     if mode == Mode::Database {
@@ -264,10 +253,6 @@ fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
         });
         ui.checkbox(&mut draft.first_day, "First processing day");
     }
-    let targets: Vec<_> = setup
-        .target(draft)
-        .map(|row| row.operator_id.clone())
-        .collect();
     if mode == Mode::Database && draft.outside {
         ui.label("Confirmed sales for the current WIB month");
         for id in &targets {
@@ -296,6 +281,40 @@ fn form(ui: &mut Ui, setup: &Setup, draft: &mut Draft) {
                 .labelled_by(label.id);
             });
         }
+    }
+}
+
+/// The batch choice of one operator. It offers only that operator's own batches.
+fn batch_picker(ui: &mut Ui, setup: &Setup, draft: &mut Draft, operator: &str) {
+    if setup.runnable(operator).next().is_none() {
+        ui.weak(format!(
+            "{operator} has no batch with pending items. Paste one in Batches first."
+        ));
+        return;
+    }
+    let shown = |batch: &crate::wire::Batch| {
+        format!("{} · {} pending", batch.batch_id, batch.pending_count)
+    };
+    let mut picked = draft.batches.get(operator).copied();
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(format!("Batch of {operator}"));
+        egui::ComboBox::from_id_salt(("run_batch", operator))
+            .width(330.)
+            .selected_text(
+                setup
+                    .chosen(draft, operator)
+                    .map_or_else(|| "Select an open batch".into(), shown),
+            )
+            .show_ui(ui, |ui| {
+                for batch in setup.runnable(operator) {
+                    ui.selectable_value(&mut picked, Some(batch.batch_id), shown(batch));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    if let Some(id) = picked {
+        draft.batches.insert(operator.to_owned(), id);
     }
 }
 
@@ -345,7 +364,36 @@ fn summary(ui: &mut Ui, setup: &Setup, draft: &Draft) {
     fact(ui, "Form data read", &at(setup.read_at));
 }
 
-fn show_review(ui: &mut Ui, review: &Review) {
+/// Why one operator's run starts later than the others, and who has to act.
+fn show_waiting(ui: &mut Ui, operator: &str, waiting: Waiting, intents: &mut Vec<Intent>) {
+    let sales = |count: usize| format!("{count} sale{}", if count == 1 { "" } else { "s" });
+    if waiting.undecided == 0 {
+        dot(
+            ui,
+            Tone::Neutral,
+            format!("TaskBot records {} first", sales(waiting.known)),
+        );
+        ui.label("Their result is known, so you have nothing to do. The run starts afterwards.");
+        return;
+    }
+    dot(
+        ui,
+        Tone::Warning,
+        format!("Waits for your decision on {}", sales(waiting.undecided)),
+    );
+    ui.label("This run stays queued until you settle them in Recovery. The other operators start without it.");
+    if ui.button(format!("Open Recovery for {operator}")).clicked() {
+        intents.extend([
+            Intent::RunQueue(Action::Dismiss),
+            Intent::RecoveryForRun(crate::recovery::Focus {
+                operator_id: operator.to_owned(),
+                report_reference: None,
+            }),
+        ]);
+    }
+}
+
+fn show_review(ui: &mut Ui, review: &Review, intents: &mut Vec<Intent>) {
     let preview = &review.preview;
     let request = &review.request;
     fact(ui, "Shop", &preview.shop);
@@ -362,6 +410,14 @@ fn show_review(ui: &mut Ui, review: &Review) {
         .cap
         .map_or_else(|| "All".into(), |cap| format!("{cap} per run"));
     fact(ui, "Item cap", &cap);
+    if preview.operators.len() > 1 {
+        let parallel = match preview.parallel {
+            None => "All operators".into(),
+            Some(1) => "One operator after another. Raise the limit in Settings.".into(),
+            Some(limit) => format!("Up to {limit} operators"),
+        };
+        fact(ui, "At the same time", &parallel);
+    }
     ui.separator();
     let attention = preview.attention.len();
     if attention > 0 {
@@ -385,7 +441,9 @@ fn show_review(ui: &mut Ui, review: &Review) {
     for (id, name) in &preview.operators {
         crate::theme::card(ui, |ui| {
             crate::theme::strong(ui, format!("{name} ({id})"));
-            if preview.attention.contains(id) {
+            if let Some(waiting) = preview.waiting.get(id) {
+                show_waiting(ui, id, *waiting, intents);
+            } else if preview.attention.contains(id) {
                 dot(ui, Tone::Warning, "Check this operator first");
             }
             if let Some(sales) = request.sales.get(id) {

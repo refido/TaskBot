@@ -13,6 +13,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from api_roles import migrate
 from database_cases import preview
 from evidence import (
     database_snapshot,
@@ -22,7 +23,7 @@ from evidence import (
     read_lines,
     report_root,
 )
-from isolation import MAINTENANCE, PROJECT, connect, database_name
+from isolation import connect, database_name
 from recovery_runner import read_ledger
 from shop import OPERATOR, DummyShop
 
@@ -77,18 +78,14 @@ def _other_sale(cluster: Path, name: str, admin: str, label: str) -> None:
 
 def install_settlement(cluster: Path, name: str, admin: str, login: str) -> None:
     """Migration 007 with its grants, and the hold that exists before the run."""
-    with closing(connect(cluster, database_name(name), admin)) as conn:
-        conn.autocommit = True
-        with conn.cursor() as cur:
-            cur.execute(
-                (
-                    PROJECT / "db_query" / "migrations" / "007-rekap-settlement.sql"
-                ).read_text(encoding="utf-8")
-            )
-            cur.execute(
-                "SELECT taskbot_app.grant_rekap_settlement_access(%s, %s)",
-                (login, MAINTENANCE),
-            )
+    migrate(
+        cluster,
+        name,
+        admin,
+        login,
+        "007-rekap-settlement.sql",
+        "grant_rekap_settlement_access",
+    )
     _hold(cluster, name, admin, "held")
 
 
@@ -178,6 +175,15 @@ def settlement_case(
     shop.on_lookup = None
     if run["status"] != "completed":
         raise AssertionError(f"Unexpected settlement run status {run['status']}")
+    # The worker's child recorded it itself: settlement on, the Rekap check off (P4).
+    summary = http("GET", run_path + "/summary")
+    dump(scratch / "summary.json", summary)
+    if summary.get("rekap_policy") != {
+        "status": "off",
+        "limits": None,
+        "limits_used": None,
+    }:
+        raise AssertionError("The run summary must show that the Rekap check was off")
     looked_up = (
         ["late", "sold", "stale"] if case == "db_settlement" else ["late", "sold"]
     )

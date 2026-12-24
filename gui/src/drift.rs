@@ -23,6 +23,11 @@ const OPERATIONS: &[(&str, &str)] = &[
     ("/v1/operators/{operator_id}/credentials", "put"),
     ("/v1/operators/{operator_id}/queue-preview", "get"),
     ("/v1/operators/{operator_id}/daily", "get"),
+    ("/v1/operators/{operator_id}/anomalies", "get"),
+    (
+        "/v1/operators/{operator_id}/anomalies/{review_id}/return",
+        "post",
+    ),
     ("/v1/customers/search", "post"),
     ("/v1/customers/status-counts", "get"),
     ("/v1/deduplication/preview", "get"),
@@ -79,6 +84,22 @@ const OPERATIONS: &[(&str, &str)] = &[
         "post",
     ),
     ("/v1/db2-preview/day-comparisons/{comparison_id}", "delete"),
+    // TASKBOT_API_DB_MAINTENANCE.
+    ("/v1/database/init", "post"),
+    ("/v1/runs/{run_id}/sync-report", "post"),
+    ("/v1/maintenance/jobs/{job_id}", "get"),
+    ("/v1/maintenance/jobs/{job_id}/cancel", "post"),
+    // TASKBOT_OWNER_ACTION_VERIFIER.
+    ("/v1/owner-actions/challenges", "post"),
+    ("/v1/owner-actions/challenges/{challenge_id}/close", "post"),
+    // TASKBOT_API_SESSION_EXPORT (needs TASKBOT_OWNER_ACTION_VERIFIER).
+    ("/v1/operators/{operator_id}/session-exports", "post"),
+    ("/v1/session-exports", "get"),
+    ("/v1/session-exports/jobs/{job_id}", "get"),
+    ("/v1/session-exports/{export_name}", "delete"),
+    // TASKBOT_API_REKAP_CAPTURE (needs TASKBOT_OWNER_ACTION_VERIFIER).
+    ("/v1/operators/{operator_id}/rekap-captures", "post"),
+    ("/v1/rekap-captures/jobs/{job_id}", "get"),
 ];
 
 fn normalize_schema(value: &Value, refs: &mut BTreeSet<String>) -> Value {
@@ -342,6 +363,38 @@ fn rekap_shadow_contract_is_optional_and_aggregate_only() {
             ])
         );
     }
+}
+
+#[test]
+fn rekap_policy_contract_is_optional_and_holds_only_a_status_and_the_limits() {
+    let document: Value =
+        serde_json::from_str(include_str!("../../docs/api/openapi.json")).unwrap();
+    let schemas = &document["components"]["schemas"];
+    let names = |schema: &str| -> BTreeSet<String> {
+        let fields = schemas[schema]["properties"].as_object().unwrap();
+        fields.keys().cloned().collect()
+    };
+    let summary = schemas["RunSummaryOut"]["required"].as_array().unwrap();
+    assert!(!summary.contains(&json!("rekap_policy")));
+    assert!(names("RunSummaryOut").contains("rekap_policy"));
+    assert_eq!(
+        names("RekapPolicyOut"),
+        ["status", "limits", "limits_used"].map(String::from).into()
+    );
+    assert_eq!(
+        names("RekapLimitsOut"),
+        [
+            "seconds",
+            "requests",
+            "interval_ms",
+            "rereads",
+            "reread_seconds",
+            "skew",
+            "window_seconds"
+        ]
+        .map(String::from)
+        .into()
+    );
 }
 
 #[test]

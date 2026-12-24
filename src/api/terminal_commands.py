@@ -553,6 +553,27 @@ def _customers_preview(session: _Session, args: argparse.Namespace) -> int:
     return _read(session, "GET", path, query=query)
 
 
+def _customers_anomalies(session: _Session, args: argparse.Namespace) -> int:
+    path = _operator_path(args.operator_id, "anomalies")
+    return _read(session, "GET", path, query=_given(args, "limit", "offset"))
+
+
+def _customers_return(session: _Session, args: argparse.Namespace) -> int:
+    path = _operator_path(args.operator_id, "anomalies", segment(args.review_id))
+    review = [
+        f"Return the customer of review {args.review_id} to the queue.",
+        "The three-month count starts again with the next full month.",
+    ]
+    return _write(
+        session,
+        "POST",
+        f"{path}/return",
+        review,
+        payload={"decision": "return_to_queue", "source": "cli"},
+        headers={"If-Match": f'"{args.fingerprint}"'},
+    )
+
+
 def _customers_daily(session: _Session, args: argparse.Namespace) -> int:
     path = _operator_path(args.operator_id, "daily")
     return _read(session, "GET", path, query=_given(args, "day", "limit", "offset"))
@@ -797,6 +818,14 @@ def _runs_start_all(session: _Session, args: argparse.Namespace) -> int:
         counts.append(f"{operator}: {len(entries)} entries (numbers not shown)")
     if numbers:
         payload["customer_numbers"] = numbers
+    batches: dict[str, str] = {}
+    for text in args.batch or []:
+        operator, batch_id = _pair(text, "--batch")
+        if operator in batches:
+            raise UsageError(f"--batch names {operator} twice.")
+        batches[operator] = batch_id
+    if batches:
+        payload["batch_ids"] = batches
     outside: dict[str, object] = {}
     for text in args.outside or []:
         operator, value = _pair(text, "--outside")
@@ -1119,6 +1148,12 @@ def build_parser(console: Console) -> argparse.ArgumentParser:
         help="Inline customer numbers for one operator from a file, or - for stdin.",
     )
     every.add_argument(
+        "--batch",
+        action="append",
+        metavar="OPERATOR=BATCH_ID",
+        help="Run this open batch for one operator. Repeat it for more operators.",
+    )
+    every.add_argument(
         "--outside", action="append", metavar="OPERATOR=INSIDE,OUTSIDE,open|closed"
     )
     every.add_argument("--area", choices=("inside", "outside"))
@@ -1156,7 +1191,7 @@ def build_parser(console: Console) -> argparse.ArgumentParser:
         conditional.add_argument("--interval", type=_seconds, default=5.0)
     command(runs, "cancel", _runs_cancel, "Cancel a queued run.").add_argument("run_id")
 
-    customers = group("customers", "Read-only customer views.")
+    customers = group("customers", "Customer views and the owner's return.")
     preview = command(customers, "preview", _customers_preview, "Queue preview.")
     preview.add_argument("operator_id")
     preview.add_argument("--first-processing-day", action="store_true")
@@ -1165,6 +1200,25 @@ def build_parser(console: Console) -> argparse.ArgumentParser:
     daily.add_argument("operator_id")
     daily.add_argument("--day", metavar="YYYY-MM-DD")
     paging(daily)
+    anomalies = command(
+        customers,
+        "anomalies",
+        _customers_anomalies,
+        "Customers held back by the three-month rule.",
+    )
+    anomalies.add_argument("operator_id")
+    paging(anomalies)
+    give_back = command(
+        customers,
+        "return",
+        _customers_return,
+        "Return one customer to the queue after the owner's review.",
+    )
+    give_back.add_argument("operator_id")
+    give_back.add_argument("review_id", help="review_id from `customers anomalies`.")
+    give_back.add_argument(
+        "--fingerprint", required=True, help="fingerprint of the row you reviewed."
+    )
     search = command(customers, "search", _customers_search, "Search records.")
     search.add_argument("--operator", action="append")
     search.add_argument("--area", choices=("all", "inside", "outside"))

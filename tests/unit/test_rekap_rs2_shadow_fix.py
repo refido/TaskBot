@@ -5,7 +5,7 @@ attempts (F671)."""
 
 import builtins
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +39,7 @@ READER_FAILURES = {
     "session_lost",
     "shop_throttled",
 }
+DAY = date(2026, 12, 22)
 SECRET = "http://127.0.0.1:8123/merchant/app?token=synthetic-secret"
 
 
@@ -858,3 +859,151 @@ def test_skipped_comparison_records_empty_failure_details(tmp_path: Path) -> Non
         assert record["step_failure_class"] is None
         assert record["guard_failure_request"] is None
         assert record["ui_reads_failed_by_class"] == ZERO_CLASSES
+
+
+# --- F807: a read that failed in passing ---------------------------------------
+
+
+class _Tab(SimpleNamespace):
+    """A reader or operator tab with only what `restart` and the wait loop use."""
+
+    def __init__(self, context: Any = None, url: str = HTTPS_SHOP + DASHBOARD) -> None:
+        super().__init__(
+            main_frame=object(), context=context, url=url, closed=False, listeners=[]
+        )
+
+    def is_closed(self) -> bool:
+        return bool(self.closed)
+
+    def on(self, event: str, _: object) -> None:
+        self.listeners.append(event)
+
+    def close(self, *, run_before_unload: bool) -> None:
+        assert run_before_unload is False
+        self.closed = True
+
+
+def _tabbed_reader(monkeypatch: pytest.MonkeyPatch) -> tuple[BrowserReader, _Tab, _Tab]:
+    monkeypatch.setattr(rekap_reader, "is_login_page", lambda page: "login" in page.url)
+    fresh = _Tab(url="about:blank")
+    context = SimpleNamespace(new_page=lambda: fresh)
+    old = _Tab(context)
+    reader = BrowserReader(old, HTTPS_SHOP, Settings())  # type: ignore[arg-type]
+    reader.operator_page = _Tab(context)  # type: ignore[assignment]
+    return reader, old, fresh
+
+
+@pytest.mark.parametrize(
+    "failure", [None, "unexpected_route", "guarded_request_failed"]
+)
+def test_restart_opens_a_blank_guarded_tab_and_keeps_the_evidence(
+    monkeypatch, failure
+) -> None:
+    reader, old, fresh = _tabbed_reader(monkeypatch)
+    budget = reader.budget
+    waiting = FakeRoute(FakeRequest(API + REPORT_API))
+    reader.pending.append((Mock(), waiting))  # type: ignore[arg-type]
+    reader.failure, reader.on_recap = failure, True
+    assert reader.restart() is True
+    assert (reader.page, old.closed, fresh.closed) == (fresh, True, False)
+    assert fresh.listeners == ["framenavigated"]
+    assert waiting.calls == ["abort"] and not reader.pending
+    assert (reader.failure, reader.restarted_after) == (None, failure)
+    assert reader.on_recap is False and reader.budget is budget
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["redirect_blocked", "session_lost", "shop_throttled", "reader_tab_refused"],
+)
+def test_restart_never_overrules_the_shop(monkeypatch, failure) -> None:
+    reader, old, _ = _tabbed_reader(monkeypatch)
+    reader.failure = failure
+    assert reader.restart() is False
+    assert reader.page is old and reader.failure == failure and not old.closed
+
+
+@pytest.mark.parametrize("case", ["login", "finished", "no_time", "no_tab"])
+def test_restart_needs_a_live_session_time_and_its_own_tab(monkeypatch, case) -> None:
+    reader, old, _ = _tabbed_reader(monkeypatch)
+    if case == "login":
+        old.url = HTTPS_SHOP + "/merchant/auth/login"
+    elif case == "finished":
+        reader.blocked = True
+    elif case == "no_time":
+        reader.budget.deadline = 0.0
+    else:
+        reader.operator_page = reader.page
+    assert reader.restart() is False
+    assert reader.page is old and not old.closed
+
+
+@pytest.mark.parametrize(
+    ("in_flight", "answered_at", "found"),
+    [
+        (False, 7.0, True),
+        (False, 9.0, False),
+        (True, 20.0, True),
+        (True, 30.0, False),
+    ],
+)
+def test_a_wait_counts_only_time_with_nothing_in_flight(
+    monkeypatch, in_flight, answered_at, found
+) -> None:
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(rekap_reader, "monotonic", lambda: clock.now)
+    reader = _reader()
+    key = ReadKey(REPORT_API, DAY, DAY, NUMBER)
+    if in_flight:
+        reader.sends, reader.send_started = 1, clock.now
+
+    def pump() -> None:
+        clock.now += 1.0
+        if clock.now >= 1000.0 + answered_at:
+            reader.seen.append((key, {"answer": 1}))
+
+    monkeypatch.setattr(reader, "_pump", pump)
+    if found:
+        assert reader._response(REPORT_API, DAY, NUMBER) == {"answer": 1}
+    else:
+        with pytest.raises(RekapError, match="expected_read_missing"):
+            reader._response(REPORT_API, DAY, NUMBER)
+
+
+def test_an_answer_that_arrives_with_the_deadline_is_used(monkeypatch) -> None:
+    """The reader's own fetch took the whole limit and did deliver the body."""
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(rekap_reader, "monotonic", lambda: clock.now)
+    reader = _reader()
+    key = ReadKey(REPORT_API, DAY, DAY, NUMBER)
+
+    def pump() -> None:
+        with reader._sending():
+            clock.now += 8.5
+            reader.seen.append((key, {"answer": 1}))
+
+    monkeypatch.setattr(reader, "_pump", pump)
+    assert reader._response(REPORT_API, DAY, NUMBER) == {"answer": 1}
+    assert reader.send_seconds == 8.5
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_a_long_wait_never_outlasts_the_read_budget(monkeypatch, in_flight) -> None:
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(rekap_reader, "monotonic", lambda: clock.now)
+    reader, page, _ = _tabbed_reader(monkeypatch)
+
+    def wait(milliseconds: float) -> None:
+        clock.now += milliseconds / 1000
+
+    page.wait_for_timeout = wait
+    reader.budget.deadline = clock.now + 12.0
+    if in_flight:
+        reader.sends, reader.send_started = 1, clock.now
+    with pytest.raises(RekapError) as caught:
+        reader._response(REPORT_API, DAY, NUMBER)
+    assert str(caught.value) == (
+        "time_budget_exhausted" if in_flight else "expected_read_missing"
+    )
+    assert clock.now <= 1012.0 + 0.001
+    assert reader.restart() is not in_flight

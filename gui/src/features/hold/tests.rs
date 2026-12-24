@@ -360,6 +360,7 @@ fn the_route_answer_decides_and_a_transient_failure_learns_nothing() {
             code: "not_found".into(),
             message: String::new(),
             items: vec![],
+            retry_after: None,
         },
     };
     assert!(matches!(reading(Err(missing)), Some(Reading::Off)));
@@ -369,6 +370,7 @@ fn the_route_answer_decides_and_a_transient_failure_learns_nothing() {
             code: "x".into(),
             message: String::new(),
             items: vec![],
+            retry_after: None,
         },
     };
     for error in [

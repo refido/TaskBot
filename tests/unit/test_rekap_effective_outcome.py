@@ -307,7 +307,7 @@ def test_vocabulary_is_a_copy_of_p1s_settlement_engine():
     assert projection.FINAL_VERDICTS == frozenset({"sold", "not_sold"})
     assert projection.HOLD_VERDICTS == frozenset({"unverified_hold", "audit_hold"})
     assert projection.RULE_VERSION_SEPARATOR == "/"
-    assert len(projection.REASON_CODES) == 30
+    assert len(projection.REASON_CODES) == 31
     assert {
         "exact_detail_match",
         "day_unsafe",

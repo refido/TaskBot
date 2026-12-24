@@ -11,7 +11,16 @@ import psycopg2
 import pytest
 
 import api_worker
-from src.controllers import dedupe_execution, run_execution, worker_ownership
+from src.controllers import (
+    dedupe_execution,
+    maintenance_jobs,
+    recovery_lane,
+    rekap_capture_job,
+    run_execution,
+    session_export_job,
+    shop_login_jobs,
+    worker_ownership,
+)
 from src.database.app_store import dedupe_store, maintenance_lock
 from src.database.app_store.connection import AppDatabase
 from src.database.operator_quota_store.operator_targets import DatabaseConfig
@@ -34,13 +43,24 @@ class StopSupervisor(BaseException):
 
 @pytest.fixture(autouse=True)
 def held_gate(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These fakes have no PostgreSQL session; test_worker_ownership covers the gate."""
+    """These fakes have no PostgreSQL session.
+
+    test_worker_ownership covers the gate, test_recovery_lane_postgres the recovery lane,
+    test_maintenance_worker_postgres the shared maintenance queue,
+    test_session_export_worker_postgres and test_rekap_capture_worker_postgres the shop
+    logins and the purge of their files.
+    """
 
     def supervisor_database(database: SimpleNamespace) -> SimpleNamespace:
         gate = SimpleNamespace(ensure=lambda: False)
         return SimpleNamespace(transaction=database.transaction, gate=gate)
 
     monkeypatch.setattr(worker_ownership, "supervisor_database", supervisor_database)
+    monkeypatch.setattr(recovery_lane, "stopped_operators", lambda _: [])
+    monkeypatch.setattr(maintenance_jobs.MaintenanceTurn, "take", lambda _: False)
+    monkeypatch.setattr(shop_login_jobs.ShopLogins, "end_left_behind", lambda _: [])
+    monkeypatch.setattr(session_export_job, "purging", nullcontext)
+    monkeypatch.setattr(rekap_capture_job, "purging", nullcontext)
 
 
 @pytest.mark.parametrize(

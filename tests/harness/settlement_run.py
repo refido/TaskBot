@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
+import pytest
+from pydantic import GetCoreSchemaHandler
+from pydantic_core import CoreSchema
 from rekap_fixture import (
     CUSTOMER_NAME,
     DETAIL,
@@ -22,10 +25,16 @@ from rekap_fixture import (
     RekapLedger,
 )
 
+from src.business_workflow.operator_run import rekap_settlement
 from src.business_workflow.operator_run.rekap_history import log_pre_click
 from src.business_workflow.operator_run.rekap_matching import RekapRow, report
+from src.controllers import rekap_correction
+from src.database.operator_quota_store import operator_store
+from src.database.quota_delivery import manual_correction
 
 OPERATOR = "operator_01"
+# The modules whose clock decides an outcome in the tests that use `fix_clock`.
+CLOCKED = (manual_correction, operator_store, rekap_correction, rekap_settlement)
 
 
 class LedgerReader:
@@ -142,7 +151,34 @@ def write_run(run: Run) -> Run:
     return run
 
 
+# Noon, so that no attempt touches midnight. The month is over on purpose: a product clock
+# that `fix_clock` misses still reads the real month, and the settlement refuses the sale.
+NOW = datetime(2026, 11, 18, 12, 0, tzinfo=WIB)
+
+
+class FixedClock(datetime):
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]  # the fixture hands out plain datetimes
+        return NOW.astimezone(tz) if tz else NOW.astimezone().replace(tzinfo=None)
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, _source: object, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        # FastAPI reads the annotations of a patched module as this class.
+        return handler(datetime)
+
+
+def fix_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the clocks that decide a settlement or an owner's correction at `NOW`.
+
+    With the real clock, a run made in the first minutes of a day began on the day before
+    and its attempts lay on both sides of midnight, which settlement holds for review.
+    """
+    for module in CLOCKED:
+        monkeypatch.setattr(module, "datetime", FixedClock)
+
+
 def recent_start() -> datetime:
-    """A start a few minutes ago that stays inside one WIB day and month."""
-    now = datetime.now(WIB).replace(microsecond=0)
-    return now - timedelta(minutes=4)
+    """A start a few minutes before `NOW`, inside its WIB day and month."""
+    return NOW - timedelta(minutes=4)

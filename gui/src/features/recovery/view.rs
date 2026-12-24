@@ -93,6 +93,9 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
                                 _ => crate::status::Tone::Neutral,
                             };
                             crate::status::dot(ui, tone, operator.journal_state.label());
+                            if operator.journal_state.needs_check() {
+                                ui.label("TaskBot writes nothing to this journal, and this operator's next run may wait. Keep the file: it can hold the only record of a sale. The steps are in the API guide under \"A journal that TaskBot cannot verify\".");
+                            }
                             let events = operator.events.iter().filter(|event| {
                                 state
                                     .focus
@@ -225,6 +228,9 @@ fn time(ui: &mut Ui, label: &str, instant: Option<DateTime<Utc>>) {
 
 fn event_summary(ui: &mut Ui, event: &Event) {
     crate::theme::strong(ui, event.state.label());
+    if let Some(reason) = event.hold_text() {
+        ui.label(reason);
+    }
     ui.columns(if ui.available_width() >= 600. { 2 } else { 1 }, |cols| {
         let last = cols.len() - 1;
         let ui = &mut cols[0];
@@ -286,16 +292,24 @@ fn recovery_controls(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
     let enabled = state.detail.as_ref().is_some_and(|d| d.actions_enabled);
     if !enabled {
         ui.label("Actions require event details and TASKBOT_API_RECOVERY_ACTIONS=1 on the API and worker.");
+    } else if state.detail.as_ref().is_some_and(|d| {
+        d.operator_has_active_run.value() == Some(&true) && !d.event.finishes_itself()
+    }) {
+        ui.label("This operator is selling now. Decide after its run. The other operators can keep selling.");
     } else if !state.can_decide() {
-        ui.label("Wait for recovery to finish and refresh when the operator is idle.");
+        ui.label("Wait for recovery to finish, then refresh.");
     }
     if let Some(decision) = state.review {
         match decision {
             Decision::Sale(at) => {
                 ui.label(format!("Record a verified sale at {}?", wib(at)));
+                ui.label(
+                    "A queued run of this operator starts by itself after its last open sale.",
+                );
             }
             Decision::NoSale => {
-                ui.label("Record no sale? This clears the hold and may allow this customer to queue again.");
+                ui.label("Record no sale? A queued run of this operator can then start at once and sell to this customer again.");
+                ui.label("Continue only if Rekap Penjualan shows no sale for this attempt.");
             }
             Decision::Drain(_) => {
                 ui.label("Deliver all recorded outcomes for this operator? Open attempts will stay open.");

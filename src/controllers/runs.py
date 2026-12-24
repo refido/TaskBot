@@ -209,7 +209,13 @@ def create_run_all(
     outside_sales: Mapping[str, dict[str, int | bool]],
     customer_numbers: Mapping[str, str],
     operator_ids: Sequence[str] | None,
+    batch_ids: Mapping[str, uuid.UUID] | None = None,
 ) -> RunAllResult:
+    """Queue one run per operator in one transaction, so the worker can claim them together.
+
+    `batch_ids` names one open batch per operator. It works with the database switch on or
+    off, like a single batch run, and never falls back to another batch.
+    """
     # The prefix is discoverable without today's operator list. Its newline cannot
     # occur in a client HTTP header, reserving the namespace for internal keys.
     prefix = (
@@ -247,19 +253,30 @@ def create_run_all(
                     _check_replay(digest, stored_digest)
             return RunAllResult(previous_mode, runs, [], created=False)
 
-        mode: RunMode = "database_queue" if settings.database_queue_enabled else "input"
+        mode: RunMode = (
+            "database_queue"
+            if settings.database_queue_enabled and batch_ids is None
+            else "input"
+        )
         disallowed = (
             {"area", "first_processing_day", "outside_sales"}
             if mode == "input"
             else {"customer_numbers"}
             | ({"outside_sales"} if area != "outside" else set())
         )
+        shown_mode: str = mode
+        if batch_ids is not None:
+            # The map already names the operators, each with its only allowed source.
+            shown_mode = "batch"
+            disallowed |= {"customer_numbers", "operator_ids"}
         invalid_fields = sorted(disallowed.intersection(normalized_request))
         if invalid_fields:
             raise ConflictError(
-                f"Fields {', '.join(invalid_fields)} are unavailable in {mode} mode.",
+                f"Fields {', '.join(invalid_fields)} are unavailable in {shown_mode} mode.",
                 code="field_not_allowed_in_mode",
-                items=[{"field": field, "reason": mode} for field in invalid_fields],
+                items=[
+                    {"field": field, "reason": shown_mode} for field in invalid_fields
+                ],
             )
         if customer_numbers:
             batch_store.lock_intake(cursor)
@@ -273,7 +290,8 @@ def create_run_all(
             max_items=max_items,
             outside_sales=outside_sales,
             customer_numbers=customer_numbers,
-            operator_ids=operator_ids,
+            operator_ids=operator_ids if batch_ids is None else list(batch_ids),
+            batch_ids=batch_ids or {},
         )
 
 
@@ -289,6 +307,7 @@ def _queue_run_all(
     outside_sales: Mapping[str, dict[str, int | bool]],
     customer_numbers: Mapping[str, str],
     operator_ids: Sequence[str] | None,
+    batch_ids: Mapping[str, uuid.UUID],
 ) -> RunAllResult:
     operators = sorted(
         operator_registry.list_operators(cursor), key=lambda item: item.operator_id
@@ -316,7 +335,10 @@ def _queue_run_all(
         )
         batch_id = None
         if reason is None and mode == "input" and operator is not None:
-            if operator_id in customer_numbers:
+            if operator_id in batch_ids:
+                batch_id = batch_ids[operator_id]
+                reason = _batch_problem(cursor, batch_id, operator_id)
+            elif operator_id in customer_numbers:
                 batch = create_batch_in_transaction(
                     cursor,
                     operator,
@@ -401,22 +423,32 @@ def _open_batch(
     return batches[0].batch_id, None
 
 
+_BATCH_PROBLEMS = {
+    "batch_not_found": "This operator has no batch with this ID.",
+    "batch_finished": "The batch has nothing left to process.",
+    "batch_in_use": "A queued or running run already uses this batch.",
+}
+
+
+def _batch_problem(cursor: Cursor, batch_id: uuid.UUID, operator_id: str) -> str | None:
+    """Lock the batch and say why this operator cannot run it, or None."""
+    batch = batch_store.get_batch(cursor, batch_id, for_update=True)
+    if batch is None or batch.operator_id != operator_id:
+        return "batch_not_found"
+    if batch.status != "open" or batch.pending_count == 0:
+        return "batch_finished"
+    if batch_store.has_active_run(cursor, batch_id):
+        return "batch_in_use"
+    return None
+
+
 def _check_batch(cursor: Cursor, batch_id: uuid.UUID | None, operator_id: str) -> None:
     if batch_id is None:
         raise ConflictError("A batch run needs batch_id.", code="batch_required")
-    batch = batch_store.get_batch(cursor, batch_id, for_update=True)
-    if batch is None or batch.operator_id != operator_id:
-        raise NotFoundError(
-            "This operator has no batch with this ID.", code="batch_not_found"
-        )
-    if batch.status != "open" or batch.pending_count == 0:
-        raise ConflictError(
-            "The batch has nothing left to process.", code="batch_finished"
-        )
-    if batch_store.has_active_run(cursor, batch_id):
-        raise ConflictError(
-            "A queued or running run already uses this batch.", code="batch_in_use"
-        )
+    problem = _batch_problem(cursor, batch_id, operator_id)
+    if problem is not None:
+        error = NotFoundError if problem == "batch_not_found" else ConflictError
+        raise error(_BATCH_PROBLEMS[problem], code=problem)
 
 
 def get_run(context: ControllerContext, run_id: uuid.UUID) -> RunRecord:

@@ -61,6 +61,66 @@ def install_schema(cluster: Path, name: str, admin_password: str, login: str) ->
             cur.execute("SELECT taskbot_app.grant_access(%s, %s)", (login, MAINTENANCE))
 
 
+def migrate(
+    cluster: Path, name: str, admin_password: str, login: str, file: str, grant: str
+) -> None:
+    """One later migration, then its own grant for the API login and the writer."""
+    if not API_ROLE.fullmatch(login):
+        raise RuntimeError("Unexpected API grant target")
+    script = PROJECT / "db_query" / "migrations" / file
+    with closing(connect(cluster, database_name(name), admin_password)) as conn:
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            cur.execute(script.read_text(encoding="utf-8"))
+            cur.execute(
+                sql.SQL("SELECT taskbot_app.{}(%s, %s)").format(sql.Identifier(grant)),  # type: ignore[no-untyped-call]  # psycopg2
+                (login, MAINTENANCE),
+            )
+
+
+def install_month_rule(
+    cluster: Path,
+    name: str,
+    admin_password: str,
+    login: str,
+    reader: str,
+    customer: str,
+) -> None:
+    """Migration 010 and its grants, and three full months at the limit for one customer."""
+    if not (API_ROLE.fullmatch(login) and PREVIEW_ROLE.fullmatch(reader)):
+        raise RuntimeError("Unexpected month history grant target")
+    script = PROJECT / "db_query" / "migrations" / "010-customer-month-history.sql"
+    with closing(connect(cluster, database_name(name), admin_password)) as conn:
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            cur.execute(script.read_text(encoding="utf-8"))
+            cur.execute(
+                "SELECT public.taskbot_grant_month_history(%s, %s, %s)",
+                (reader, login, MAINTENANCE),
+            )
+            cur.execute(
+                # Before the worker's fixed clock and three full months before any run.
+                "UPDATE public.taskbot_month_recording "
+                "SET started_at = '2026-08-01 00:00+07'"
+            )
+            cur.execute(
+                """
+                INSERT INTO public.taskbot_customer_months
+                    (customer_number, month_start, operator_table, limit_reached)
+                SELECT %s, DATE_TRUNC('month', now() AT TIME ZONE 'Asia/Jakarta')
+                           - make_interval(months => back), 'OPERATOR_1', true
+                FROM generate_series(1, 3) AS back
+                """,
+                (customer,),
+            )
+            # The archived seed has a November sale, which would end the streak.
+            cur.execute(
+                'UPDATE public."OPERATOR_1" SET "LAST_TRANSACTION_TIME" = NULL, '
+                '"PREVIOUS_TRANSACTION_TIME" = NULL WHERE "NIK" = %s',
+                (customer,),
+            )
+
+
 def grant_preview(
     cluster: Path,
     name: str,

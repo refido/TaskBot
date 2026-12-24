@@ -33,6 +33,12 @@ from src.database.quota_delivery.quota_journal import (
     _journal_folder,
     read_event_state,
 )
+from src.database.quota_delivery.recovery_reader import (
+    JournalLocation,
+    JournalSnapshot,
+    read_own_journal,
+)
+from src.database.quota_delivery.rekap_settlement_store import STORE_FILE
 from src.database.quota_delivery.report_syncer import (
     DatabaseReportSyncer,
     ReviewBatchSettlementError,
@@ -489,6 +495,38 @@ def opens_unchanged(manager: OperatorDatabaseManager, operator_id: str) -> bool:
         and "one_active_checkpoint" in indexes
         and "one_open_item" not in indexes
     )
+
+
+def verified_journal(
+    manager: OperatorDatabaseManager, operator_id: str
+) -> JournalSnapshot:
+    """What `read_own_journal` finds where `open_recovery_journal` would write."""
+    host, port, database, table, operator = journal_destination(manager, operator_id)
+    location = JournalLocation(
+        report_syncer.recovery_directory(), str(host), int(str(port)), str(database)
+    )
+    return read_own_journal(location, str(operator), str(table))
+
+
+def undo_cut_write(manager: OperatorDatabaseManager, operator_id: str) -> None:
+    """Undo a write that a crash cut short, under the writer lease. Migrates nothing.
+
+    SQLite does it when a writer reads the file. Only for a journal that
+    `read_own_journal` has verified.
+    """
+    try:
+        journal = QuotaJournal(
+            report_syncer.recovery_directory(),
+            journal_destination(manager, operator_id),
+            operator_id,
+        )
+    except RuntimeError as exc:
+        raise JournalUnavailable(operator_id) from exc
+    with closing(journal):
+        decisions = journal.folder / STORE_FILE
+        if decisions.exists():
+            with closing(sqlite3.connect(decisions)) as db:
+                db.execute("SELECT 1 FROM sqlite_master").fetchone()
 
 
 def require_open_payload(

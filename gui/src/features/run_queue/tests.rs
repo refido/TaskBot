@@ -10,7 +10,7 @@ use crate::{
     fixture::{self, Scenario},
     model::{Page, RunStatus},
     read::Data,
-    run_queue::Action,
+    run_queue::{Action, Waiting},
     shell, transport, write_transport,
 };
 
@@ -75,6 +75,107 @@ impl Flow {
                 result,
             },
             &clock,
+        );
+    }
+}
+
+#[test]
+fn a_sale_that_rekap_already_settled_does_not_wait_for_the_owner() {
+    let event = |state: &str, hold_reason: Option<&str>| {
+        serde_json::from_value(serde_json::json!({
+            "event_id": "00000000-0000-0000-0000-000000000111",
+            "state": state,
+            "attempt_started_at": null,
+            "attempt_finished_at": null,
+            "run_reference": null,
+            "last_four_digits": "0001",
+            "name": {"available": false, "value": null},
+            "customer_type": {"available": false, "value": null},
+            "hold_reason": hold_reason,
+        }))
+        .unwrap()
+    };
+    let events = [
+        event("needs_receipt_check", None),
+        event("needs_receipt_check", Some("search_ambiguous")),
+        event("needs_receipt_check", Some("decision_recorded")),
+        event("confirmed", None),
+    ];
+    assert_eq!(
+        super::transport::waits_for(&events),
+        Waiting {
+            undecided: 2,
+            known: 2
+        }
+    );
+}
+
+#[tokio::test]
+async fn review_names_the_operator_that_waits_and_opens_its_recovery() {
+    let mut flow = Flow::open(Scenario::RunQueue).await;
+    flow.act(Action::Review).await;
+    let review = flow.controller.model.run_queue.review.as_ref().unwrap();
+    assert_eq!(
+        review.preview.waiting,
+        [(
+            "operator_01".to_owned(),
+            Waiting {
+                undecided: 1,
+                known: 2
+            }
+        )]
+        .into()
+    );
+    let clock = flow.clock();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1100., 1200.))
+        .build_state(
+            move |ctx, controller: &mut Controller| {
+                for intent in shell::render(ctx, &controller.model, &mut controller.drafts, None) {
+                    controller.dispatch(intent, &clock);
+                }
+            },
+            flow.controller,
+        );
+    harness.get_by_label("Waits for your decision on 1 sale");
+    harness.get_by_label("This run stays queued until you settle them in Recovery. The other operators start without it.");
+    harness
+        .get_by_label("Open Recovery for operator_01")
+        .click();
+    harness.run();
+    let controller = harness.state_mut();
+    assert!(controller.model.run_queue.review.is_none());
+    assert!(controller.model.page == Page::Recovery);
+    assert_eq!(
+        controller
+            .model
+            .recovery
+            .focus
+            .as_ref()
+            .unwrap()
+            .operator_id,
+        "operator_01"
+    );
+    assert!(controller.take_write().is_none());
+}
+
+#[test]
+fn an_operator_with_a_journal_that_cannot_be_verified_needs_attention() {
+    for (state, expected) in [
+        ("empty", false),
+        ("busy", false),
+        ("outstanding", true),
+        ("unreadable", true),
+        ("identity_mismatch", true),
+    ] {
+        let operator = serde_json::from_value(serde_json::json!({
+            "operator_id": "operator_01", "journal_state": state, "events": []
+        }))
+        .unwrap();
+        assert_eq!(
+            super::transport::needs_attention(&operator),
+            expected,
+            "{state}"
         );
     }
 }
@@ -356,12 +457,15 @@ async fn batch_shortcut_prepares_only_the_reviewed_operator_and_never_submits() 
     flow.controller.complete_write(result, &flow.clock());
     let draft = &flow.controller.drafts.queue;
     assert!(draft.single && draft.batch_source);
-    assert_eq!(draft.batch_id, Some(id));
-    assert_eq!(draft.selected, [operator].into());
+    assert_eq!(draft.batches, [(operator.clone(), id)].into());
+    assert_eq!(draft.selected, [operator.clone()].into());
     assert!(flow.controller.take_write().is_none());
     flow.act(Action::Review).await;
     let queue = &flow.controller.model.run_queue;
-    assert_eq!(queue.review.as_ref().unwrap().request.batch, Some(id));
+    assert_eq!(
+        queue.review.as_ref().unwrap().request.batches,
+        [(operator, id)].into()
+    );
     assert!(queue.result.is_none() && !queue.pending_submission);
 }
 
@@ -384,7 +488,7 @@ async fn batch_for_one_operator_and_cancel_claim_race() {
             .find(|batch| batch.pending_count > 0)
             .unwrap();
         draft.selected = [open.operator_id.clone()].into();
-        draft.batch_id = Some(open.batch_id);
+        draft.batches = [(open.operator_id.clone(), open.batch_id)].into();
         flow.act(Action::Review).await;
         flow.act(Action::Confirm).await;
         let result = flow.controller.model.run_queue.result.as_ref().unwrap();
@@ -535,7 +639,260 @@ async fn batch_list_shortcut_opens_review_without_submitting() {
     let job = flow.controller.take_write().unwrap();
     let result = write_transport::perform(&flow.api, job).await;
     flow.controller.complete_write(result, &flow.clock());
-    assert_eq!(flow.controller.drafts.queue.batch_id, Some(id));
+    let draft = &flow.controller.drafts.queue;
+    assert!(draft.single && draft.batches.values().eq([&id]));
     assert!(flow.controller.take_write().is_none());
     assert!(!flow.controller.model.run_queue.pending_submission);
+}
+
+/// Draw the screen, let the test act on it, and hand the controller back to the flow.
+fn on_screen(flow: &mut Flow, act: impl FnOnce(&mut Harness<'_, Controller>)) {
+    let clock = Duration::from_secs(flow.seconds);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1240., 1000.))
+        .build_state(
+            move |ctx, controller: &mut Controller| {
+                for intent in shell::render(ctx, &controller.model, &mut controller.drafts, None) {
+                    controller.dispatch(
+                        intent,
+                        &Clock {
+                            elapsed: clock,
+                            utc: Utc::now(),
+                        },
+                    );
+                }
+            },
+            std::mem::take(&mut flow.controller),
+        );
+    act(&mut harness);
+    flow.controller = std::mem::take(harness.state_mut());
+}
+
+async fn add_batch(flow: &Flow, operator: &str) -> uuid::Uuid {
+    let submission = crate::controller::write_policy::BatchSubmission::confirm(
+        operator.into(),
+        "9999000000000001".to_owned().into(),
+    );
+    let (batch, _, _) = flow
+        .api
+        .create_batch(fixture::TOKEN, &submission)
+        .await
+        .ok()
+        .unwrap();
+    batch.batch_id
+}
+
+/// The runnable batches the Batches page shows, by operator, with that page open.
+async fn batches_page(flow: &mut Flow) -> Vec<(String, uuid::Uuid)> {
+    flow.send(Intent::Navigate(Page::Batches));
+    flow.refresh().await;
+    let Some(Data::Batches(rows)) = &flow.controller.model.read else {
+        panic!()
+    };
+    rows.iter()
+        .filter(|row| row.runnable())
+        .map(|row| (row.operator.clone(), row.id))
+        .collect()
+}
+
+async fn finish_write(flow: &mut Flow) {
+    let job = flow.controller.take_write().unwrap();
+    let result = write_transport::perform(&flow.api, job).await;
+    flow.controller.complete_write(result, &flow.clock());
+}
+
+fn sent(flow: &Flow) -> serde_json::Value {
+    let review = flow.controller.model.run_queue.review.as_ref().unwrap();
+    serde_json::from_slice(&review.request.body).unwrap()
+}
+
+#[tokio::test]
+async fn ticked_batches_of_two_operators_start_as_one_reviewed_request() {
+    let mut flow = Flow::open(Scenario::RunQueue).await;
+    let extra = add_batch(&flow, "operator_01").await;
+    let rows = batches_page(&mut flow).await;
+    let of = |operator: &str, except: uuid::Uuid| {
+        rows.iter()
+            .find(|(id, batch)| id == operator && *batch != except)
+            .unwrap()
+            .1
+    };
+    let (first, second) = (of("operator_01", extra), of("operator_02", extra));
+    let tick = |id: uuid::Uuid, operator: &str| format!("Tick batch {id} of {operator}");
+    on_screen(&mut flow, |h| {
+        assert!(h.query_by_label("Run ticked batches…").is_none());
+        for (id, operator) in [(first, "operator_01"), (second, "operator_02")] {
+            h.get_by_label(&tick(id, operator)).click();
+            h.run();
+        }
+        // The other batch of operator_01 cannot join or replace the ticked one.
+        h.get_by_label(&tick(extra, "operator_01")).click();
+        h.run();
+        assert_eq!(
+            h.state().drafts.batch_picks,
+            [
+                ("operator_01".to_owned(), first),
+                ("operator_02".into(), second)
+            ]
+            .into()
+        );
+        h.get_by_label("Ticked batches (2)");
+        h.get_by_label("Run ticked batches…").click();
+        h.run_steps(2);
+    });
+    assert!(flow.controller.model.page == Page::Runs);
+    assert!(flow.controller.drafts.batch_picks.is_empty());
+    finish_write(&mut flow).await;
+    assert!(!flow.controller.drafts.queue.single);
+    flow.controller.drafts.queue.cap = "5".into();
+    on_screen(&mut flow, |h| {
+        h.get_by_label("Batch of operator_01");
+        h.get_by_label("Batch of operator_02");
+        h.get_by_label("Review live run").click();
+        h.run_steps(2);
+    });
+    assert!(!flow.controller.model.run_queue.pending_submission);
+    finish_write(&mut flow).await;
+    let expected = serde_json::json!({
+        "batch_ids": {"operator_01": first, "operator_02": second},
+        "max_items": 5,
+    });
+    assert_eq!(sent(&flow), expected);
+    on_screen(&mut flow, |h| {
+        h.get_by_label("Operators (2)");
+        h.get_by_label(&first.to_string());
+        h.get_by_label(&second.to_string());
+        h.get_by_label("At the same time");
+    });
+    let count = flow.api.runs(fixture::TOKEN, None, 100).await.ok().unwrap();
+    flow.act(Action::Confirm).await;
+    let result = flow.controller.model.run_queue.result.as_ref().unwrap();
+    assert!(matches!(result.mode, crate::run_queue::Mode::Batch));
+    let ids: Vec<_> = result.runs.iter().map(|(id, _, _)| *id).collect();
+    let runs = flow.api.runs(fixture::TOKEN, None, 100).await.ok().unwrap();
+    assert_eq!(runs.len(), count.len() + 2);
+    let mut queued: Vec<_> = runs
+        .iter()
+        .filter(|run| ids.contains(&run.run_id))
+        .map(|run| (run.operator_id.as_str(), run.batch_id, run.max_items))
+        .collect();
+    queued.sort();
+    assert_eq!(
+        queued,
+        [
+            ("operator_01", Some(first), Some(5)),
+            ("operator_02", Some(second), Some(5))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_named_batch_that_changes_before_the_start_queues_nothing() {
+    let mut flow = Flow::open(Scenario::RunQueue).await;
+    let rows = batches_page(&mut flow).await;
+    let picks: std::collections::BTreeMap<_, _> = rows.into_iter().take(2).collect();
+    assert_eq!(picks.len(), 2);
+    let before = flow.api.runs(fixture::TOKEN, None, 100).await.ok().unwrap();
+    flow.controller.drafts.batch_picks = picks.clone();
+    flow.send(Intent::PrepareBatches);
+    finish_write(&mut flow).await;
+    flow.act(Action::Review).await;
+    let (operator, gone) = picks.iter().next_back().unwrap();
+    assert!(flow.api.delete_batch(fixture::TOKEN, *gone).await.is_ok());
+    flow.act(Action::Confirm).await;
+    let queue = &flow.controller.model.run_queue;
+    assert!(queue.result.is_none() && queue.retry.is_none());
+    assert!(
+        queue
+            .notice
+            .as_ref()
+            .unwrap()
+            .contains("open_batch_changed")
+    );
+    // Preparing them again names the operator and opens no form.
+    batches_page(&mut flow).await;
+    flow.controller.drafts.batch_picks = picks.clone();
+    flow.send(Intent::PrepareBatches);
+    finish_write(&mut flow).await;
+    let queue = &flow.controller.model.run_queue;
+    assert!(queue.setup.is_none());
+    let notice = queue.notice.as_ref().unwrap();
+    assert!(notice.contains(&format!("unavailable for {operator}.")));
+    let after = flow.api.runs(fixture::TOKEN, None, 100).await.ok().unwrap();
+    assert_eq!(after.len(), before.len());
+}
+
+#[tokio::test]
+async fn the_form_takes_only_a_batch_of_the_operator_itself() {
+    let mut flow = Flow::open(Scenario::RunQueue).await;
+    // Seven operators are selected. Only the four with a batch to run stay.
+    on_screen(&mut flow, |h| {
+        h.get_by_label("Batch").click();
+        h.run();
+    });
+    let draft = &flow.controller.drafts.queue;
+    assert!(draft.batch_source && !draft.single);
+    assert_eq!(draft.selected.len(), 4);
+    assert!(draft.batches.is_empty());
+    let setup = flow.controller.model.run_queue.setup.as_ref().unwrap();
+    let batch = |operator: &str| setup.runnable(operator).next().unwrap().batch_id;
+    let (first, second) = (batch("operator_01"), batch("operator_02"));
+    let form = |batches: &[(&str, uuid::Uuid)]| {
+        let mut draft = crate::run_queue::Draft::for_batches(
+            batches
+                .iter()
+                .map(|(operator, id)| ((*operator).into(), *id))
+                .collect(),
+        );
+        draft.selected = ["operator_01".into(), "operator_02".into()].into();
+        draft.single = false;
+        draft
+    };
+    // One missing, swapped, and one batch for both.
+    for batches in [
+        vec![("operator_01", first)],
+        vec![("operator_01", second), ("operator_02", first)],
+        vec![("operator_01", first), ("operator_02", first)],
+    ] {
+        assert!(setup.request(&form(&batches)).is_err());
+    }
+    let mut draft = form(&[("operator_01", first), ("operator_02", second)]);
+    // Letting the API pick operators has no meaning with named batches.
+    draft.server_all = true;
+    let request = setup.request(&draft).ok().unwrap();
+    assert!(request.operator.is_none());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&request.body).unwrap(),
+        serde_json::json!({"batch_ids": {"operator_01": first, "operator_02": second}})
+    );
+}
+
+#[tokio::test]
+async fn ticks_do_not_outlive_the_page_the_lock_or_the_batch() {
+    let mut flow = Flow::open(Scenario::RunQueue).await;
+    let pick = batches_page(&mut flow).await.remove(0);
+    let ticked = |flow: &mut Flow| {
+        flow.controller.drafts.batch_picks.extend([pick.clone()]);
+    };
+    ticked(&mut flow);
+    let Some(Data::Batches(rows)) = &mut flow.controller.model.read else {
+        panic!()
+    };
+    rows.iter_mut()
+        .find(|row| row.id == pick.1)
+        .unwrap()
+        .pending = 0;
+    on_screen(&mut flow, |h| {
+        h.run();
+    });
+    assert!(flow.controller.drafts.batch_picks.is_empty());
+    ticked(&mut flow);
+    flow.controller.model.stale = true;
+    flow.send(Intent::PrepareBatches);
+    assert!(flow.controller.take_write().is_none());
+    flow.send(Intent::Navigate(Page::Operators));
+    assert!(flow.controller.drafts.batch_picks.is_empty());
+    ticked(&mut flow);
+    flow.send(Intent::Lock);
+    assert!(flow.controller.drafts.batch_picks.is_empty());
 }

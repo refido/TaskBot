@@ -265,6 +265,27 @@ fn setting_label(field: &str) -> &'static str {
     }
 }
 
+/// The settings, the active operators, and the selected one when it is still active, else
+/// the first.
+pub(crate) async fn active_operators(
+    api: &Api,
+    token: &str,
+    selected: Option<&str>,
+) -> Result<(wire::Settings, Vec<read::Operator>, Option<String>), Error> {
+    let ((settings, _), operators) = tokio::try_join!(api.settings(token), api.operators(token))?;
+    let operators: Vec<_> = operators
+        .into_iter()
+        .filter(|row| row.active && valid_operator_id(&row.operator_id))
+        .map(operator)
+        .collect();
+    let chosen = operators
+        .iter()
+        .find(|row| Some(row.id.as_str()) == selected)
+        .or(operators.first())
+        .map(|row| row.id.clone());
+    Ok((settings, operators, chosen))
+}
+
 pub(crate) fn operator(value: wire::Operator) -> read::Operator {
     read::Operator {
         id: value.operator_id,
@@ -321,7 +342,11 @@ fn run(value: wire::Run) -> read::Run {
             "hold_persistence_failed" => "Could not defer the hold",
             "unconfirmed_result" => "Sale result unconfirmed",
             "run_interrupted" => "Run interrupted",
-            "waiting_for_settlement" => "Waiting for operator settlement",
+            "waiting_for_settlement" => "Your decision in Recovery",
+            "waiting_for_delivery" => "TaskBot to record known sales. You have nothing to do.",
+            "waiting_for_journal_check" => {
+                "Your check of its sale journal. TaskBot cannot verify the file, so it writes nothing to it."
+            }
             _ => "Stop cause unavailable",
         };
         Some(read::RunReview {
@@ -376,6 +401,15 @@ mod review_tests {
         .unwrap();
         for (cause, expected) in [
             ("dashboard_unusable", "Dashboard recovery failed"),
+            ("waiting_for_settlement", "Your decision in Recovery"),
+            (
+                "waiting_for_delivery",
+                "TaskBot to record known sales. You have nothing to do.",
+            ),
+            (
+                "waiting_for_journal_check",
+                "Your check of its sale journal. TaskBot cannot verify the file, so it writes nothing to it.",
+            ),
             ("future_cause", "Stop cause unavailable"),
         ] {
             let mut value = input.clone();

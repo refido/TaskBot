@@ -79,6 +79,9 @@ The [matrix](../../tests/contract/test_api_operation_matrix.py) writes
 `operation-matrix.json` under the test's temporary folder. The 39 rows
 below come from that file. All 78 checks passed.
 
+**Since 2026-12-23** the matrix covers all 59 operations, including the 18 behind a switch. See the
+[current matrix](2026-12-23-api-operation-matrix.md). The table below is the record of 20 December.
+
 | Operation | Success | Error | Error code |
 | --- | ---: | ---: | --- |
 | `GET /v1/health` | 200 | 503 | `database_unavailable` |

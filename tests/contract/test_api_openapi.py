@@ -54,6 +54,15 @@ def test_document_uses_the_project_error_shape_and_bearer_token() -> None:
                 )
 
 
+def test_named_batches_are_optional_but_never_null_or_empty() -> None:
+    components = _generated()["components"]
+    assert isinstance(components, dict)
+    schema = components["schemas"]["RunAllCreate"]
+    field = schema["properties"]["batch_ids"]
+    assert (field["type"], field["minProperties"]) == ("object", 1)
+    assert "anyOf" not in field and "batch_ids" not in schema.get("required", [])
+
+
 def test_examples_are_synthetic() -> None:
     text = json.dumps(_generated())
     numbers = set(re.findall(r"(?<![0-9])[0-9]{16}(?![0-9])", text))
@@ -99,6 +108,20 @@ def test_customer_view_parameters_and_response_models_are_documented() -> None:
     assert isinstance(components, dict)
     queue_schema = components["schemas"]["QueuePreviewOut"]
     assert {"eligible_count", "total_count"} <= set(queue_schema["required"])
+
+
+def test_a_customer_return_documents_its_guards_without_a_customer_number() -> None:
+    paths = _generated()["paths"]
+    assert isinstance(paths, dict)
+    base = "/v1/operators/{operator_id}/anomalies"
+    listing = paths[base]["get"]
+    assert set(listing["responses"]) == {"200", "401", "404", "422", "503"}
+    decision = paths[base + "/{review_id}/return"]["post"]
+    assert set(decision["responses"]) == {
+        *("200", "401", "404", "412", "422", "428", "503")
+    }
+    names = {p["name"] for p in listing["parameters"] + decision["parameters"]}
+    assert names == {"operator_id", "review_id", "If-Match", "limit", "offset"}
 
 
 def test_customer_search_documents_lookup_only_in_body() -> None:
@@ -169,6 +192,18 @@ def test_all_off_document_has_no_switched_routes() -> None:
         ("/v1/recovery/corrections/jobs", "get"),
         ("/v1/recovery/corrections/jobs/{job_id}", "get"),
         ("/v1/recovery/corrections/jobs/{job_id}/cancel", "post"),
+        ("/v1/database/init", "post"),
+        ("/v1/runs/{run_id}/sync-report", "post"),
+        ("/v1/maintenance/jobs/{job_id}", "get"),
+        ("/v1/maintenance/jobs/{job_id}/cancel", "post"),
+        ("/v1/owner-actions/challenges", "post"),
+        ("/v1/owner-actions/challenges/{challenge_id}/close", "post"),
+        ("/v1/operators/{operator_id}/session-exports", "post"),
+        ("/v1/session-exports/jobs/{job_id}", "get"),
+        ("/v1/session-exports", "get"),
+        ("/v1/session-exports/{export_name}", "delete"),
+        ("/v1/operators/{operator_id}/rekap-captures", "post"),
+        ("/v1/rekap-captures/jobs/{job_id}", "get"),
     }
     paths = all_off["paths"]
     assert not any(

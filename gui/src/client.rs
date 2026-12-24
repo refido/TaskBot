@@ -126,9 +126,13 @@ impl Api {
             return Ok(response);
         }
         let status = response.status();
+        let retry_after = read_header(&response, header::RETRY_AFTER)
+            .ok()
+            .and_then(|seconds| seconds.parse().ok())
+            .map(Duration::from_secs);
         // Only interpret schema-defined error metadata. Never format bodies in diagnostics.
         let envelope = response.json::<ErrorEnvelope>().await;
-        let body = match envelope {
+        let mut body = match envelope {
             Ok(envelope) => envelope.error,
             Err(error) if error.is_timeout() || error.is_body() => {
                 return Err(network_error(error));
@@ -137,8 +141,10 @@ impl Api {
                 code: String::new(),
                 message: String::new(),
                 items: vec![],
+                retry_after: None,
             },
         };
+        body.retry_after = retry_after;
         Err(Error::Http { status, body })
     }
 
@@ -212,22 +218,24 @@ impl Api {
             .map_err(network_error)
     }
 
-    /// A manual correction: the idempotency key and the preview fingerprint it confirms.
-    pub(crate) async fn correction_post<T: DeserializeOwned>(
+    /// A decision on something the owner reviewed: `fingerprint` names what was on the screen.
+    pub(crate) async fn reviewed_post<T: DeserializeOwned>(
         &self,
         token: &str,
         path: &[&str],
         body: impl Serialize,
-        key: Uuid,
+        key: Option<Uuid>,
         fingerprint: &str,
     ) -> Result<T, Error> {
-        let request = self
+        let mut request = self
             .http
             .post(self.url(path.iter().copied()))
             .bearer_auth(token)
             .json(&body)
-            .header("Idempotency-Key", key.to_string())
             .header(header::IF_MATCH, format!("\"{fingerprint}\""));
+        if let Some(key) = key {
+            request = request.header("Idempotency-Key", key.to_string());
+        }
         Self::checked(request)
             .await?
             .json()
@@ -541,6 +549,94 @@ impl Api {
         Ok((batch, location, created))
     }
 
+    /// Ask for database maintenance with a key, or cancel a request without one. The API
+    /// can read a whole report before it answers, so this has the long write timeout.
+    pub(crate) async fn maintenance_post(
+        &self,
+        token: &str,
+        path: &[&str],
+        key: Option<Uuid>,
+    ) -> Result<crate::maintenance::Job, Error> {
+        let key = key.map(|key| key.to_string());
+        let body = key
+            .as_ref()
+            .map(|_| serde_json::json!({"owner_confirmed": true}));
+        let header = key
+            .as_deref()
+            .map(|key| (header::HeaderName::from_static("idempotency-key"), key));
+        self.write(Method::POST, token, path, body.as_ref(), header)
+            .await?
+            .json()
+            .await
+            .map_err(network_error)
+    }
+
+    pub(crate) async fn maintenance_job(
+        &self,
+        token: &str,
+        id: Uuid,
+    ) -> Result<crate::maintenance::Job, Error> {
+        let id = id.to_string();
+        self.get(token, &["v1", "maintenance", "jobs", &id], &[])
+            .await
+    }
+
+    pub(crate) async fn owner_challenge(
+        &self,
+        token: &str,
+        work: crate::owner_action::Work,
+        operator: &str,
+        day: Option<chrono::NaiveDate>,
+    ) -> Result<crate::owner_action::Challenge, Error> {
+        let body = serde_json::json!({"action": work, "operator_id": operator, "day": day});
+        let path = &["v1", "owner-actions", "challenges"];
+        self.write(Method::POST, token, path, Some(&body), None)
+            .await?
+            .json()
+            .await
+            .map_err(network_error)
+    }
+
+    /// Close a challenge: which job did the request with this key start, if any?
+    pub(crate) async fn owner_close(
+        &self,
+        token: &str,
+        work: crate::owner_action::Work,
+        challenge: Uuid,
+        key: Uuid,
+    ) -> Result<Option<Uuid>, Error> {
+        let (body, key) = (serde_json::json!({"action": work}), key.to_string());
+        let id = challenge.to_string();
+        let path = &["v1", "owner-actions", "challenges", &id, "close"];
+        let named = (header::HeaderName::from_static("idempotency-key"), &*key);
+        self.write(Method::POST, token, path, Some(&body), Some(named))
+            .await?
+            .json::<crate::owner_action::Closed>()
+            .await
+            .map(|closed| closed.job_id)
+            .map_err(network_error)
+    }
+
+    /// Send an action that the owner confirmed. The API keeps the client's name in its audit.
+    pub(crate) async fn confirmed_post<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        path: &[&str],
+        key: Uuid,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
+        let request = self
+            .write_request(Method::POST, token, path)
+            .header("idempotency-key", key.to_string())
+            .header("x-taskbot-client", "gui")
+            .json(body);
+        Self::checked(request)
+            .await?
+            .json()
+            .await
+            .map_err(network_error)
+    }
+
     pub async fn batch(&self, token: &str, id: Uuid) -> Result<Batch, Error> {
         self.get(token, &["v1", "batches", &id.to_string()], &[])
             .await
@@ -561,16 +657,13 @@ impl Api {
     }
 
     pub async fn delete_batch(&self, token: &str, id: Uuid) -> Result<(), Error> {
-        no_content(
-            self.write::<()>(
-                Method::DELETE,
-                token,
-                &["v1", "batches", &id.to_string()],
-                None,
-                None,
-            )
-            .await?,
-        )
+        self.delete(token, &["v1", "batches", &id.to_string()])
+            .await
+    }
+
+    pub(crate) async fn delete(&self, token: &str, path: &[&str]) -> Result<(), Error> {
+        let answer = self.write::<()>(Method::DELETE, token, path, None, None);
+        no_content(answer.await?)
     }
 
     pub async fn queue_runs(
@@ -601,7 +694,7 @@ impl Api {
             Ok(ResultRows::single(run, input.mode, replayed))
         } else {
             let data = response.json().await.map_err(network_error)?;
-            Ok(ResultRows::all(data, replayed))
+            Ok(ResultRows::all(data, input.mode, replayed))
         }
     }
 

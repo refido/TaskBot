@@ -18,7 +18,8 @@ fn event(id: Uuid) -> serde_json::Value {
         "run_reference": first.then_some("20261203_010500_0001"),
         "last_four_digits": "0001",
         "name": evidence(json!(first.then_some("Synthetic customer"))),
-        "customer_type": evidence(json!(first.then_some("Household")))
+        "customer_type": evidence(json!(first.then_some("Household"))),
+        "hold_reason": first.then_some("detail_pagination_unverified")
     })
 }
 

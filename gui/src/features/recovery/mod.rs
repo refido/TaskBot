@@ -2,6 +2,8 @@
 mod correction_tests;
 pub(crate) mod correction_view;
 #[cfg(test)]
+mod real_api_tests;
+#[cfg(test)]
 mod tests;
 pub(crate) mod transport;
 pub(crate) mod view;
@@ -17,6 +19,9 @@ use crate::model::Problem;
 
 pub const POLL_INTERVAL: Duration = Duration::from_secs(30);
 pub const REVEAL_DURATION: Duration = Duration::from_secs(10);
+/// For `Reply::Gone`. The API does not say why, so neither does the page: a settled event and one
+/// whose journal is busy or unreadable look the same.
+pub const EVENT_GONE: &str = "TaskBot no longer lists this event as open. It may already have a decision, or its journal cannot be read now. Check the refreshed events before you decide again.";
 
 pub enum Action {
     Refresh,
@@ -91,6 +96,8 @@ pub enum Reply {
     /// 412: the evidence changed; the new preview.
     Stale(Box<Preview>),
     CorrectionJob(CorrectionJob),
+    /// 404 `recovery_event_not_found`: the API lists no open event with this ID.
+    Gone(Uuid),
     /// 409 or 422 with its code.
     Refused(String),
 }
@@ -132,6 +139,7 @@ impl State {
             && self.detail.as_ref().is_some_and(|d| {
                 d.actions_enabled
                     && Some(d.event.event_id) == self.selection
+                    && !d.event.finishes_itself()
                     && d.operator_has_active_run.value() == Some(&false)
             })
     }
@@ -195,6 +203,11 @@ pub enum JournalState {
 }
 
 impl JournalState {
+    /// TaskBot cannot verify the journal, so it neither records nor repairs anything there.
+    pub fn needs_check(self) -> bool {
+        matches!(self, Self::Unreadable | Self::IdentityMismatch)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Present => "Recovery directory available",
@@ -285,6 +298,41 @@ pub struct Event {
     pub last_four_digits: Option<String>,
     pub name: Evidence<String>,
     pub customer_type: Evidence<String>,
+    /// Why Rekap settlement left the sale open, when it looked at it.
+    #[serde(default)]
+    pub hold_reason: Option<String>,
+}
+
+impl Event {
+    /// Rekap already decided this sale, so the API refuses an answer.
+    pub fn finishes_itself(&self) -> bool {
+        self.hold_reason.as_deref() == Some("decision_recorded")
+    }
+
+    /// A sentence for the reasons that change what the owner does next.
+    pub fn hold_text(&self) -> Option<&'static str> {
+        Some(match self.hold_reason.as_deref()? {
+            "decision_recorded" => {
+                "Rekap already settled this sale. TaskBot records it without you."
+            }
+            "detail_pagination_unverified" => {
+                "Rekap shows more than one sale or page for this customer. TaskBot reads only a single sale, so check the whole list in Rekap Penjualan."
+            }
+            "search_ambiguous" | "count_rows_ambiguous" => {
+                "Rekap shows several sales that could be this one. Compare the times in Rekap Penjualan."
+            }
+            "count_exceeded" => {
+                "Rekap shows fewer sales than TaskBot tried for this customer. Compare the times in Rekap Penjualan."
+            }
+            "month_boundary_unsupported" => {
+                "The sale is from an earlier month. TaskBot does not record it by itself."
+            }
+            "negative_rule_unsatisfied" | "no_sale_switch_off" | "no_sale_rule_unset" => {
+                "Rekap showed no sale. TaskBot never decides that by itself, so check it again."
+            }
+            _ => "Rekap did not prove what happened. Check this sale in Rekap Penjualan.",
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -368,6 +416,8 @@ pub enum Step {
     Unsure,
     Waiting,
     Done,
+    /// The API no longer lists the event. Only a refresh or a new review goes on from here.
+    Gone,
 }
 
 pub struct Flow {
@@ -523,7 +573,9 @@ pub fn refusal_text(code: &str) -> &'static str {
         "report_row_ambiguous" => "Several report rows match this attempt. Leave it open.",
         "run_ambiguous" => "The run of this event cannot be verified. Leave it open.",
         "correction_in_progress" => "Another correction for this event is in progress.",
-        "journal_unavailable" => "The journal or its evidence is unreadable now. Refresh later.",
+        "journal_unavailable" => {
+            "TaskBot cannot use this operator's journal now, so nothing was changed. Refresh, check the journal's state on this page, then decide again."
+        }
         "prerequisites_missing" => "The database needs migration 009 before corrections.",
         "evidence_changed" => "The evidence changed since your review.",
         "checks_incomplete" => "Tick every check you did in Rekap Penjualan.",

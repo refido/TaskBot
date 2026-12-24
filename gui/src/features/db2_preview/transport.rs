@@ -1,10 +1,7 @@
 //! The five DB2 preview routes over the loopback API. Reads can take seconds, so each
 //! request gets its own 15-second timeout.
 
-use std::{
-    sync::{Arc, mpsc},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use chrono::NaiveDate;
 use reqwest::Method;
@@ -21,12 +18,13 @@ use crate::{
     client::{Api, Error},
     customer::transport::from_wire,
     model::Problem,
-    read_transport::operator,
+    read_transport::active_operators,
     transport::problem,
     wire::QueuePreviewRow,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(15);
+const NAME: &str = "taskbot-db2-preview";
 
 #[derive(Deserialize)]
 struct WirePage {
@@ -205,16 +203,9 @@ async fn page(
     params: &Params,
     offset: usize,
 ) -> Result<PageResult, Failure> {
-    let ((settings, _), operators) =
-        tokio::try_join!(api.settings(token), api.operators(token)).map_err(failure)?;
-    let operators: Vec<_> = operators
-        .into_iter()
-        .filter(|row| row.active && valid_operator_id(&row.operator_id))
-        .map(operator)
-        .collect();
-    let chosen = selected
-        .filter(|id| operators.iter().any(|row| &row.id == id))
-        .or_else(|| operators.first().map(|row| row.id.clone()));
+    let (settings, operators, chosen) = active_operators(api, token, selected.as_deref())
+        .await
+        .map_err(failure)?;
     let Some(id) = chosen.clone() else {
         return Ok(PageResult {
             operators,
@@ -299,15 +290,6 @@ fn full_number(nik: &str) -> bool {
     nik.len() == 16 && nik.bytes().all(|digit| digit.is_ascii_digit())
 }
 
-fn valid_operator_id(id: &str) -> bool {
-    let mut bytes = id.bytes();
-    id.len() <= 64
-        && bytes
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-}
-
 /// Whether the backend has the preview route, without reading anything: `limit=0` is
 /// refused before the handler runs (422), and a route that is off answers 404. Any other
 /// failure says nothing (`None`).
@@ -338,12 +320,7 @@ pub enum Done {
     Reply(Box<Response>),
 }
 
-/// One route check or one request on its own thread, outside the app's read poll. `session`
-/// lets the app drop an answer that belongs to an earlier unlock.
-pub struct Task {
-    session: u64,
-    reply: mpsc::Receiver<Done>,
-}
+pub type Task = crate::task::Task<Done>;
 
 impl Task {
     pub fn probe(
@@ -352,7 +329,7 @@ impl Task {
         session: u64,
         repaint: impl Fn() + Send + 'static,
     ) -> Self {
-        Self::spawn(session, repaint, async move {
+        Self::spawn(NAME, session, repaint, async move {
             Done::Probe(probe(&api, token.as_str()).await)
         })
     }
@@ -364,43 +341,8 @@ impl Task {
         session: u64,
         repaint: impl Fn() + Send + 'static,
     ) -> Self {
-        Self::spawn(session, repaint, async move {
+        Self::spawn(NAME, session, repaint, async move {
             Done::Reply(Box::new(execute(&api, token.as_str(), request).await))
         })
-    }
-
-    fn spawn(
-        session: u64,
-        repaint: impl Fn() + Send + 'static,
-        work: impl Future<Output = Done> + Send + 'static,
-    ) -> Self {
-        let (sender, reply) = mpsc::channel();
-        // If the thread or its runtime cannot start, the sender drops and `poll` says so.
-        let _ = std::thread::Builder::new()
-            .name("taskbot-db2-preview".into())
-            .spawn(move || {
-                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    let _ = sender.send(runtime.block_on(work));
-                }
-                drop(sender);
-                repaint();
-            });
-        Self { session, reply }
-    }
-
-    pub fn session(&self) -> u64 {
-        self.session
-    }
-
-    /// `None` while it runs; `Some(None)` when it ended without an answer.
-    pub fn poll(&self) -> Option<Option<Done>> {
-        match self.reply.try_recv() {
-            Ok(done) => Some(Some(done)),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(None),
-        }
     }
 }

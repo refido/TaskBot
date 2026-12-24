@@ -561,7 +561,7 @@ class Reconcile:
                     "Wait for TaskBot or the other recovery command to finish."
                 ) from None
             if scope.operator_busy(self.operator):
-                raise Busy(f"Operator {self.operator} has a queued or running run.")
+                raise Busy(f"Operator {self.operator} has a running run.")
             try:
                 run = self._validate_run(scope, self._run_id(journal, manager), table)
             except RunStateUnreadable:

@@ -2,12 +2,14 @@
 
 `ShadowRun` calls `RunSettlement.settle` in the open shop session, after the comparison and
 with the same guarded reader and the same read budget. Only the events this run deferred
-are settled. A run that the owner stopped, or whose dashboard or login was lost, never
+are settled. A run that the owner stopped, or whose dashboard or login stayed lost, never
 gets here; `scripts.rekap_reconcile` settles those.
 
-A failed read discards everything read and records nothing. The customers then stay held,
-as they do without this step. Confirmed sales are not written here: the day check already
-requires a Rekap row for each of them before any held sale on that day can be settled.
+A read that failed in passing (a slow answer, a stray page) is repeated once from a blank
+reader tab in the same session and budget. Otherwise a failed read discards everything
+read and records nothing. The customers then stay held, as they do without this step.
+Confirmed sales are not written here: the day check already requires a Rekap row for each
+of them before any held sale on that day can be settled.
 
 Needs `TASKBOT_REKAP_SETTLEMENT=1`, the deferred quota journal, the Rekap check
 (`TASKBOT_REKAP_SHADOW=1`) and the owner's approved policy.
@@ -21,6 +23,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import partial
 from typing import Any, Protocol
+
+from playwright.sync_api import Error as PlaywrightError
 
 from src.business_workflow.operator_run import rekap_day, rekap_settlement
 from src.business_workflow.operator_run.rekap_day import DayPolicy, LocalSale
@@ -40,6 +44,18 @@ from src.business_workflow.operator_run.rekap_settlement import (
     approved_policy,
 )
 from src.business_workflow.operator_run.rekap_shadow import Settings
+
+# Codes of a read that failed in passing. A sign-out, a throttled or refused reader, a
+# spent budget and an answer that fails its own checks are never read again.
+RETRYABLE = frozenset(
+    {
+        rekap_day.READ_FAILED,
+        "expected_read_missing",
+        "guarded_request_failed",
+        "navigation_control_missing",
+        "unexpected_route",
+    }
+)
 
 
 class HeldEvents(Protocol):
@@ -82,8 +98,11 @@ class RunSettlement:
             return SettlementResult("policy_unapproved")
         engine = self.engine()
         try:
-            evidence = self._observe(
-                reader, settings, receipts, event_ids, engine, policy
+            evidence = self._evidence(
+                reader,
+                partial(
+                    self._observe, reader, settings, receipts, event_ids, engine, policy
+                ),
             )
         except RekapError as exc:
             code = str(exc)
@@ -106,6 +125,34 @@ class RunSettlement:
             verdicts[command.verdict] += 1
             reasons[held or command.reason] += 1
         return SettlementResult(state, dict(verdicts), dict(reasons))
+
+    @staticmethod
+    def _evidence(
+        reader: Any, observe: Callable[[], list[tuple[str, Observation, str | None]]]
+    ) -> list[tuple[str, Observation, str | None]]:
+        """Observe, and once more when the first read failed in passing (F807).
+
+        Nothing is decided before this returns, so the second pass starts clean. When it
+        cannot finish, the first pass counts as it would have without a retry.
+        """
+        try:
+            found = observe()
+        except RekapError as exc:
+            if str(exc) not in RETRYABLE or not reader.restart():
+                raise
+        except PlaywrightError:
+            if not reader.restart():
+                raise
+        else:
+            if not any(held in RETRYABLE for _, _, held in found):
+                return found
+            if not reader.restart():
+                return found
+            try:
+                return observe()
+            except RekapError, PlaywrightError:
+                return found
+        return observe()
 
     def _observe(
         self,

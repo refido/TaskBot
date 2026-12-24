@@ -39,8 +39,20 @@ class LoginRetryRateLimiter:
         self.min_retry_delay_seconds = self._validate_duration(min_retry_delay_seconds)
         self._monotonic = monotonic_func
 
-    def wait_before_retry(self, page: Page, account_key: str) -> None:
-        """Wait for this account's atomically reserved reauthentication slot."""
+    _STOP_CHECK_MS = 1_000
+
+    def wait_before_retry(
+        self,
+        page: Page,
+        account_key: str,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> bool:
+        """Wait for this account's atomically reserved reauthentication slot.
+
+        With `should_stop` the wait ends early when the owner asks to stop, and the
+        result is False: do not log in.
+        """
         delay_seconds = self._reserve_delay_seconds(account_key)
         wait_ms = ceil(delay_seconds * 1000)
         log_print(
@@ -48,7 +60,16 @@ class LoginRetryRateLimiter:
             event="login.retry.rate_limit",
             wait_ms=wait_ms,
         )
-        page.wait_for_timeout(wait_ms)
+        if should_stop is None:
+            page.wait_for_timeout(wait_ms)
+            return True
+        while wait_ms > 0:
+            if should_stop():
+                return False
+            step_ms = min(wait_ms, self._STOP_CHECK_MS)
+            page.wait_for_timeout(step_ms)
+            wait_ms -= step_ms
+        return not should_stop()
 
     def _reserve_delay_seconds(self, account_key: str) -> float:
         normalized_key = str(account_key).strip().casefold()

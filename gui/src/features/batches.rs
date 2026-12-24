@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use eframe::egui::{self, Ui};
+use uuid::Uuid;
 
 use crate::{
     action::{blocked, primary},
@@ -13,7 +16,12 @@ use crate::{
     theme::card,
 };
 
-pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
+pub(crate) fn show(
+    ui: &mut Ui,
+    model: &Model,
+    picks: &mut BTreeMap<String, Uuid>,
+    intents: &mut Vec<Intent>,
+) {
     if model.browse.batch.is_some() {
         back(ui, "Back to batches", intents);
         crate::theme::bar(ui, |ui| {
@@ -65,7 +73,7 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                 }
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    if detail.batch.status == "Open" && detail.batch.pending > 0 {
+                    if detail.batch.runnable() {
                         let block = model.run_block();
                         if ui
                             .add_enabled(
@@ -167,9 +175,17 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
             }
         });
         ui.weak("Select a batch ID for details. Run batch opens a review before submission.");
+        ui.weak("Tick one batch per operator to run several operators together.");
     });
     blocked(ui, model.run_block());
     if let Some(Data::Batches(rows)) = &model.read {
+        // A ticked batch that this page shows as finished or empty can no longer run.
+        picks.retain(|_, id| {
+            rows.iter()
+                .find(|row| row.id == *id)
+                .is_none_or(read::Batch::runnable)
+        });
+        picked(ui, model, picks, intents);
         card(ui, |ui| {
             if rows.is_empty() {
                 ui.weak("No batches match this page");
@@ -185,7 +201,7 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                     table::number("In run", 61.).sortable(),
                     table::number("Done", 55.).sortable(),
                     table::number("Skipped", 73.).sortable(),
-                    table::text("Action", 114.),
+                    table::text("Action", 142.),
                 ],
                 rows.len(),
                 None,
@@ -228,7 +244,8 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                         6 => {
                             ui.monospace(row.skipped.to_string());
                         }
-                        _ if row.status == "Open" && row.pending > 0 => {
+                        _ if row.runnable() => {
+                            pick(ui, row, picks);
                             let block = model.run_block();
                             let ready = model.can_write() && block.is_none();
                             if ui
@@ -251,6 +268,68 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
         });
     } else {
         waiting(ui, model);
+    }
+}
+
+/// The tick box of one row. An operator runs one batch at a time, so a second batch of the
+/// same operator stays off until the first is cleared.
+fn pick(ui: &mut Ui, row: &read::Batch, picks: &mut BTreeMap<String, Uuid>) {
+    let current = picks.get(&row.operator);
+    let mut selected = current == Some(&row.id);
+    let free = selected || current.is_none();
+    let response = ui
+        .add_enabled(free, egui::Checkbox::without_text(&mut selected))
+        .on_hover_text("Run together with the other ticked batches")
+        .on_disabled_hover_text(format!(
+            "Another batch of {} is ticked. Clear it first.",
+            row.operator
+        ));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            free,
+            selected,
+            format!("Tick batch {} of {}", row.id, row.operator),
+        )
+    });
+    if response.changed() {
+        if selected {
+            picks.insert(row.operator.clone(), row.id);
+        } else {
+            picks.remove(&row.operator);
+        }
+    }
+}
+
+/// The ticked batches, also those on another page, and the way to run them together.
+fn picked(
+    ui: &mut Ui,
+    model: &Model,
+    picks: &mut BTreeMap<String, Uuid>,
+    intents: &mut Vec<Intent>,
+) {
+    if picks.is_empty() {
+        return;
+    }
+    let mut clear = false;
+    card(ui, |ui| {
+        crate::theme::strong(ui, format!("Ticked batches ({})", picks.len()));
+        for (operator, id) in picks.iter() {
+            ui.monospace(format!("{operator} · {id}"));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let ready = model.can_write() && model.run_block().is_none();
+            if ui
+                .add_enabled(ready, primary("Run ticked batches…"))
+                .clicked()
+            {
+                intents.push(Intent::PrepareBatches);
+            }
+            clear = ui.button("Clear ticks").clicked();
+        });
+    });
+    if clear {
+        picks.clear();
     }
 }
 

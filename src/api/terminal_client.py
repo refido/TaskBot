@@ -228,8 +228,13 @@ def request_digest(method: str, path: str, body: bytes) -> str:
 
 
 def new_idempotency_key(today: date | None = None) -> str:
+    """A fresh key that the output masking leaves whole, so it can be resent as printed.
+
+    The fixed letter splits the random part. Without it a draw of 16 digits is masked
+    like a customer number (F772).
+    """
     day = today or date.today()
-    return f"cli-{day.isoformat()}-{secrets.token_hex(8)}"
+    return f"cli-{day.isoformat()}-{secrets.token_hex(4)}k{secrets.token_hex(4)}"
 
 
 def default_state_directory(

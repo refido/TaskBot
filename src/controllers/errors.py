@@ -26,6 +26,10 @@ class ControllerError(Exception):
         self.items = list(items)
 
 
+class ForbiddenError(ControllerError):
+    code = "forbidden"
+
+
 class NotFoundError(ControllerError):
     code = "not_found"
 
@@ -44,3 +48,13 @@ class InvalidInputError(ControllerError):
 
 class UnavailableError(ControllerError):
     code = "database_unavailable"
+
+
+class LockedError(ControllerError):
+    """Too many wrong tries. `retry_after` is the number of seconds until the next one."""
+
+    code = "locked"
+
+    def __init__(self, message: str, *, code: str, retry_after: int) -> None:
+        super().__init__(message, code=code)
+        self.retry_after = retry_after

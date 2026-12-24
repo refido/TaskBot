@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,9 +26,15 @@ from src.database.quota_delivery.recovery_reader import (
     JournalInventory,
     JournalSnapshot,
     JournalState,
+    needs_owner_check,
     read_journals,
-    read_operator_review,
+    read_own_journal,
     review_report_reference,
+)
+from src.database.quota_delivery.rekap_settlement_store import (
+    REASON_CODES,
+    read_record,
+    waits_for_owner,
 )
 from src.shared.privacy import sanitize_text
 
@@ -38,6 +45,8 @@ _STATES: tuple[EventState, ...] = (
     "pending_delivery",
     "confirmed",
 )
+# Rekap already decided this sale. TaskBot finishes it; an owner's answer is refused.
+DECISION_RECORDED = "decision_recorded"
 SHOP_CHECK = (
     "These records cannot prove what happened in the shop. "
     "Check the correct operator's Rekap Penjualan."
@@ -68,6 +77,9 @@ class EventSummary:
     last_four_digits: str | None
     name: Evidence[str]
     customer_type: Evidence[str]
+    # Why this sale is still open, from its stored Rekap decision: a settlement reason
+    # code, or `DECISION_RECORDED`. None without such a decision.
+    hold_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,8 +186,29 @@ def _instant(value: object) -> datetime | None:
     return None
 
 
+def _hold_reason(
+    context: ControllerContext, operator: str, table: str, event: JournalEvent
+) -> str | None:
+    if event.ready or context.recovery_journals is None:
+        return None
+    folder = context.recovery_journals.folder(operator, table)
+    try:
+        record = read_record(folder, str(event.event_id))
+    except sqlite3.Error, OSError, ValueError, TypeError, KeyError:
+        return None
+    if record is None:
+        return None
+    if not waits_for_owner(record):
+        return DECISION_RECORDED
+    reason = record.command.reason
+    return reason if reason in REASON_CODES else None
+
+
 def _summary(
-    event: JournalEvent, operator: str, customer: RecoveryCustomer | None
+    event: JournalEvent,
+    operator: str,
+    customer: RecoveryCustomer | None,
+    hold_reason: str | None,
 ) -> EventSummary:
     return EventSummary(
         event.event_id,
@@ -186,6 +219,7 @@ def _summary(
         event.customer_number[-4:] if event.customer_number else None,
         _evidence(customer.name if customer else None),
         _evidence(customer.customer_type if customer else None),
+        hold_reason,
     )
 
 
@@ -247,7 +281,12 @@ def list_events(context: ControllerContext) -> RecoveryInventory:
     for operator, snapshot in inventory.operators.items():
         preview = _preview(context, operators[operator], snapshot.events)
         events = [
-            _summary(event, operator, _customer(event, preview))
+            _summary(
+                event,
+                operator,
+                _customer(event, preview),
+                _hold_reason(context, operator, operators[operator], event),
+            )
             for event in snapshot.events
         ]
         entries.append(OperatorRecovery(operator, snapshot.state, events))
@@ -275,17 +314,43 @@ def list_events(context: ControllerContext) -> RecoveryInventory:
     )
 
 
-def queued_review_count(context: ControllerContext, run: RunRecord) -> int:
+@dataclass(frozen=True, slots=True)
+class QueuedWait:
+    """Why the worker does not start a queued run yet. It stays queued meanwhile."""
+
+    # `waiting_for_settlement`: the owner answers `count` sales on the Recovery page.
+    # `waiting_for_delivery`: TaskBot still writes `count` known outcomes by itself.
+    # `waiting_for_journal_check`: TaskBot cannot verify the operator's journal, so it
+    # does not write to it, and the number of sales is unknown.
+    cause: Literal[
+        "waiting_for_settlement", "waiting_for_delivery", "waiting_for_journal_check"
+    ]
+    count: int | None
+
+
+def queued_wait(context: ControllerContext, run: RunRecord) -> QueuedWait | None:
     if run.status != "queued" or context.recovery_journals is None:
-        return 0
+        return None
     with context.transaction(readonly=True) as cursor:
         operator = operator_registry.get_operator(cursor, run.operator_id)
     if operator is None:
-        return 0
-    snapshot = read_operator_review(
-        context.recovery_journals, run.operator_id, operator.legacy_table
-    )
-    return len(snapshot.events) if snapshot.state == "outstanding" else 0
+        return None
+    journal = (context.recovery_journals, run.operator_id, operator.legacy_table)
+    if needs_owner_check(*journal):
+        return QueuedWait("waiting_for_journal_check", None)
+    snapshot = read_own_journal(*journal)
+    if snapshot.state != "outstanding":
+        return None
+    known = [
+        event.ready > 0
+        or _hold_reason(context, run.operator_id, operator.legacy_table, event)
+        == DECISION_RECORDED
+        for event in snapshot.events
+        if event.review or event.ready
+    ]
+    if not all(known):
+        return QueuedWait("waiting_for_settlement", known.count(False))
+    return QueuedWait("waiting_for_delivery", len(known)) if known else None
 
 
 def _find(
@@ -452,7 +517,9 @@ def _run_and_activity(
 def event_detail(context: ControllerContext, event_id: uuid.UUID) -> RecoveryDetail:
     operator, table, event = _find(context, event_id)
     customer = _customer(event, _preview(context, table, (event,)))
-    summary = _summary(event, operator, customer)
+    summary = _summary(
+        event, operator, customer, _hold_reason(context, operator, table, event)
+    )
     report = _report_path(context, operator, event, summary.run_reference)
     run, active = _run_and_activity(context, operator, summary.run_reference, report)
     started, finished = summary.attempt_started_at, summary.attempt_finished_at

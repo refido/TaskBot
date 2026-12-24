@@ -223,6 +223,15 @@ class QuotaJournal:
             )
         )
 
+    def has_undelivered(self) -> bool:
+        """Whether a recorded outcome still waits for its database write."""
+        return (
+            self._db.execute(
+                "SELECT 1 FROM events WHERE ready IN (1, 2) LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+
     def require_resolved(self) -> None:
         if event_id := self.unresolved_event_id() or next(
             iter(self.deferred_event_ids()), None

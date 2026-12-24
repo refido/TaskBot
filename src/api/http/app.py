@@ -16,7 +16,12 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 from starlette.middleware.base import RequestResponseEndpoint
 
-from src.api.http.errors import BodyLimitMiddleware, install_error_handlers
+from src.api.http.anomaly_routes import router as anomaly_router
+from src.api.http.errors import (
+    BodyLimitMiddleware,
+    install_error_handlers,
+    is_owner_action_path,
+)
 from src.api.http.recovery_routes import RevealLimiter, is_recovery_path
 from src.api.http.recovery_routes import router as recovery_router
 from src.api.http.routes import customer_counts_router, health_router, router
@@ -48,10 +53,17 @@ PARAMETER_PLACEHOLDERS: dict[str, str] = {
     "/v1/operators/{operator_id}/daily limit": "e.g. 100",
     "/v1/operators/{operator_id}/daily offset": "e.g. 0",
     "/v1/customers/search body": 'e.g. {"updated_from":"{today}","limit":100}',
+    "/v1/operators/{operator_id}/anomalies limit": "e.g. 100",
+    "/v1/operators/{operator_id}/anomalies offset": "e.g. 0",
+    "/v1/operators/{operator_id}/anomalies/{review_id}/return If-Match": (
+        "the row's fingerprint from the anomalies list"
+    ),
     "If-Match": "e.g. 7 (version from GET /v1/settings)",
     "operator_id": "e.g. operator_01",
     "batch_id": "e.g. 3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "run_id": "e.g. 3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "review_id": "e.g. 3fa85f64-5717-4562-b3fc-2c963f66afa6 (from the anomalies list)",
+    "job_id": "e.g. 3fa85f64-5717-4562-b3fc-2c963f66afa6 (from the request that queued it)",
     "event_id": "e.g. 3fa85f64-5717-4562-b3fc-2c963f66afa6 (from recovery inventory)",
     "status": "e.g. running or needs_review",
 }
@@ -169,13 +181,15 @@ def create_app(
         request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
         response = await call_next(request)
-        if is_recovery_path(request.url.path):
+        path = request.url.path
+        if is_recovery_path(path) or is_owner_action_path(path):
             response.headers["Cache-Control"] = "no-store"
         return response
 
     app.include_router(health_router)
     app.include_router(router)
     app.include_router(customer_counts_router)
+    app.include_router(anomaly_router)
     app.include_router(recovery_router)
     if environ is not None:
         install_optional_features(app, environ)

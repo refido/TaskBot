@@ -15,12 +15,15 @@ import pytest
 from fastapi import FastAPI
 
 from src.api.http import create_app
+from src.api.http.database_maintenance_routes import install as install_maintenance
 from src.api.http.db2_preview_routes import register_db2_preview
 from src.api.http.diagnostics_routes import install_diagnostics
+from src.api.http.owner_action_routes import install as install_owner_actions
 from src.api.http.recovery_action_routes import install as install_recovery
 from src.api.http.recovery_correction_routes import install as install_correction
 from src.api.http.standalone_run_routes import install_standalone_runs
 from src.api.http.switches import OPTIONAL_SWITCHES, all_switches_on
+from src.shared.owner_passphrase import Verifier
 
 TOKEN = "t" * 32
 STANDALONE = "TASKBOT_API_STANDALONE_RUNS"
@@ -28,8 +31,18 @@ DIAGNOSTICS = "TASKBOT_API_DIAGNOSTICS"
 DB2 = "TASKBOT_API_DB2_PREVIEW"
 RECOVERY = "TASKBOT_API_RECOVERY_ACTIONS"
 MANUAL = "TASKBOT_REKAP_MANUAL_CORRECTION"
+MAINTENANCE = "TASKBOT_API_DB_MAINTENANCE"
+# Not a 1 or 0: a verifier turns the owner's actions on.
+OWNER = "TASKBOT_OWNER_ACTION_VERIFIER"
+A_VERIFIER = f"scrypt$32768$8$1${'00' * 16}${'00' * 32}"
+EXPORT = "TASKBOT_API_SESSION_EXPORT"
+CAPTURE = "TASKBOT_API_REKAP_CAPTURE"
 # A switch that needs another one on; the others stand alone.
-NEEDS: dict[str, dict[str, str]] = {MANUAL: {RECOVERY: "1"}}
+NEEDS: dict[str, dict[str, str]] = {
+    MANUAL: {RECOVERY: "1"},
+    EXPORT: {OWNER: A_VERIFIER},
+    CAPTURE: {OWNER: A_VERIFIER},
+}
 # The operations each switch adds, and nothing else.
 SWITCHED_ROUTES: dict[str, set[tuple[str, str]]] = {
     RECOVERY: {
@@ -58,6 +71,26 @@ SWITCHED_ROUTES: dict[str, set[tuple[str, str]]] = {
         ("/v1/db2-preview/day-comparisons/{comparison_id}/close", "post"),
         ("/v1/db2-preview/day-comparisons/{comparison_id}", "delete"),
     },
+    MAINTENANCE: {
+        ("/v1/database/init", "post"),
+        ("/v1/runs/{run_id}/sync-report", "post"),
+        ("/v1/maintenance/jobs/{job_id}", "get"),
+        ("/v1/maintenance/jobs/{job_id}/cancel", "post"),
+    },
+    OWNER: {
+        ("/v1/owner-actions/challenges", "post"),
+        ("/v1/owner-actions/challenges/{challenge_id}/close", "post"),
+    },
+    EXPORT: {
+        ("/v1/operators/{operator_id}/session-exports", "post"),
+        ("/v1/session-exports/jobs/{job_id}", "get"),
+        ("/v1/session-exports", "get"),
+        ("/v1/session-exports/{export_name}", "delete"),
+    },
+    CAPTURE: {
+        ("/v1/operators/{operator_id}/rekap-captures", "post"),
+        ("/v1/rekap-captures/jobs/{job_id}", "get"),
+    },
 }
 
 
@@ -74,13 +107,27 @@ def _app(environ: Mapping[str, str] | None) -> FastAPI:
 
 
 def test_the_switch_list_is_defined_once_with_both_features() -> None:
-    assert OPTIONAL_SWITCHES == (RECOVERY, STANDALONE, DIAGNOSTICS, DB2, MANUAL)
+    assert OPTIONAL_SWITCHES == (
+        RECOVERY,
+        STANDALONE,
+        DIAGNOSTICS,
+        DB2,
+        MANUAL,
+        MAINTENANCE,
+        OWNER,
+        EXPORT,
+        CAPTURE,
+    )
     assert all_switches_on() == {
         STANDALONE: "1",
         DIAGNOSTICS: "1",
         DB2: "1",
         RECOVERY: "1",
         MANUAL: "1",
+        MAINTENANCE: "1",
+        OWNER: A_VERIFIER,
+        EXPORT: "1",
+        CAPTURE: "1",
     }
 
 
@@ -89,7 +136,22 @@ def test_the_switch_list_is_defined_once_with_both_features() -> None:
     [
         None,
         {},
-        {STANDALONE: "0", DIAGNOSTICS: "0", DB2: "0", RECOVERY: "0", MANUAL: "0"},
+        {
+            STANDALONE: "0",
+            DIAGNOSTICS: "0",
+            DB2: "0",
+            RECOVERY: "0",
+            MANUAL: "0",
+            MAINTENANCE: "0",
+            OWNER: "",
+            EXPORT: "0",
+            CAPTURE: "0",
+        },
+        # Without a passphrase nothing that signs in to the shop exists.
+        {EXPORT: "1"},
+        {EXPORT: "1", OWNER: " "},
+        {CAPTURE: "1"},
+        {CAPTURE: "1", OWNER: " "},
     ],
 )
 def test_no_mapping_or_every_switch_off_installs_no_optional_route(
@@ -103,11 +165,25 @@ def test_no_mapping_or_every_switch_off_installs_no_optional_route(
     assert _app(environ).openapi() == plain.openapi()
 
 
-@pytest.mark.parametrize("switch", [STANDALONE, DIAGNOSTICS, DB2, RECOVERY, MANUAL])
+@pytest.mark.parametrize(
+    "switch",
+    [
+        STANDALONE,
+        DIAGNOSTICS,
+        DB2,
+        RECOVERY,
+        MANUAL,
+        MAINTENANCE,
+        OWNER,
+        EXPORT,
+        CAPTURE,
+    ],
+)
 def test_each_switch_adds_exactly_its_own_routes(switch: str) -> None:
     needed = NEEDS.get(switch, {})
     plain = _operations(_app(needed or None))
-    added = _operations(_app({**needed, switch: "1"})) - plain
+    on = all_switches_on()[switch]
+    added = _operations(_app({**needed, switch: on})) - plain
     assert added == SWITCHED_ROUTES[switch]
 
 
@@ -116,7 +192,10 @@ def test_every_switch_on_adds_every_switched_route() -> None:
     assert added == set().union(*SWITCHED_ROUTES.values())
 
 
-@pytest.mark.parametrize("switch", [STANDALONE, DIAGNOSTICS, RECOVERY, MANUAL])
+@pytest.mark.parametrize(
+    "switch",
+    [STANDALONE, DIAGNOSTICS, RECOVERY, MANUAL, MAINTENANCE, EXPORT, CAPTURE],
+)
 @pytest.mark.parametrize("value", ["yes", "2", "on"])
 def test_an_invalid_switch_value_stops_the_app_naming_the_variable(
     switch: str, value: str
@@ -143,6 +222,7 @@ def test_install_functions_accept_the_on_values(value: str) -> None:
         (install_diagnostics, DIAGNOSTICS),
         (register_db2_preview, DB2),
         (install_recovery, RECOVERY),
+        (install_maintenance, MAINTENANCE),
     ):
         app = create_app(Mock(), token=TOKEN)
         assert install(app, {switch: value}) is True
@@ -156,6 +236,7 @@ def test_install_functions_leave_the_app_alone_for_the_off_values(value: str) ->
         (install_diagnostics, DIAGNOSTICS),
         (register_db2_preview, DB2),
         (install_recovery, RECOVERY),
+        (install_maintenance, MAINTENANCE),
     ):
         app = create_app(Mock(), token=TOKEN)
         before = app.openapi()
@@ -199,6 +280,33 @@ def test_manual_correction_on_installs_its_routes() -> None:
     assert app.state.manual_correction is True
 
 
+@pytest.mark.parametrize(
+    "value", ["1", "0", "true", "yes", "synthetic owner phrase", A_VERIFIER[:-1]]
+)
+def test_a_value_that_is_no_verifier_stops_the_app(value: str) -> None:
+    """Also "0": an owner who writes it expects "off", and an empty value is that."""
+    with pytest.raises(ValueError, match=OWNER) as raised:
+        _app({OWNER: value})
+    assert len(value) == 1 or value not in str(raised.value)
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_without_a_verifier_no_feature_can_ask_the_owner(value: str | None) -> None:
+    app = create_app(Mock(), token=TOKEN)
+    before = app.openapi()
+    app.openapi_schema = None
+    assert install_owner_actions(app, {} if value is None else {OWNER: value}) is False
+    assert app.openapi() == before
+    assert app.state.owner_actions is None
+
+
+def test_nobody_knows_the_passphrase_of_the_document() -> None:
+    """The all-switches value is public. It must not work for somebody who copies it."""
+    verifier = Verifier.parse(all_switches_on()[OWNER])
+    for guess in ("", "0" * 12, "password1234", "synthetic owner phrase"):
+        assert not verifier.accepts(guess)
+
+
 def test_install_functions_read_only_their_own_switch() -> None:
     app = create_app(Mock(), token=TOKEN)
     assert install_standalone_runs(app, {DIAGNOSTICS: "1"}) is False
@@ -208,6 +316,8 @@ def test_install_functions_read_only_their_own_switch() -> None:
     assert install_standalone_runs(app, {DB2: "1"}) is False
     assert install_diagnostics(app, {DB2: "1"}) is False
     assert register_db2_preview(app, {DIAGNOSTICS: "yes"}) is False
+    assert install_maintenance(app, {RECOVERY: "1", DB2: "yes"}) is False
+    assert install_owner_actions(app, {MAINTENANCE: "1", DB2: "yes"}) is False
 
 
 def test_api_server_passes_the_mapping_it_read_its_settings_from(

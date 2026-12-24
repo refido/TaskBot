@@ -6,21 +6,26 @@ accepted where a string is expected. All examples are synthetic.
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
     SecretStr,
+    WithJsonSchema,
     model_validator,
 )
 
+from src.controllers.rekap_capture_files import ClickFailure, StoppedReason
 from src.controllers.rekap_correction import ALL_CHECKS, CheckName
 from src.database.operator_customer_views import SEARCH_LIMIT, SearchArea, SearchSort
+from src.shared.owner_passphrase import MAX_LENGTH
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
 OperatorId = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$", examples=["operator_01"])
@@ -169,6 +174,78 @@ class QueuePreviewOut(BaseModel):
     )
     rows: list[QueuePreviewRowOut] = Field(
         description="Up to 100 inside-area records in DB2 order, eligible first."
+    )
+
+
+class AnomalyRowOut(CustomerStateOut):
+    """One customer that the three-month rule keeps out of the database queue."""
+
+    review_id: uuid.UUID = Field(
+        description="Names this review in the return request. It is not a customer number."
+    )
+    fingerprint: str = Field(
+        description="What the owner reviewed. Send it back in If-Match.",
+        examples=["0" * 64],
+    )
+    first_month: date = Field(
+        description="First day of the streak's first WIB month.",
+        examples=["2027-01-01"],
+    )
+    last_month: date = Field(
+        description="First day of the streak's last WIB month.", examples=["2027-03-01"]
+    )
+    month_count: int = Field(
+        description="Months in the streak, at least 3.", examples=[3]
+    )
+
+
+class AnomalyListOut(BaseModel):
+    business_day: date = Field(
+        description="WIB date of this reading.", examples=["2027-04-01"]
+    )
+    recording: Literal[
+        "not_installed", "unreadable", "stopped", "collecting", "active"
+    ] = Field(
+        description="Whether the rule can work. `not_installed`: migration 010 is "
+        "missing. `unreadable`: the preview login has no access, and once three complete "
+        "months exist there is no database queue either. `stopped`: the owner "
+        "stopped the recording for this operator. `collecting`: this operator does not "
+        "have three complete months yet. In both, a customer can still wait because of "
+        "months recorded for the other operator."
+    )
+    recording_since: datetime | None = Field(
+        description="When the monthly recording began for this operator."
+    )
+    first_review_day: date | None = Field(
+        description="The first WIB day on which this operator can have three complete "
+        "months.",
+        examples=["2027-04-01"],
+    )
+    limit: int = Field(description="Maximum rows on this page.", examples=[100])
+    offset: int = Field(description="Number of rows to skip.", examples=[0])
+    total: int = Field(description="Customers waiting for the owner.", examples=[1])
+    rows: list[AnomalyRowOut] = Field(description="Oldest streak first.")
+
+
+class AnomalyReturnIn(BaseModel):
+    model_config = _STRICT
+
+    decision: Literal["return_to_queue"] = Field(
+        description="The explicit confirmation: the owner reviewed this customer and "
+        "returns them to the queue. No other value is accepted."
+    )
+    source: Literal["gui", "api", "cli"] = Field(
+        default="api",
+        description="The client's own label. It does not prove who decided.",
+    )
+
+
+class AnomalyReturnOut(BaseModel):
+    review_id: uuid.UUID
+    returned_at: datetime
+    counts_again_from: date = Field(
+        description="The first WIB month that can count toward a new streak.",
+        examples=["2027-05-01"],
     )
 
 
@@ -453,6 +530,70 @@ class DedupePlanOut(BaseModel):
     allocation_after: DedupeAllocation
 
 
+def _only_true(value: object) -> object:
+    if value is not True:
+        raise ValueError("Confirm the request.")
+    return value
+
+
+class MaintenanceConfirmIn(BaseModel):
+    """No path, table, database or upload: the server knows them from its own records."""
+
+    model_config = _STRICT
+
+    # A plain Literal[True] also accepts the number 1.
+    owner_confirmed: Annotated[Literal[True], BeforeValidator(_only_true)] = Field(
+        description="The owner reviewed this request. No other value is accepted."
+    )
+
+
+class TableCountsOut(BaseModel):
+    created: int
+    existing: int
+
+
+class SyncCountsOut(BaseModel):
+    rows: int = Field(description="Report rows. The other four numbers add up to it.")
+    updated: int = Field(description="Customers whose latest status was missing.")
+    sales_added: int = Field(description="Sales that were missing, added to the quota.")
+    unchanged: int = Field(description="Rows the database already knew.")
+    held: int = Field(
+        description="Rows left alone, because the database may know them in another form "
+        "or somebody removed the customer. Nothing was changed for them."
+    )
+
+
+class MaintenanceJobOut(BaseModel):
+    job_id: uuid.UUID
+    kind: Literal["database_init", "report_sync"]
+    status: Literal[
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "refused",
+        "expired",
+        "interrupted",
+        "cancelled",
+    ]
+    operator_id: str | None = Field(description="Only for a report synchronization.")
+    run_id: uuid.UUID | None = Field(description="Only for a report synchronization.")
+    report_run_id: str | None = Field(description="The report that is synchronized.")
+    operator_table: str | None = Field(description="The table recorded at the request.")
+    result_code: str | None = Field(description="A fixed code once the job has ended.")
+    tables: TableCountsOut | None = Field(
+        description="After a successful initialization."
+    )
+    report: SyncCountsOut | None = Field(
+        description="After a successful synchronization."
+    )
+    waits: int = Field(description="Polls on which something else was busy.")
+    queued_at: datetime
+    expires_at: datetime = Field(description="A job still queued then never starts.")
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
 class DedupeJobOut(BaseModel):
     job_id: uuid.UUID
     plan_id: uuid.UUID
@@ -634,6 +775,14 @@ class RunAllCreate(BaseModel):
     )
     operator_ids: list[OperatorIdValue] | None = Field(
         default=None, min_length=1, description="Omit to consider all operators."
+    )
+    # Sent as null or empty it is refused: it must never fall back to a run of all
+    # operators. Only an omitted field means that no batch is named.
+    batch_ids: dict[OperatorIdValue, Annotated[uuid.UUID, Field(strict=False)]] = Field(
+        default_factory=dict,
+        min_length=1,
+        description="One open batch by operator, with the database switch on or off. "
+        "Takes only `max_items` beside it. If one batch cannot run, nothing is queued.",
     )
 
 
@@ -916,6 +1065,52 @@ class RekapShadowOut(BaseModel):
     )
 
 
+class RekapLimitsOut(BaseModel):
+    """The seven read limits of one run's Rekap check, as the run had them."""
+
+    seconds: int = Field(
+        description="Total time limit of the check (TASKBOT_REKAP_SECONDS)."
+    )
+    requests: int = Field(
+        description="Most data requests of the check (TASKBOT_REKAP_REQUESTS)."
+    )
+    interval_ms: int = Field(
+        description="Least time between two data requests, in milliseconds "
+        "(TASKBOT_REKAP_INTERVAL_MS)."
+    )
+    rereads: int = Field(
+        description="Most repeat reads of a report day (TASKBOT_REKAP_REREADS)."
+    )
+    reread_seconds: int = Field(
+        description="Seconds to wait before each repeat read "
+        "(TASKBOT_REKAP_REREAD_SECONDS)."
+    )
+    skew: int = Field(
+        description="Seconds added to each side of a sale attempt when matching "
+        "(TASKBOT_REKAP_SKEW)."
+    )
+    window_seconds: int = Field(
+        description="Longest sale attempt that can still be matched "
+        "(TASKBOT_REKAP_WINDOW_SECONDS)."
+    )
+
+
+class RekapPolicyOut(BaseModel):
+    """What the run itself recorded at its start, whatever this backend is set to now."""
+
+    status: Literal["on", "invalid_limits", "not_started", "off"] = Field(
+        description="on: the check runs after the last customer. invalid_limits: switched "
+        "on, but a limit is not valid, so nothing is read. not_started: switched on, but "
+        "the check could not start and the run sells without it. off: switched off."
+    )
+    limits: RekapLimitsOut | None = Field(description="Null unless the status is on.")
+    limits_used: bool | None = Field(
+        description="True when the check started to read Rekap Penjualan with these "
+        "limits, false when it ended before that. Null while that is not known: the run "
+        "is not finished, or it was cut short."
+    )
+
+
 class RunSummaryOut(BaseModel):
     """The safe aggregates from the most recent readable operator summary."""
 
@@ -947,6 +1142,13 @@ class RunSummaryOut(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
         description="Omitted when shadow is disabled or the run has no readable shadow artifact.",
+    )
+    rekap_policy: RekapPolicyOut | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The Rekap check settings this run had. Omitted when the run did not "
+        "record them: the check and settlement were both off, or the run is from an older "
+        "version. Omitted does not mean off.",
     )
     rekap_settlement: RekapSettlementOut | None = Field(
         default=None,
@@ -1058,3 +1260,264 @@ class CorrectionIn(BaseModel):
         "required_checks.",
     )
     source: Literal["gui", "api"] = "api"
+
+
+# --- Owner actions (TASKBOT_OWNER_ACTION_VERIFIER) ---------------------------------------
+
+
+class OwnerChallengeIn(BaseModel):
+    model_config = _STRICT
+
+    action: Literal["session_export", "rekap_capture"]
+    operator_id: str = OperatorId
+    day: WibDay = Field(
+        default=None,
+        description="The WIB day of a Rekap capture. A session export has none.",
+        examples=["2026-12-06"],
+    )
+
+
+class OwnerChallengeOut(BaseModel):
+    challenge_id: uuid.UUID
+    confirmation_text: str = Field(
+        description="The owner types this text, exactly.",
+        examples=["capture operator_01 2026-12-06"],
+    )
+    expires_at: datetime
+
+
+class OwnerCloseIn(BaseModel):
+    model_config = _STRICT
+
+    action: Literal["session_export", "rekap_capture"]
+
+
+class OwnerCloseOut(BaseModel):
+    job_id: uuid.UUID | None = Field(
+        description="The job that the request queued. `null`: it queued none, and it "
+        "cannot do so later."
+    )
+
+
+class OwnerConfirmationIn(BaseModel):
+    """The owner's answer to a challenge. The passphrase belongs in the body, never in a
+    URL or a header, and no response contains it."""
+
+    model_config = _STRICT
+
+    # FastAPI validates the parsed JSON object, so a strict UUID would refuse the string.
+    challenge_id: uuid.UUID = Field(strict=False)
+    confirmation_text: str = Field(
+        max_length=200, examples=["capture operator_01 2026-12-06"]
+    )
+    owner_passphrase: SecretStr = Field(max_length=MAX_LENGTH)
+
+
+def _customer_number(value: SecretStr) -> SecretStr:
+    if re.fullmatch(r"[0-9]{16}", value.get_secret_value()) is None:
+        raise ValueError("A customer number has 16 digits.")
+    return value
+
+
+type SearchedNumber = Annotated[
+    SecretStr,
+    AfterValidator(_customer_number),
+    WithJsonSchema(
+        {
+            "type": "string",
+            "format": "password",
+            "pattern": "^[0-9]{16}$",
+            "writeOnly": True,
+        }
+    ),
+]
+
+
+class RekapCaptureIn(OwnerConfirmationIn):
+    day: WibDay = Field(
+        default=None,
+        description="The confirmed WIB day, from 31 days ago to today. It is needed.",
+        examples=["2026-12-06"],
+    )
+    search: SearchedNumber | None = Field(
+        default=None,
+        description="One customer number to search for, or `null`. It is kept only in the "
+        "memory of the worker, until the capture starts. A repeated request does not send "
+        "it again and cannot change it.",
+    )
+
+
+type RekapCaptureResult = Literal[
+    "completed",
+    "incomplete",
+    "leak_refused",
+    "search_lost",
+    "target_refused",
+    "operator_changed",
+    "operator_busy",
+    "operator_without_credentials",
+    "credentials_unreadable",
+    "journal_needs_check",
+    "previous_login_not_ended",
+    "browser_missing",
+    "capture_failed",
+    "files_unavailable",
+    "took_too_long",
+    "login_not_ended",
+    "worker_stopped",
+    "interrupted",
+    "expired",
+    "capability_disabled",
+    "writer_permissions",
+    "database_connection_lost",
+    "database_timeout",
+    "database_error",
+    "internal_error",
+]
+
+
+class RekapCaptureCountsOut(BaseModel):
+    """What the capture counted. Nothing in it comes from a page."""
+
+    pages: int
+    requests: int
+    blocked_non_get: int = Field(
+        description="Requests that could change something at the shop. None of them left."
+    )
+    incomplete: bool
+    stopped_reason: StoppedReason
+    click_failure_detail: ClickFailure | None
+    search_rows: int | None = Field(
+        description="How many rows the shop showed for the searched number. `null`: no "
+        "search, or no clear answer."
+    )
+
+
+class RekapCaptureJobOut(BaseModel):
+    """One request for a Rekap capture. The captured files are never sent."""
+
+    job_id: uuid.UUID
+    operator_id: str
+    day: date
+    search: bool = Field(description="Whether a customer number was searched.")
+    state: Literal[
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "refused",
+        "expired",
+        "interrupted",
+    ]
+    result_code: RekapCaptureResult | None = Field(
+        description="A fixed code once the job has ended. `incomplete`: the capture "
+        "stopped early and was stored all the same."
+    )
+    counts: RekapCaptureCountsOut | None = Field(
+        description="After a capture that was stored or refused for a leak."
+    )
+    leak_hits: dict[str, int] | None = Field(
+        description="After `leak_refused`: how many values each check found. Nothing was "
+        "stored then.",
+        examples=[{"private_values": 1}],
+    )
+    capture_name: str | None = Field(
+        description="After success: the folder on the worker's PC, under "
+        "`TaskBot/rekap-capture`. The owner may have deleted it already.",
+        examples=["20261224_101500_000001"],
+    )
+    queued_at: datetime
+    expires_at: datetime = Field(
+        description="A job that no worker started by then expires."
+    )
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+type SessionExportResult = Literal[
+    "exported",
+    "operator_changed",
+    "operator_busy",
+    "operator_without_credentials",
+    "credentials_unreadable",
+    "journal_needs_check",
+    "previous_login_not_ended",
+    "browser_missing",
+    "export_failed",
+    "files_unavailable",
+    "took_too_long",
+    "login_not_ended",
+    "worker_stopped",
+    "interrupted",
+    "expired",
+    "capability_disabled",
+    "writer_permissions",
+    "database_connection_lost",
+    "database_timeout",
+    "database_error",
+    "internal_error",
+]
+type SessionExportFile = Literal[
+    "cookies_enriched.json",
+    "cookies_playwright.json",
+    "cookies_cdp.json",
+    "cookies_sqlite.json",
+    "storage_state.json",
+    "web_storage.json",
+    "network_xhr.json",
+    "session_summary.json",
+]
+
+
+class SessionExportJobOut(BaseModel):
+    """One request for a session export. Nothing in it comes from the shop."""
+
+    job_id: uuid.UUID
+    operator_id: str
+    state: Literal[
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "refused",
+        "expired",
+        "interrupted",
+    ]
+    result_code: SessionExportResult | None = Field(
+        description="A fixed code once the job has ended."
+    )
+    export_name: str | None = Field(
+        description="After success. The export may be deleted already."
+    )
+    queued_at: datetime
+    expires_at: datetime = Field(
+        description="A job that no worker started by then expires."
+    )
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class SessionExportCountsOut(BaseModel):
+    cookie_count: int
+    xhr_count: int
+    local_storage_items: int
+    session_storage_items: int
+    storage_origins: int
+
+
+class SessionExportOut(BaseModel):
+    """A retained export: its name and five counts, never its content or its path."""
+
+    export_name: str = Field(examples=["operator_01.20261223-214500"])
+    operator_id: str
+    created_at: datetime
+    expires_at: datetime = Field(
+        description="It is not listed any more then. A running worker deletes it within "
+        "five minutes, one that starts later at its start."
+    )
+    files: list[SessionExportFile]
+    counts: SessionExportCountsOut
+
+
+class SessionExportsOut(BaseModel):
+    exports: list[SessionExportOut] = Field(description="The newest first.")

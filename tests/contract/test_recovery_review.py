@@ -21,13 +21,17 @@ import pytest
 
 from src.api.http import create_app
 from src.api.http.recovery_routes import HideRecoveryAccess
-from src.controllers import ControllerContext
+from src.controllers import ControllerContext, recovery_review
 from src.controllers.runs import items_path
 from src.database.app_store import operator_registry, run_store
 from src.database.app_store.connection import AppDatabase
 from src.database.operator_customer_views import PreviewDatabase, RecoveryCustomer
 from src.database.quota_delivery import recovery_reader as reader
 from src.database.quota_delivery.quota_journal import QuotaJournal, recovery_directory
+from src.database.quota_delivery.rekap_settlement_store import (
+    SettlementCommand,
+    SettlementStore,
+)
 from src.shared import privacy
 
 NUMBER = "0000000000001473"
@@ -645,3 +649,100 @@ def test_missing_start_tells_operator_to_leave_event_open(context):
     assert result["receipt_window"] == {"available": False, "value": None}
     assert "Leave it open and review it with the owner." in result["shop_check"]
     assert "Never clear it with Record no sale." in result["shop_check"]
+
+
+@pytest.fixture
+def waits(context, monkeypatch):
+    """What a queued run of the operator waits for, as (cause, number of sales)."""
+    monkeypatch.setattr(
+        operator_registry,
+        "get_operator",
+        lambda cursor, operator: SimpleNamespace(legacy_table=TABLE),
+    )
+
+    def answer(status="queued"):
+        run = SimpleNamespace(status=status, operator_id=OPERATOR)
+        wait = recovery_review.queued_wait(context, run)
+        return wait and (wait.cause, wait.count)
+
+    return answer
+
+
+def _decided(journal, event, **changes):
+    decision = {
+        "verdict": "sold",
+        "reason": "exact_detail_match",
+        "shop_time": START,
+        "effects": ("report", "batch", "quota"),
+        **changes,
+    }
+    with closing(SettlementStore(journal)) as store:
+        store.record(
+            SettlementCommand(
+                event_id=event,
+                operator_id=OPERATOR,
+                destination="synthetic",
+                run_id=str(uuid.UUID(int=7)),
+                item_ref="item-1",
+                local="unconfirmed",
+                row=11,
+                rule_version="v1",
+                evidence_time=FINISH,
+                **decision,
+            )
+        )
+
+
+def test_a_queued_run_names_what_it_waits_for(context, waits):
+    """The owner is asked only for a sale that TaskBot cannot finish by itself."""
+    assert waits() is None
+    journal = QuotaJournal(
+        context.recovery_journals.root,
+        _destination(),
+        OPERATOR,
+        allow_deferrals=True,
+    )
+    with closing(journal):
+        journal.begin(NUMBER, START, "synthetic")
+        event = journal.active_id
+        assert waits() == ("waiting_for_settlement", 1)
+        assert waits("running") is None
+
+        # Rekap found this sale before the process ended; the last steps are left.
+        _decided(journal, event)
+        assert waits() == ("waiting_for_delivery", 1)
+        (listed,) = recovery_review.list_events(context).operators[0].events
+        assert listed.hold_reason == recovery_review.DECISION_RECORDED
+
+        journal.reconcile(event, confirmed_at=START)
+        assert waits() == ("waiting_for_delivery", 1)
+        assert journal.drain(lambda *_: None) == 1
+    assert waits() is None
+
+
+@pytest.mark.parametrize(
+    ("administrators", "sale", "expected"),
+    [
+        (True, True, ("waiting_for_journal_check", None)),
+        (True, False, None),
+        (False, True, ("waiting_for_journal_check", None)),
+        (False, False, ("waiting_for_journal_check", None)),
+    ],
+)
+def test_a_queued_run_names_a_journal_that_taskbot_cannot_verify(
+    context, waits, monkeypatch, administrators, sale, expected
+):
+    """An elevated start leaves the journal to the Administrators. Empty, it blocks nothing."""
+    with closing(_journal(context)) as journal:
+        if sale:
+            journal.begin(NUMBER, START, "synthetic")
+    monkeypatch.setattr(reader, "_expected_owner", lambda *_: False)
+    monkeypatch.setattr(reader, "_administrators_own", lambda _: administrators)
+    assert waits() == expected
+
+
+def test_a_queued_run_names_a_damaged_journal(context, waits):
+    with closing(_journal(context)) as journal:
+        path = journal.folder / "pending.sqlite3"
+    path.write_bytes(b"not a journal")
+    assert waits() == ("waiting_for_journal_check", None)

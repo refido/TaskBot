@@ -277,7 +277,7 @@ async fn the_draft_summary_follows_the_form_without_customer_numbers() {
     );
     draft.single = true;
     draft.batch_source = true;
-    draft.batch_id = None;
+    draft.batches.clear();
     assert_eq!(
         value(&setup, draft, "Batch").as_deref(),
         Some("None selected")

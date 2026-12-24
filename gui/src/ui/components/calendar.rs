@@ -6,12 +6,15 @@ use eframe::egui::{self, RichText, Ui, vec2};
 pub struct Range {
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
+    /// Why the days outside cannot be picked.
+    pub grey: &'static str,
 }
 
 impl Range {
     pub const ANY: Self = Self {
         from: None,
         to: None,
+        grey: "Greyed days would reverse the date range.",
     };
 
     fn contains(&self, day: NaiveDate) -> bool {
@@ -138,7 +141,7 @@ pub fn pick(
             if !range.contains(first_of_month(month))
                 || !range.contains(first_of_month(month) + Months::new(1) - Days::new(1))
             {
-                ui.weak("Greyed days would reverse the date range.");
+                ui.weak(range.grey);
             }
             if picked.is_some() {
                 ui.close();
@@ -170,7 +173,7 @@ mod tests {
     fn picker_offers_no_day_that_reverses_the_range() {
         let range = Range {
             from: Some(day("2026-12-10")),
-            to: None,
+            ..Range::ANY
         };
         let mut h = Harness::new_ui_state(
             move |ui, text: &mut String| {

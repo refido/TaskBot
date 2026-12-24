@@ -93,11 +93,22 @@ class AccountRunner:
         processor: Any = None
         fence_failed = False
         self._selection_held = 0
+        shadow_on = rekap_shadow_enabled()
         shadow = (
             rekap_run.start(reporter, self.report_syncer, self.logger)
-            if rekap_shadow_enabled()
+            if shadow_on
             else None
         )
+        # With the check and settlement both off, the report files stay as they were
+        # before this record existed (P4).
+        if (
+            shadow_on
+            or self.settlement_factory is not None
+            or self.customer_fence is not None
+        ):
+            rekap_run.record_policy(
+                reporter, shadow, self.logger, switched_on=shadow_on
+            )
         database_source = getattr(config, "use_database_customers", False) is True
         if database_source:
             config.nik = []
@@ -196,6 +207,9 @@ class AccountRunner:
                             session.initialize_session()
                             processor = self.transaction_processor_factory(
                                 config, session.require_page(), reporter, limiter
+                            )
+                            processor.shop_profile_name = getattr(
+                                session, "profile_name", None
                             )
                             if self.customer_fence is not None:
                                 fence = self.customer_fence

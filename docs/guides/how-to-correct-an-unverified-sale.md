@@ -75,7 +75,9 @@ Without migration 009 the list still shows, and every item says
 9. **Wait for the result.** The worker applies the change between runs,
    usually within a minute ("Waiting for the worker", then "Applying"). If
    TaskBot shows **Not sure the request arrived**, choose **Check what
-   happened**. It sends the same request again and never a second one.
+   happened**. It sends the same request again and never a second one. If it
+   also says that the API does not offer corrections now, turn the switch on
+   again and restart both processes first.
 10. **If it is refused.** "The evidence changed since your review" means
     something happened to this item since you reviewed it, for example an
     automatic check settled it or a Rekap check now shows a row that looks
@@ -83,6 +85,11 @@ Without migration 009 the list still shows, and every item says
     the boxes again; a new warning can add a box. "The operator has a run"
     means a run used that operator. Try again after the run. A job that
     waited more than 10 minutes is refused and changes nothing.
+    "TaskBot no longer lists this event as open" means that another window or
+    an automatic check may have settled it, or that its journal cannot be read
+    now. TaskBot does not send your request again. Choose **Close**, then check
+    the refreshed list and the run's report. If the event is listed again,
+    review it from the start.
 11. **Afterwards.** The item leaves the list. The customer returns to its
     own batch and the next run may submit it again, unless its status
     blocks it (DEC-083).

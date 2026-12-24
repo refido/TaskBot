@@ -80,6 +80,44 @@ def test_original_shop_health_veto_survives_later_dashboard(shop, signal, expect
     assert page.remove_listener.call_count == len(callbacks)
 
 
+@pytest.mark.parametrize("login_url", [f"{SHOP}/login", "http://127.0.0.1:8/login"])
+@pytest.mark.parametrize(
+    ("later", "problem"),
+    [
+        (None, None),
+        (401, None),
+        (429, "shop_throttled"),
+        (503, "shop_error_page"),
+        ("throttle_text", "shop_throttled"),
+        ("closed", "shop_page_closed"),
+    ],
+)
+def test_a_problem_after_the_sign_out_is_still_seen(shop, login_url, later, problem):
+    """DEC-094: only a plain sign-out may be followed by a login."""
+    page, dashboard = shop
+    health = SaleSessionHealth(page, dashboard, SHOP)
+    health.start()
+    callbacks = dict(call.args for call in page.on.call_args_list)
+    page.url = login_url
+    page.main_frame.url = login_url
+    callbacks["framenavigated"](page.main_frame)
+    if later == "closed":
+        page.is_closed.return_value = True
+    elif later == "throttle_text":
+        page.get_by_text.return_value.first.is_visible.return_value = True
+    elif later is not None:
+        callbacks["response"](
+            SimpleNamespace(
+                request=SimpleNamespace(resource_type="xhr"),
+                url=f"{SHOP}/response",
+                status=later,
+            )
+        )
+    assert health.inspect() == "shop_signed_out"
+    assert health.problem_besides_sign_out() == problem
+    assert health.inspect() == "shop_signed_out"
+
+
 @pytest.mark.parametrize("signed_out", [True, False])
 def test_hard_navigation_never_reauthenticates_a_timed_out_sale(shop, signed_out):
     page, dashboard = shop

@@ -28,3 +28,14 @@ pub(crate) fn dot(ui: &mut Ui, tone: Tone, label: impl Into<egui::WidgetText>) {
         ui.label(label);
     });
 }
+
+/// Like `dot`, for a sentence: a long one wraps beside its dot.
+pub(crate) fn sentence(ui: &mut Ui, tone: Tone, text: &str) {
+    let color = tone_color(ui, tone);
+    ui.horizontal_top(|ui| {
+        let height = ui.text_style_height(&egui::TextStyle::Body);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(8., height), egui::Sense::hover());
+        ui.painter().circle_filled(rect.center(), 3.5, color);
+        ui.vertical(|ui| ui.label(text));
+    });
+}

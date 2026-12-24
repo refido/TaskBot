@@ -199,6 +199,12 @@ fn mark(
                 line(pen, &[(x + 3, y), (77, y - 1)]);
             }
         }
+        Page::ShopTools => {
+            ring(51, 21, 8.);
+            line(pen, &[(58, 17), (78, 7)]);
+            line(pen, &[(68, 12), (72, 19)]);
+            line(pen, &[(75, 8), (78, 14)]);
+        }
         Page::Help => {
             line(
                 pen,

@@ -383,6 +383,53 @@ async fn accessible_rekap_shadow_shows_read_only_run_evidence_when_present() {
 }
 
 #[tokio::test]
+async fn accessible_rekap_check_settings_show_the_recorded_limits_read_only() {
+    let browse = || Some(BrowseIntent::Run(run_id(0)));
+    let old_api = api(Scenario::ReadOnly).await;
+    let old = show(model_for(&old_api, Page::Runs, browse()).await);
+    old.get_by_label("Rekap check settings · Not recorded");
+    assert!(
+        old.query(By::new().label("Rekap check settings · Off"))
+            .is_none()
+    );
+
+    let shadow_api = api(Scenario::RekapShadow).await;
+    let mut harness = show(model_for(&shadow_api, Page::Runs, browse()).await);
+    harness.get_by_label("Rekap check settings · On").click();
+    for _ in 0..20 {
+        harness.run();
+    }
+    harness.get_by_label("The check started to read Rekap Penjualan with these limits.");
+    // The short numbers also stand elsewhere on the page; the unit test checks each pair.
+    for text in [
+        "Total time limit",
+        "90 s",
+        "Most data requests",
+        "Least time between requests",
+        "750 ms",
+        "Most repeat reads",
+        "Wait before a repeat read",
+        "12 s",
+        "Extra time on each side of a sale",
+        "7 s",
+        "Longest sale that can match",
+        "240 s",
+    ] {
+        harness.get_by_label(text);
+    }
+    let hint = "Its results are shown only while the backend runs with TASKBOT_REKAP_SHADOW=1.";
+    assert!(harness.query(By::new().label(hint)).is_none());
+
+    // The backend now runs with the check off, so it leaves the results out.
+    let snapshot = harness.state_mut().run_summary.snapshot.as_mut().unwrap();
+    snapshot.rekap_shadow = None;
+    for _ in 0..20 {
+        harness.run();
+    }
+    harness.get_by_label(hint);
+}
+
+#[tokio::test]
 async fn accessible_summary_customer_masking_and_collapse() {
     use crate::runs::summary::{Action, Page as CustomerPage, Response, Update, WirePage};
     let api = api(Scenario::CustomerRaw).await;

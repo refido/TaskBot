@@ -20,9 +20,11 @@ from src.database.quota_delivery.manual_correction import ReportCorrection
 from src.database.quota_delivery.recovery_reader import JournalEvent
 from src.database.quota_delivery.rekap_settlement_store import (
     REASON_CODES,
+    VERDICTS,
     SettlementCommand,
     SettlementRecord,
     SettlementState,
+    waits_for_owner,
 )
 from src.shared.rekap_settlement_projection import (
     OWNER_NO_SALE,
@@ -77,7 +79,8 @@ def _run(**changes: Any) -> RunRecord:
 def _settlement(
     verdict: str = "unverified_hold",
     reason: str = "insufficient_evidence",
-    state: SettlementState = SettlementState.COMPLETE,
+    # Where every published hold stays: nothing resolves or completes one (F805).
+    state: SettlementState = SettlementState.PUBLISHED,
     evidence_time: str = "2026-12-20T11:00:00+07:00",
 ) -> SettlementRecord:
     command = SettlementCommand(
@@ -169,7 +172,7 @@ def test_fingerprint_is_stable_hex_and_ignores_evidence_times() -> None:
         {"settlement": None},
         {"settlement": _settlement(verdict="not_sold")},
         {"settlement": _settlement(reason="count_exceeded")},
-        {"settlement": _settlement(state=SettlementState.PUBLISHED)},
+        {"settlement": _settlement(state=SettlementState.DECIDED)},
         {"settlement_unreadable": True},
         {"report": _report("missing")},
         {"report_refusal": "report_row_ambiguous"},
@@ -256,7 +259,11 @@ def test_a_reviewed_old_unverified_sale_is_allowed() -> None:
         ({"settlement": _settlement(verdict="sold")}, "already_settled"),
         ({"settlement": _settlement(verdict="audit_hold")}, "already_settled"),
         (
-            {"settlement": _settlement(state=SettlementState.PUBLISHED)},
+            {"settlement": _settlement(verdict="sold", state=SettlementState.COMPLETE)},
+            "already_settled",
+        ),
+        (
+            {"settlement": _settlement(state=SettlementState.DECIDED)},
             "already_settled",
         ),
         ({"report_refusal": "already_settled"}, "already_settled"),
@@ -275,6 +282,22 @@ def test_refusals_follow_the_order_the_owner_can_act_on(
 ) -> None:
     assert rc.refusal(_facts(**changes), NOW) == code
     assert code in rc.REFUSALS
+
+
+@pytest.mark.parametrize("state", list(SettlementState))
+@pytest.mark.parametrize("verdict", sorted(VERDICTS))
+def test_only_a_published_or_complete_hold_leaves_the_sale_to_the_owner(
+    verdict: str, state: SettlementState
+) -> None:
+    """F805: every stored verdict in every state."""
+    allowed = (verdict, state.value) in {
+        ("unverified_hold", "published"),
+        ("unverified_hold", "complete"),
+    }
+    record = _settlement(verdict=verdict, state=state)
+    assert waits_for_owner(record) is allowed
+    expected = None if allowed else "already_settled"
+    assert rc.refusal(_facts(settlement=record), NOW) == expected
 
 
 def test_the_earliest_time_itself_is_allowed() -> None:

@@ -23,6 +23,19 @@ from src.database.operator_quota_store.report_payload_records import (
 )
 
 
+@pytest.fixture
+def without_month_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests pin the operator table's own SQL.
+
+    `test_customer_anomalies_postgres.py` covers the monthly history on PostgreSQL.
+    """
+    monkeypatch.setattr(
+        operator_store_module.customer_anomalies,
+        "record_outcome",
+        lambda *_, **__: None,
+    )
+
+
 def test_database_config_loads_required_env_values():
     config = DatabaseConfig.from_env(
         {
@@ -500,6 +513,7 @@ def test_both_stores_keep_the_known_row_on_a_technical_error():
         assert f"Literal({TECHNICAL_ERROR_CODE})" in condition
 
 
+@pytest.mark.usefixtures("without_month_history")
 def test_sync_report_payloads_only_writes_the_supplied_batch():
     class FakeCursor:
         def __init__(self):
@@ -611,6 +625,7 @@ def test_sync_report_payloads_only_writes_the_supplied_batch():
     ]
 
 
+@pytest.mark.usefixtures("without_month_history")
 def test_database_sync_telemetry_uses_stable_operator_id(monkeypatch):
     log_contexts = []
 
@@ -723,6 +738,7 @@ def test_database_sync_telemetry_uses_stable_operator_id(monkeypatch):
     assert upsert_params[0] == "First Operator"
 
 
+@pytest.mark.usefixtures("without_month_history")
 def test_successful_repeat_reports_previous_transaction_time_to_sync_summary(tmp_path):
     class FakeCursor:
         def __init__(self):

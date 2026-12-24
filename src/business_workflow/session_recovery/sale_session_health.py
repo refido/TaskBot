@@ -27,6 +27,10 @@ def _origin(url: str) -> tuple[str, str]:
     return parts.scheme, parts.netloc
 
 
+def _is_login_url(url: str) -> bool:
+    return "login" in urlsplit(url).path.lower()
+
+
 class SaleSessionHealth:
     def __init__(self, page: Page, dashboard: Dashboard, shop_url: str) -> None:
         self.page = page
@@ -36,6 +40,8 @@ class SaleSessionHealth:
         self._browser = self._context.browser
         self._remove: list[Callable[[], None]] = []
         self.reason: str | None = None
+        # The first problem other than a sign-out. A new login cannot mend it.
+        self._other_problem: str | None = None
 
     def start(self) -> None:
         self._remove.extend(
@@ -67,8 +73,17 @@ class SaleSessionHealth:
 
     def inspect(self) -> str | None:
         """Read the current document and preserve the earliest negative signal."""
-        if self.reason is not None:
-            return self.reason
+        if self.reason is None:
+            self._read_document(signed_out_known=False)
+        return self.reason
+
+    def problem_besides_sign_out(self) -> str | None:
+        """The first problem that a new login cannot mend, or None."""
+        if self._other_problem is None:
+            self._read_document(signed_out_known=True)
+        return self._other_problem
+
+    def _read_document(self, *, signed_out_known: bool) -> None:
         try:
             if self.page.is_closed():
                 self._veto("shop_page_closed")
@@ -76,9 +91,11 @@ class SaleSessionHealth:
                 self._veto("shop_browser_disconnected")
             elif self.page.context is not self._context:
                 self._veto("shop_health_unavailable")
-            elif _origin(self.page.url) != self._origin:
+            elif _origin(self.page.url) != self._origin and not (
+                signed_out_known and _is_login_url(self.page.url)
+            ):
                 self._veto("shop_error_page")
-            elif is_login_page(self.page):
+            elif not signed_out_known and is_login_page(self.page):
                 self._veto("shop_signed_out")
             elif self.page.get_by_role(
                 "heading", name=_ERROR_HEADING
@@ -99,9 +116,10 @@ class SaleSessionHealth:
                 self._veto("shop_health_unavailable")
         except PlaywrightError, ValueError:
             self._veto("shop_health_unavailable")
-        return self.reason
 
     def _veto(self, reason: str) -> None:
+        if self._other_problem is None and reason != "shop_signed_out":
+            self._other_problem = reason
         if self.reason is None:
             self.reason = reason
 
@@ -117,7 +135,7 @@ class SaleSessionHealth:
     def _navigation(self, frame: Frame) -> None:
         if frame != self.page.main_frame:
             return
-        if "login" in urlsplit(frame.url).path.lower():
+        if _is_login_url(frame.url):
             self._veto("shop_signed_out")
         elif _origin(frame.url) != self._origin:
             self._veto("shop_error_page")

@@ -19,6 +19,9 @@ impl Controller {
         if !self.model.unlocked || self.model.page != Page::QueuePreview {
             return;
         }
+        if matches!(action, Action::Show) {
+            self.leave_anomaly();
+        }
         if let Some(request) = self.drafts.db2.dispatch(action) {
             self.db2_request = Some(request);
         }

@@ -1,7 +1,7 @@
 """Read-only comparison over a bounded Rekap reader."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from os import getenv
 from typing import Protocol, TypedDict
@@ -284,8 +284,20 @@ class Comparison:
                 or row not in snapshots[row.day]
                 or self._pre_click(index, row)
             ):
+                # Diagnostic only (F806): the day lists this sale under another ID. The
+                # day's own row cannot be opened again to compare the transaction, so
+                # nothing proves that both are one sale and it stays ambiguous.
+                renamed = len(matches) == 1 and row in (
+                    replace(known, report_id=row.report_id)
+                    for known in snapshots[row.day]
+                    if known.report_id != row.report_id
+                )
                 set_result(
-                    result, verdict="ambiguous", reason="search_attribution_ambiguous"
+                    result,
+                    verdict="ambiguous",
+                    reason="search_report_id_changed"
+                    if renamed and row not in snapshots[row.day]
+                    else "search_attribution_ambiguous",
                 )
             elif detail_matches(reader.detail(row.day, row), row):
                 claimed.add(row.report_id)

@@ -8,6 +8,11 @@ runner, reporter, quota journal and writer, with one shared pacing limiter, like
 `main.py`. One process per group of runs keeps masking, logging and pacing per run exactly
 as in a CLI run, and a browser crash never takes the supervisor down.
 
+Between two groups the supervisor also does one queued job of the owner
+(`src/controllers/maintenance_jobs.py`). A job that signs in to the shop gets a process of
+its own too, `api_worker.py --login <job_id>`, whose exit code is its only answer
+(`src/controllers/shop_login_jobs.py`).
+
 Bootstrap values read from `.env` (everything else comes from the database):
 `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_MAINTENANCE_NAME`,
 `DB_PREVIEW_USER`, `PGPASSFILE`, `LOG_*`, `TASKBOT_INTERACTION_DEBUG`, `TASKBOT_SECRET_KEY`
@@ -34,6 +39,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from src.controllers.worker_ownership import WorkerDatabase
+    from src.database.app_store.maintenance_store import Job
+    from taskbot_serve import ProcessGroup
 
 ROOT = Path(__file__).resolve().parent
 
@@ -94,15 +101,33 @@ def _poll_seconds(source: Mapping[str, str]) -> float:
 
 
 def supervise(stop_file: Path | None = None) -> None:
-    from src.controllers import run_execution, worker_ownership
+    with ExitStack() as ends_with_it:
+        _supervise(stop_file, ends_with_it)
+
+
+def _supervise(stop_file: Path | None, ends_with_it: ExitStack) -> None:
+    from src.controllers import (
+        database_maintenance,
+        rekap_capture_job,
+        run_execution,
+        session_export_job,
+        worker_ownership,
+    )
     from src.controllers.dedupe_execution import (
         DedupeDiscoveryTimeout,
         process_next_job,
         purge_plans,
     )
+    from src.controllers.maintenance_jobs import MaintenanceTurn
+    from src.controllers.recovery_lane import RecoveryLane
+    from src.controllers.rekap_search_channel import SearchNumbers, channel_address
+    from src.controllers.shop_login_jobs import ShopLogins
     from src.database.app_store.connection import AppDatabase
     from src.database.operator_quota_store.operator_targets import DatabaseConfig
+    from src.database.quota_delivery.quota_journal import recovery_directory
+    from src.database.quota_delivery.recovery_reader import JournalLocation
     from src.shared.environment import load_environment
+    from src.shared.owner_passphrase import VARIABLE as OWNER_ACTION_VERIFIER
 
     source = load_environment(dotenv_path=ROOT / ".env")
     bootstrap = bootstrap_environment(source)
@@ -127,9 +152,57 @@ def supervise(stop_file: Path | None = None) -> None:
         if not _DATABASE_OWNED.match(key)
     }
     child_environment.update(bootstrap, PYTHON_DOTENV_DISABLED="1")
-    recovery_enabled = source.get(
-        "TASKBOT_API_RECOVERY_ACTIONS", ""
-    ).strip().casefold() in {"1", "true"}
+
+    logins = ShopLogins(
+        database, config, partial(_start_login, child_environment), stopping=stopping
+    )
+    left_behind = _when_ended(database, stopping, logins.end_left_behind)
+    if left_behind is None:
+        return
+    session_export_job.discard(left_behind)
+    ends_with_it.enter_context(session_export_job.purging())
+    ends_with_it.enter_context(rekap_capture_job.purging())
+
+    def switched_on(name: str) -> bool:
+        return source.get(name, "").strip().casefold() in {"1", "true"}
+
+    def confirmed_on(name: str) -> bool:
+        # Without a passphrase no owner action is on, as in the API.
+        return switched_on(name) and bool(source.get(OWNER_ACTION_VERIFIER, "").strip())
+
+    numbers = SearchNumbers(rekap_capture_job.LIFETIME)
+    if confirmed_on(rekap_capture_job.SWITCH):
+        # Beside the runs, because the API sends a number while one of them works.
+        place = JournalLocation(
+            recovery_directory(), config.host, config.port, config.name
+        )
+        ends_with_it.enter_context(numbers.receiving(channel_address(place)))
+    recovery = RecoveryLane(
+        database,
+        config,
+        decisions=switched_on("TASKBOT_API_RECOVERY_ACTIONS"),
+        stopping=stopping,
+    )
+    maintenance = MaintenanceTurn(
+        database,
+        {
+            **database_maintenance.handlers(
+                database,
+                config,
+                enabled=switched_on(database_maintenance.SWITCH),
+                stopping=stopping,
+            ),
+            **session_export_job.handlers(
+                database, logins, enabled=confirmed_on(session_export_job.SWITCH)
+            ),
+            **rekap_capture_job.handlers(
+                database,
+                logins,
+                numbers,
+                enabled=confirmed_on(rekap_capture_job.SWITCH),
+            ),
+        },
+    )
     dedupe_enabled = True
     next_dedupe_purge = 0.0
     next_dedupe_discovery = 0.0
@@ -137,6 +210,16 @@ def supervise(stop_file: Path | None = None) -> None:
     while not stopping():
         _keep_gate(database)
         run_execution.apply_retention(database)
+        logins.settle()
+        if stopping():
+            break
+        may_claim = recovery.before_claim()
+        if stopping():
+            break
+        if not may_claim:
+            continue
+        # One job before each claim, so a run queue that never empties starves nobody.
+        maintenance.take()
         if stopping():
             break
         try:
@@ -149,18 +232,6 @@ def supervise(stop_file: Path | None = None) -> None:
                 "api_server.py, cancel that run and queue it again."
             ) from None
         if not claimed:
-            if recovery_enabled:
-                from src.controllers.recovery_actions import process_next_recovery
-
-                try:
-                    process_next_recovery(database, config)
-                except Exception as exc:  # noqa: BLE001 - maintenance must never end supervision.
-                    recovery_enabled = False
-                    print(
-                        f"Recovery paused for this worker: {type(exc).__name__}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
             if dedupe_enabled and time.monotonic() >= next_dedupe_discovery:
                 try:
                     process_next_job(database, config)
@@ -191,17 +262,18 @@ def supervise(stop_file: Path | None = None) -> None:
             else subprocess.call
         )
         stop_args = ["--stop-file", str(stop_file)] if stop_file is not None else []
-        code = launch(
-            [
-                sys.executable,
-                str(ROOT / "api_worker.py"),
-                "--execute",
-                *stop_args,
-                *ids,
-            ],
-            cwd=ROOT,
-            env=child_environment,
-        )
+        with recovery.beside_runs():
+            code = launch(
+                [
+                    sys.executable,
+                    str(ROOT / "api_worker.py"),
+                    "--execute",
+                    *stop_args,
+                    *ids,
+                ],
+                cwd=ROOT,
+                env=child_environment,
+            )
         left = _recover(database, stopping, [run.run_id for run in claimed])
         if left is None:
             return
@@ -243,16 +315,35 @@ def _recover(
     from src.controllers.worker_ownership import (
         MissingReceiptError,
         ReceiptAccessError,
-        RunStillActiveError,
     )
+
+    def recover() -> list[uuid.UUID]:
+        if run_ids is None:
+            return run_execution.recover_interrupted_runs(database)
+        return run_execution.recover_interrupted_runs(database, run_ids)
+
+    try:
+        return _when_ended(database, stopping, recover)
+    except MissingReceiptError as exc:
+        raise SystemExit(
+            f"{exc} Nothing was changed. Make sure that no TaskBot worker runs on "
+            "any PC, then run: uv run --locked api_worker.py --release-unowned"
+        ) from None
+    except ReceiptAccessError as exc:
+        raise SystemExit(f"{exc} Nothing was changed.") from None
+
+
+def _when_ended[T](
+    database: WorkerDatabase, stopping: Callable[[], bool], recover: Callable[[], T]
+) -> T | None:
+    """Recover once no process of an earlier worker is active; None when stopped first."""
+    from src.controllers.worker_ownership import RunStillActiveError
 
     announced = False
     while True:
         _keep_gate(database)
         try:
-            if run_ids is None:
-                return run_execution.recover_interrupted_runs(database)
-            return run_execution.recover_interrupted_runs(database, run_ids)
+            return recover()
         except RunStillActiveError as exc:
             if not announced:
                 print(f"{exc} Waiting for it to finish.", flush=True)
@@ -260,13 +351,40 @@ def _recover(
             if stopping():
                 return None
             time.sleep(1)
-        except MissingReceiptError as exc:
-            raise SystemExit(
-                f"{exc} Nothing was changed. Make sure that no TaskBot worker runs on "
-                "any PC, then run: uv run --locked api_worker.py --release-unowned"
-            ) from None
-        except ReceiptAccessError as exc:
-            raise SystemExit(f"{exc} Nothing was changed.") from None
+
+
+# What could write a login's secrets somewhere else, and what its process never needs.
+_NOT_FOR_LOGINS = re.compile(
+    r"DEBUG(?:_.*)?|PWDEBUG|SSLKEYLOGFILE|TASKBOT_INTERACTION_.*|TASKBOT_API_TOKEN|"
+    r"TASKBOT_OWNER_ACTION_VERIFIER",
+    re.IGNORECASE,
+)
+
+
+def _start_login(environment: Mapping[str, str], job: Job) -> ProcessGroup:
+    """Start the process of a job that signs in to the shop. All its output is dropped."""
+    from taskbot_serve import ProcessGroup
+
+    group = ProcessGroup()
+    try:
+        group.start(
+            [sys.executable, str(ROOT / "api_worker.py"), "--login", str(job.job_id)],
+            cwd=ROOT,
+            env={
+                key: value
+                for key, value in environment.items()
+                if not _NOT_FOR_LOGINS.fullmatch(key)
+            },
+            # Only a searched customer number comes this way (`ShopLogins.run`).
+            stdin=subprocess.PIPE if job.request.get("search") else subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except BaseException:
+        group.close()
+        raise
+    return group
 
 
 def release_unowned() -> None:
@@ -308,20 +426,55 @@ def execute(run_ids: Sequence[uuid.UUID], stop_file: Path | None = None) -> int:
         return _execute_owned(run_ids, stop_file)
 
 
+def _own_bootstrap() -> dict[str, str]:
+    """The bootstrap values of a started process, which reads the rest from the database."""
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+    for key in [key for key in os.environ if _DATABASE_OWNED.match(key)]:
+        del os.environ[key]
+    return bootstrap_environment(os.environ)
+
+
+def log_in(job_id: uuid.UUID) -> int:
+    """Do one job that signs in to the shop, once. Only its exit code says how it ended."""
+    from src.controllers import (
+        rekap_capture_job,
+        session_export_job,
+        shop_login_jobs,
+    )
+    from src.controllers.worker_ownership import WorkerOwnershipError
+    from src.database.app_store.connection import AppDatabase
+    from src.database.operator_quota_store.operator_targets import DatabaseConfig
+    from src.shared.credential_cipher import CredentialCipher
+
+    try:
+        with shop_login_jobs.receipts().execute_once([job_id]):
+            bootstrap = _own_bootstrap()
+            config = DatabaseConfig.from_env(bootstrap, load_env_file=False)
+            cipher = CredentialCipher.from_env(bootstrap, load_env_file=False)
+            database = AppDatabase.for_writer(config)
+            # Each one refuses a job that is not its own.
+            for_capture = (
+                shop_login_jobs.kind_of(database, job_id) == rekap_capture_job.KIND
+            )
+            feature = rekap_capture_job if for_capture else session_export_job
+            return feature.execute(database, cipher, job_id)
+    except WorkerOwnershipError:
+        return 1
+
+
 def _execute_owned(run_ids: Sequence[uuid.UUID], stop_file: Path | None) -> int:
     from src.controllers import run_execution
     from src.database.app_store.connection import AppDatabase
     from src.database.operator_quota_store.operator_targets import DatabaseConfig
     from src.shared.credential_cipher import CredentialCipher
 
-    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
-    for key in [key for key in os.environ if _DATABASE_OWNED.match(key)]:
-        del os.environ[key]
-    bootstrap = bootstrap_environment(os.environ)
+    bootstrap = _own_bootstrap()
     database_config = DatabaseConfig.from_env(bootstrap, load_env_file=False)
     database = AppDatabase.for_writer(database_config)
     cipher = CredentialCipher.from_env(bootstrap, load_env_file=False)
     try:
+        # Before any customer is loaded or chosen, so no sale can slip in between.
+        journals = run_execution.watch_journals(database, database_config)
         settings, prepared = run_execution.prepare_runs(database, cipher, run_ids)
     except Exception as exc:  # noqa: BLE001 - nothing ran; the runs go to review.
         error_type = type(exc).__name__
@@ -358,6 +511,7 @@ def _execute_owned(run_ids: Sequence[uuid.UUID], stop_file: Path | None) -> int:
         database,
         to_run,
         report_database=AppDatabase.for_writer(database_config, connect_timeout=2),
+        journals=journals,
     )
 
 
@@ -380,6 +534,7 @@ def _run_accounts(
     *,
     report_database: Any,
     stop_file: Path | None = None,
+    journals: Any = None,
 ) -> int:
     import main as cli
     from src.business_workflow.operator_run.account_runner import AccountRunner
@@ -463,20 +618,10 @@ def _run_accounts(
         )
 
     def customer_fence(run: Any) -> Any:
-        """With the switch on, the customers whose sale is still being settled (DEC-091).
-
-        The database queue leaves a final decision to its own rules (`queue_rules`). A
-        sale written to an operator table since the run was claimed fences too, so a
-        customer chosen before another run sold it is not sold again (`sold_since`).
-        """
+        """With the switch on, the customers whose sale is still being settled (DEC-091)."""
         if not settlement_enabled():
             return None
-        return partial(
-            run_execution.held_customer_numbers,
-            database,
-            queue_rules=run.source == "database_queue",
-            sold_since=run.started_at,
-        )
+        return run_execution.sale_fence(database, run, journals)
 
     def run_account(account: Any) -> tuple[str, bool]:
         run = by_operator[account.operator_id].run
@@ -579,6 +724,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 [uuid.UUID(value) for value in arguments[3:]], Path(arguments[2])
             )
         return execute([uuid.UUID(value) for value in arguments[1:]])
+    if len(arguments) == 2 and arguments[0] == "--login":
+        return log_in(uuid.UUID(arguments[1]))
     if len(arguments) == 2 and arguments[0] == "--stop-file":
         supervise(Path(arguments[1]))
         return 0

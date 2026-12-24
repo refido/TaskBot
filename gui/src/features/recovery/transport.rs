@@ -12,20 +12,36 @@ use crate::{
 
 const CORRECTIONS: [&str; 3] = ["v1", "recovery", "corrections"];
 
-async fn preview(api: &Api, token: &str, event: uuid::Uuid) -> Result<Box<Preview>, Problem> {
+/// Any other 404, such as one from an API without the correction routes, says nothing about the
+/// event, so it stays a failed request.
+fn gone(error: &Error) -> bool {
+    matches!(error, Error::Http { status, body }
+        if status.as_u16() == 404 && body.code == "recovery_event_not_found")
+}
+
+/// The preview of one event, wrapped by `found`, or `Reply::Gone`.
+async fn preview(
+    api: &Api,
+    token: &str,
+    event: uuid::Uuid,
+    found: fn(Box<Preview>) -> Reply,
+) -> Result<Reply, Problem> {
     let id = event.to_string();
-    let preview: Preview = api
-        .get(
+    let reply = api
+        .get::<Preview>(
             token,
             &["v1", "recovery", "events", &id, "correction-preview"],
             &[("decision", "no_sale")],
         )
-        .await
-        .map_err(problem)?;
-    if preview.candidate.event_id != event || preview.fingerprint.len() != 64 {
-        return Err(Problem::Response);
+        .await;
+    match reply {
+        Ok(preview) if preview.candidate.event_id == event && preview.fingerprint.len() == 64 => {
+            Ok(found(Box::new(preview)))
+        }
+        Ok(_) => Err(Problem::Response),
+        Err(error) if gone(&error) => Ok(Reply::Gone(event)),
+        Err(error) => Err(problem(error)),
     }
-    Ok(Box::new(preview))
 }
 
 fn same_job(job: CorrectionJob, key: uuid::Uuid) -> Result<Reply, Problem> {
@@ -66,19 +82,20 @@ pub async fn read(api: &Api, token: &str, query: Query) -> Result<Reply, Problem
                     "drain"
                 }
             };
-            let job: Job = api
-                .dedupe_post(
+            let reply = api
+                .dedupe_post::<Job>(
                     token,
                     &["v1", "recovery", "events", &event.to_string(), path],
                     Some(body),
                     Some(key),
                 )
-                .await
-                .map_err(problem)?;
-            if job.job_id != key {
-                return Err(Problem::Response);
+                .await;
+            match reply {
+                Ok(job) if job.job_id == key => Ok(Reply::Job(job)),
+                Ok(_) => Err(Problem::Response),
+                Err(error) if gone(&error) => Ok(Reply::Gone(event)),
+                Err(error) => Err(problem(error)),
             }
-            Ok(Reply::Job(job))
         }
         Query::Job(key) => {
             let job: Job = api
@@ -152,29 +169,30 @@ pub async fn read(api: &Api, token: &str, query: Query) -> Result<Reply, Problem
             };
             Ok(Reply::Number(event, number))
         }
-        Query::Preview(event) => Ok(Reply::Preview(preview(api, token, event).await?)),
+        Query::Preview(event) => preview(api, token, event, Reply::Preview).await,
         Query::Correct(request) => {
             let body = serde_json::json!({
                 "decision": "no_sale", "checks": request.checks, "source": "gui"
             });
             let id = request.event.to_string();
             let reply = api
-                .correction_post::<CorrectionJob>(
+                .reviewed_post::<CorrectionJob>(
                     token,
                     &["v1", "recovery", "events", &id, "corrections"],
                     body,
-                    request.key,
+                    Some(request.key),
                     &request.fingerprint,
                 )
                 .await;
             match reply {
                 Ok(job) => same_job(job, request.key),
                 Err(Error::Http { status, .. }) if status.as_u16() == 412 => {
-                    Ok(Reply::Stale(preview(api, token, request.event).await?))
+                    preview(api, token, request.event, Reply::Stale).await
                 }
                 Err(Error::Http { status, body }) if matches!(status.as_u16(), 409 | 422) => {
                     Ok(Reply::Refused(body.code))
                 }
+                Err(error) if gone(&error) => Ok(Reply::Gone(request.event)),
                 Err(error) => Err(problem(error)),
             }
         }

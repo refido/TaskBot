@@ -34,7 +34,7 @@ from src.controllers.context import PROJECT_ROOT
 from src.controllers.recovery_actions import SWITCH as RECOVERY
 from src.controllers.recovery_actions import process_next_recovery
 from src.database.app_store import run_store
-from src.database.quota_delivery import manual_correction
+from src.database.quota_delivery import manual_correction, recovery_reader
 from src.database.quota_delivery.recovery_reader import JournalLocation
 from src.shared.rekap_settlement_projection import ARTIFACT, MANUAL_SWITCH
 
@@ -264,6 +264,23 @@ def test_changed_evidence_stops_the_worker_before_any_write(
     assert audit["result_code"] == "evidence_changed"
     assert audit["applied_fingerprint"] != audit["preview_fingerprint"]
     assert audit["changes"] == []
+    assert setup.open_event()
+    assert setup.report_effect() is None
+
+
+def test_a_journal_that_changed_hands_refuses_the_correction_by_name(
+    setup: Setup, playwright: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(manual_correction, "MIN_WAIT", timedelta(0))
+    key = str(uuid.uuid4())
+    with setup.server as origin, _client(playwright, origin) as client:
+        etag = client.get(setup.url + "/correction-preview").headers["etag"]
+        assert _post(client, setup.url, key, etag, CHECKS).status == 202
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery_reader, "_expected_owner", lambda *_: False)
+        setup.work()
+    audit = setup.audit(key)
+    assert (audit["result_code"], audit["changes"]) == ("journal_unavailable", [])
     assert setup.open_event()
     assert setup.report_effect() is None
 

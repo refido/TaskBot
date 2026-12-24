@@ -1,13 +1,18 @@
 mod write;
 pub use write::{EditIntent, WriteAction, WriteCompletion, WriteIssue, WriteJob, WriteSuccess};
+mod anomaly_shell;
 mod browse;
 mod customers;
 mod db2_shell;
 mod dedupe;
 mod diagnostics;
+mod maintenance_shell;
+mod owner_action_shell;
 mod recovery;
+mod rekap_capture_shell;
 mod run_queue;
 mod search;
+mod session_export_shell;
 mod standalone_runs;
 pub(crate) use browse::valid_operator_id;
 pub use browse::{BrowseIntent, Docs, LocalAction};
@@ -51,8 +56,14 @@ pub enum Intent {
     RecoveryForRun(crate::recovery::Focus),
     StandaloneRuns(crate::standalone_runs::Action),
     Db2(crate::db2_preview::Action),
+    Anomaly(crate::anomaly::Action),
+    Maintenance(crate::maintenance::Action),
+    OwnerAction(crate::owner_action::Action),
+    SessionExport(crate::session_export::Action),
+    RekapCapture(crate::rekap_capture::Action),
     Summary(crate::runs::summary::Action),
     PrepareBatch(uuid::Uuid),
+    PrepareBatches,
     RunQueue(crate::run_queue::Action),
     UseSaved,
     ForgetToken,
@@ -107,6 +118,10 @@ pub struct Controller {
     customer_pending: bool,
     search_pending: Option<crate::search::Query>,
     dedupe_pending: Option<crate::dedupe::Query>,
+    anomaly_request: Option<crate::anomaly::Request>,
+    maintenance_request: Option<crate::maintenance::Request>,
+    session_export_request: Option<crate::session_export::Request>,
+    rekap_capture_request: Option<crate::rekap_capture::Request>,
     db2_request: Option<crate::db2_preview::Request>,
     /// Same-day comparisons to discard on the API after Lock, with the token they need.
     db2_discards: Vec<(Arc<Zeroizing<String>>, crate::db2_preview::Request)>,
@@ -171,6 +186,10 @@ impl Controller {
         match intent {
             Intent::Edit(intent) => self.edit(intent, clock),
             Intent::PrepareBatch(id) => self.prepare_batch(id, clock),
+            Intent::PrepareBatches => {
+                let picks = self.drafts.batch_picks.clone();
+                self.prepare_batches(picks, clock);
+            }
             Intent::RunQueue(action) => self.run_queue_action(action, clock),
             Intent::Unlock => {
                 let mut token = std::mem::take(&mut self.drafts.token);
@@ -207,6 +226,7 @@ impl Controller {
                 self.model.run_queue.cancel = None;
                 self.model.run_queue.setup = None;
                 self.drafts.queue = Default::default();
+                self.drafts.batch_picks.clear();
                 self.model.page = page;
                 self.reset_customers(clock);
                 self.reset_search();
@@ -215,6 +235,11 @@ impl Controller {
                 self.model.standalone_runs.leave();
                 self.drafts.db2.leave();
                 self.db2_request = None;
+                self.leave_anomaly();
+                self.model.maintenance.leave();
+                self.model.session_export.leave();
+                self.drafts.rekap_capture.leave();
+                self.drafts.owner_action.leave();
                 self.model.browse = crate::read::Browse::default();
                 self.model.paste = PasteDraft::default();
                 self.query_changed(true, clock);
@@ -230,6 +255,11 @@ impl Controller {
             }
             Intent::StandaloneRuns(action) => self.standalone_runs_action(action, clock),
             Intent::Db2(action) => self.db2_action(action),
+            Intent::Anomaly(action) => self.anomaly_action(action, clock),
+            Intent::Maintenance(action) => self.maintenance_action(action),
+            Intent::OwnerAction(action) => self.owner_action(action),
+            Intent::SessionExport(action) => self.session_export_action(action),
+            Intent::RekapCapture(action) => self.rekap_capture_action(action),
             Intent::Summary(action) => {
                 use crate::runs::summary::{Action, Selection};
                 if self.model.browse.run.is_none() {
@@ -315,6 +345,7 @@ impl Controller {
             ..Default::default()
         };
         self.drafts.queue = Default::default();
+        self.drafts.batch_picks.clear();
         self.interrupted_dedupe |= self.dedupe_confirmation.is_some()
             || self
                 .model
@@ -339,6 +370,12 @@ impl Controller {
         self.model.diagnostics = Default::default();
         self.diagnostics_asked = None;
         self.db2_lock(discard_token);
+        self.drafts.anomaly.lock();
+        self.anomaly_request = None;
+        self.maintenance_lock();
+        self.session_export_lock();
+        self.rekap_capture_lock();
+        self.drafts.owner_action.lock();
         self.close_editor();
         self.queued_write = None;
         self.retained_batch = None;
@@ -366,8 +403,13 @@ impl Controller {
 
     pub fn advance(&mut self, clock: &Clock, visible: bool) -> Option<Poll> {
         self.tick_dedupe(clock, visible);
+        self.maintenance_tick(clock, visible);
+        self.session_export_tick(clock, visible);
+        self.rekap_capture_tick(clock, visible);
+        self.owner_action_tick(clock, visible);
         if !visible {
             self.drafts.db2.reveal = false;
+            self.drafts.anomaly.reveal = false;
             self.model.customers.reveal = false;
             self.reveal_void |= self.model.search.busy || self.model.dedupe.busy;
         }
@@ -463,6 +505,10 @@ impl Controller {
             .chain(stale)
             .chain(self.model.search.reveal_until)
             .chain(self.dedupe_wake(clock))
+            .chain(self.maintenance_wake(clock))
+            .chain(self.session_export_wake())
+            .chain(self.rekap_capture_wake())
+            .chain(self.drafts.owner_action.wake())
             .chain(self.model.recovery.reveal_until)
             .min()
             .map(|due| due.saturating_sub(clock.elapsed))

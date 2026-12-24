@@ -2,6 +2,7 @@
 
 import json
 import socket
+from collections.abc import Callable
 from contextlib import suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -80,6 +81,8 @@ class WorkerShop(LoopbackHTTPServer):
         # Without a Rekap ledger: the synthetic transaction ID of each
         # operator's last sale, served on the receipt route (DEC-073).
         self.receipt_ids: dict[str, str] = {}
+        # Optional: called at each lookup before the page is served.
+        self.on_lookup: Callable[[], object] | None = None
 
     @property
     def origin(self) -> str:
@@ -111,6 +114,15 @@ class WorkerHandler(BaseHTTPRequestHandler):
             self.send_header(
                 "Set-Cookie", f"phase1op={operator}; Path=/; SameSite=Strict; HttpOnly"
             )
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def signed_out_page(self, content: str) -> None:
+        body = ('<!doctype html><meta charset="utf-8">' + content).encode()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Set-Cookie", "phase1op=; Path=/; Max-Age=0; HttpOnly")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -356,6 +368,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
             name = LABELS[nik]
             self.shop.current[operator] = name
             self.shop.events.append([operator, "lookup", name])
+            if self.shop.on_lookup is not None:
+                self.shop.on_lookup()
             self.page(self.display_customer(QUOTA if name == "quota" else TRANSACTION))
         elif self.path == "/review" and name in {"sale", "other"}:
             self.page(
@@ -371,6 +385,13 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 nik = next(nik for nik, label in LABELS.items() if label == name)
                 sale = ledger.add(operator, nik)
                 ledger.stock[operator] -= 1
+                if ledger.sign_out is not None:
+                    pending = MARKER + "<h2>Outcome pending</h2>"
+                    self.signed_out_page(
+                        LOGIN if ledger.sign_out == "login" else pending
+                    )
+                    ledger.sign_out = None
+                    return
                 if ledger.outcome == "unconfirmed_present":
                     self.page(MARKER + "<h2>Outcome pending</h2>")
                     return

@@ -14,6 +14,9 @@ from warnings import catch_warnings, simplefilter
 
 import psycopg2
 
+from src.database import customer_anomalies
+from src.shared.logging_utils import logger
+
 if TYPE_CHECKING:
     from psycopg2.extensions import cursor
 
@@ -88,13 +91,36 @@ def _preview_day(db_cursor: cursor) -> date:
     return result[0]
 
 
+def read_anomalies(db_cursor: cursor, operator: int, business_day: date) -> list[int]:
+    """The customers whom the three-month rule keeps out of this operator's queue.
+
+    Refuses when it cannot see them: only the owner puts such a customer back in the queue.
+    """
+    history = customer_anomalies.read_history(
+        db_cursor, operator=operator, business_day=business_day
+    )
+    if history.unseen:
+        raise PreviewAccessError(
+            "The preview login cannot read the monthly customer history, so customers who "
+            "wait for the owner cannot be left out. Run public.taskbot_grant_month_history "
+            "(migration 010) for this login."
+        )
+    if history.state == "unreadable":
+        logger.bind(event="database.month_history.unreadable").warning(
+            "The preview login cannot read the monthly customer history. Once three "
+            "complete months exist, there is no database queue without it"
+        )
+    return [customer.customer_number for customer in history.customers]
+
+
 def preview_statement(
     *,
     operator: int,
     business_day: date,
     first_processing_day: bool,
     outside_sales: OutsideSales | None,
-) -> tuple[str, dict[str, date | str | bool | int | None]]:
+    anomalies: list[int],
+) -> tuple[str, dict[str, object]]:
     """Bind the DB2 classifier for either area using fixed operator tables."""
     # Only the fixed, quoted identifiers are interpolated. Bind every input value.
     statement = _QUERY_PATH.read_text(encoding="utf-8").format(
@@ -108,6 +134,8 @@ def preview_statement(
         "inside": outside_sales is None,
         "outside_gate": None if outside_sales is None else outside_sales.gate,
         "outside_capacity": 0 if outside_sales is None else outside_sales.capacity,
+        "anomalies": anomalies,
+        "anomaly_reason": customer_anomalies.REVIEW_REASON,
     }
 
 
@@ -125,6 +153,7 @@ def read_preview(
         business_day=business_day,
         first_processing_day=first_processing_day,
         outside_sales=outside_sales,
+        anomalies=read_anomalies(db_cursor, operator, business_day),
     )
     db_cursor.execute(statement, parameters)
     return cast("list[PreviewRow]", db_cursor.fetchall())
@@ -260,6 +289,30 @@ def _capture_preview(
         first_processing_day=args.first_processing_day,
         outside_sales=outside_sales,
     )
+
+
+def _describe_rule(history: customer_anomalies.History) -> str:
+    """Say whether the three-month rule works, so an empty result is not misread."""
+    if history.state == "not_installed":
+        return "Three-month rule: off. Migration 010 is not installed."
+    if history.state == "unreadable":
+        return (
+            "Three-month rule: off. The preview login cannot read the monthly history. "
+            "Once three complete months exist, there is no queue without it."
+        )
+    text = ""
+    if history.state == "stopped":
+        text = "recording is stopped for this operator. "
+    elif history.state == "collecting" and history.recording_since is not None:
+        since = history.recording_since.astimezone(customer_anomalies.WIB).date()
+        text = (
+            f"recording since {since}, so this operator has three complete months "
+            f"on {history.first_review_day} at the earliest. "
+        )
+    # Months of the other operator can hold a customer back in every state.
+    waiting = len(history.customers)
+    who = "1 customer waits" if waiting == 1 else f"{waiting} customers wait"
+    return f"Three-month rule: {text}{who} for the owner."
 
 
 def _closing_outside_sales() -> OutsideSales:
@@ -399,6 +452,12 @@ def main(argv: list[str] | None = None) -> int:
             return _compare_day(args, business_day, rows, outside_sales)
         if args.compare_manual:
             return _compare_manual(args, business_day, rows)
+        with preview_snapshot(
+            host=args.host, port=args.port, database=args.database, user=args.user
+        ) as (db_cursor, today):
+            history = customer_anomalies.read_history(
+                db_cursor, operator=args.operator, business_day=today
+            )
     except EOFError, KeyboardInterrupt:
         if args.compare_manual:
             print("Manual comparison ended before a list was entered.", file=sys.stderr)
@@ -420,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
     offered = sum(position is not None for position, *_ in rows)
     print(f"{business_day} WIB | Operator {args.operator} | {args.area} Lowokwaru")
     print(f"{offered} eligible | {len(rows) - offered} for review")
-    print("Anomaly history is unavailable on the existing operator tables.")
+    print(_describe_rule(history))
     if outside_sales is not None and outside_sales.reaches_target(offered):
         print(
             "Warning: current or projected outside sales reach the 30% monthly target."

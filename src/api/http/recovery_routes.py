@@ -14,7 +14,7 @@ from urllib.parse import unquote
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 
 from src.api.http.auth import require_token
-from src.api.http.errors import ERROR_RESPONSES
+from src.api.http.errors import ERROR_RESPONSES, is_owner_action_path
 from src.api.http.models import ErrorResponse
 from src.api.http.routes import Context, Responses
 from src.controllers import recovery_review
@@ -46,7 +46,10 @@ def is_recovery_path(path: str) -> bool:
 
 
 class HideRecoveryAccess(logging.Filter):
-    """Avoid logging raw URL data, including invalid IDs and arbitrary query strings."""
+    """Avoid logging raw URL data, including invalid IDs and arbitrary query strings.
+
+    The same for owner actions: a client may put the passphrase in the URL by mistake.
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
@@ -54,7 +57,7 @@ class HideRecoveryAccess(logging.Filter):
             isinstance(args, tuple)
             and len(args) == 5
             and isinstance(args[2], str)
-            and is_recovery_path(args[2])
+            and (is_recovery_path(args[2]) or is_owner_action_path(args[2]))
         )
 
 

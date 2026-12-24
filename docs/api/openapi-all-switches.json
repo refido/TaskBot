@@ -2257,7 +2257,7 @@
           "runs"
         ],
         "summary": "Queue runs across operators",
-        "description": "**Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.\n\nUses the global database switch to choose database or input mode. 202 queues eligible operators in one transaction. 200 returns the existing runs.",
+        "description": "**Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.\n\nUses the global database switch to choose database or input mode. `batch_ids` instead names one open batch per operator. 202 queues eligible operators in one transaction. 200 returns the existing runs.",
         "operationId": "create_run_all_v1_runs_post",
         "security": [
           {
@@ -2298,6 +2298,15 @@
                     "operator_ids": [
                       "operator_01"
                     ]
+                  }
+                },
+                "batches": {
+                  "summary": "Queue one named batch per operator",
+                  "value": {
+                    "batch_ids": {
+                      "operator_01": "00000000-0000-4000-8000-000000000001",
+                      "operator_02": "00000000-0000-4000-8000-000000000002"
+                    }
                   }
                 }
               }
@@ -3356,6 +3365,249 @@
             "BearerToken": []
           }
         ]
+      }
+    },
+    "/v1/operators/{operator_id}/anomalies": {
+      "get": {
+        "tags": [
+          "operators"
+        ],
+        "summary": "List customers held back by the three-month rule",
+        "description": "Customers of this operator, inside and outside Lowokwaru, whose status was `Max kuota reached` in each of three consecutive complete WIB months without a confirmed sale. The queue preview shows them as `Maximum quota three months in a row without a sale, needs owner review`. Read-only.",
+        "operationId": "list_anomalies_v1_operators__operator_id__anomalies_get",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operator_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+              "title": "Operator Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Maximum rows to return.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Maximum rows to return."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "description": "Rows to skip, oldest streak first.",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Rows to skip, oldest streak first."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyListOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query parameters or `unsupported_operator_table` for operators outside OPERATOR_1 and OPERATOR_2.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The read-only preview login or database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operators/{operator_id}/anomalies/{review_id}/return": {
+      "post": {
+        "tags": [
+          "operators"
+        ],
+        "summary": "Return one reviewed customer to the queue",
+        "description": "The owner's decision for one row of the list. Needs If-Match with the row's fingerprint. TaskBot does not identify the person: like every data route, this one trusts the holder of the owner's token. Counting starts again with the next full WIB month. The same request again returns the first decision.",
+        "operationId": "return_customer_v1_operators__operator_id__anomalies__review_id__return_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operator_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+              "title": "Operator Id"
+            }
+          },
+          {
+            "name": "review_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Review Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\"?[0-9a-f]{64}\"?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnomalyReturnIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyReturnOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query parameters or `unsupported_operator_table` for operators outside OPERATOR_1 and OPERATOR_2.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The read-only preview login or database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown operator or review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The customer changed after the review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/recovery/events": {
@@ -5487,10 +5739,1553 @@
           }
         }
       }
+    },
+    "/v1/database/init": {
+      "post": {
+        "tags": [
+          "database maintenance"
+        ],
+        "summary": "Create the missing operator tables",
+        "description": "Queues the creation of `OPERATOR_1` and `OPERATOR_2` in the database that is in use, as far as they are missing. It never creates a database, changes an existing table or resets a quota. With both tables present it changes nothing. A new table still needs the login rights of migration 004. **Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.",
+        "operationId": "initialize_database_v1_database_init_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again.",
+              "examples": [
+                "2026-12-01-operator_01-a"
+              ],
+              "title": "Idempotency-Key"
+            },
+            "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceConfirmIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wrong state or a reused key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceJobOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/sync-report": {
+      "post": {
+        "tags": [
+          "database maintenance"
+        ],
+        "summary": "Synchronize a finished run's report with the database again",
+        "description": "Queues the synchronization of the run's own report with the operator table that the operator uses now. A sale is added only when the database has no trace of it: a repeated request never counts a sale twice, and an uncertain row is held and left unchanged. Only a report with complete customer numbers can be synchronized (409 `report_masked`). The operator may have no queued or running run (409 `operator_busy`). **Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.",
+        "operationId": "synchronize_report_v1_runs__run_id__sync_report_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again.",
+              "examples": [
+                "2026-12-01-operator_01-a"
+              ],
+              "title": "Idempotency-Key"
+            },
+            "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceConfirmIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wrong state or a reused key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceJobOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/maintenance/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "database maintenance"
+        ],
+        "summary": "Read one maintenance job",
+        "operationId": "read_maintenance_job_v1_maintenance_jobs__job_id__get",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/maintenance/jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "database maintenance"
+        ],
+        "summary": "Cancel a queued maintenance job",
+        "description": "A cancelled job changes nothing. A job that already started or ended cannot be cancelled (409 `maintenance_job_not_queued`).",
+        "operationId": "cancel_maintenance_job_v1_maintenance_jobs__job_id__cancel_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wrong state or a reused key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/owner-actions/challenges": {
+      "post": {
+        "tags": [
+          "owner actions"
+        ],
+        "summary": "Ask the owner to confirm an action that signs in to the shop",
+        "description": "Opens a challenge for one action, operator and day. It lasts two minutes, allows one try and replaces an open one for the same action. The action's own request then sends its ID, the typed text and the owner's passphrase. This request starts nothing.",
+        "operationId": "create_challenge_v1_owner_actions_challenges_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerChallengeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerChallengeOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`owner_actions_locked`: five wrong passphrases within 15 minutes. Try again after `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next try.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1.0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ]
+      }
+    },
+    "/v1/owner-actions/challenges/{challenge_id}/close": {
+      "post": {
+        "tags": [
+          "owner actions"
+        ],
+        "summary": "Find out whether a confirmed action started, after its answer was lost",
+        "description": "Send the `Idempotency-Key` of the action's own request. This starts nothing and needs no passphrase. It also ends the challenge, so without a job the action cannot start any more, also when the first request arrives late. Sending the action again instead would start it if the first request never arrived.",
+        "operationId": "close_challenge_v1_owner_actions_challenges__challenge_id__close_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "challenge_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Challenge Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again.",
+              "examples": [
+                "2026-12-01-operator_01-a"
+              ],
+              "title": "Idempotency-Key"
+            },
+            "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerCloseIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerCloseOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operators/{operator_id}/session-exports": {
+      "post": {
+        "tags": [
+          "session exports"
+        ],
+        "summary": "Export the operator's shop session to a private folder on this PC",
+        "description": "Queues one sign-in to the shop as this operator. It ends any other session of that account, also a manual sale in a browser. The body is the owner's answer to a challenge for `session_export`. The files stay on the PC of the worker, for 24 hours at most, and replace the operator's older export. A job that no worker starts within five minutes expires, and none is ever repeated by itself. A running run of the operator refuses the request (409 `operator_busy`), and so does another job that signs in to the shop (409 `shop_login_busy`). **Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.",
+        "operationId": "request_session_export_v1_operators__operator_id__session_exports_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operator_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+              "title": "Operator Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again.",
+              "examples": [
+                "2026-12-01-operator_01-a"
+              ],
+              "title": "Idempotency-Key"
+            },
+            "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again."
+          },
+          {
+            "name": "x-taskbot-client",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which client asks, for the audit: `gui`, `cli` or `api`. Anything else counts as `api`.",
+              "title": "X-Taskbot-Client"
+            },
+            "description": "Which client asks, for the audit: `gui`, `cli` or `api`. Anything else counts as `api`."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerConfirmationIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionExportJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wrong state or a reused key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The confirmation failed and is used up: `wrong_passphrase`, `wrong_text`, `challenge_expired`, `challenge_reused`, `challenge_unknown` or `challenge_mismatch`. Nothing was started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`owner_actions_locked`: five wrong passphrases within 15 minutes. Try again after `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next try.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionExportJobOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session-exports/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "session exports"
+        ],
+        "summary": "Read one session export job",
+        "operationId": "read_session_export_job_v1_session_exports_jobs__job_id__get",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionExportJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session-exports": {
+      "get": {
+        "tags": [
+          "session exports"
+        ],
+        "summary": "List the session exports on this PC",
+        "description": "Names, fixed file names and counts only. An export that is still being made is not listed.",
+        "operationId": "list_session_exports_v1_session_exports_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionExportsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ]
+      }
+    },
+    "/v1/session-exports/{export_name}": {
+      "delete": {
+        "tags": [
+          "session exports"
+        ],
+        "summary": "Delete a session export now",
+        "description": "It needs no confirmation, because it only removes files that sign in to the shop. While another program has one of them open, nothing is promised and the answer is 409 `session_export_in_use`; the worker deletes the rest later.",
+        "operationId": "delete_session_export_v1_session_exports__export_name__delete",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}\\.[0-9]{8}-[0-9]{6}$",
+              "title": "Export Name"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wrong state or a reused key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operators/{operator_id}/rekap-captures": {
+      "post": {
+        "tags": [
+          "Rekap captures"
+        ],
+        "summary": "Capture the structure of one day's Rekap pages, read-only",
+        "description": "Queues one sign-in to the shop as this operator. It ends any other session of that account, also a manual sale in a browser. After the login only GET requests of the known report pages leave. The body is the owner's answer to a challenge for `rekap_capture` and the same day. The files stay on the PC of the worker, and the owner reviews them before sharing. A capture that finds customer data in its own output stores nothing. A job that no worker starts within five minutes expires, and none is ever repeated by itself. A searched number goes to the worker's memory only: without a worker the request is refused (503 `rekap_search_unavailable`), and a job whose number got lost ends as `search_lost` without a sign-in. A running run of the operator refuses the request (409 `operator_busy`), and so does another job that signs in to the shop (409 `shop_login_busy`). **Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.",
+        "operationId": "request_rekap_capture_v1_operators__operator_id__rekap_captures_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operator_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+              "title": "Operator Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again.",
+              "examples": [
+                "2026-12-01-operator_01-a"
+              ],
+              "title": "Idempotency-Key"
+            },
+            "description": "A name you choose for this request, 8-128 characters, for example `2026-12-01-run-1` (date + run number of the day). Use a new key for new work; the same key with the same body returns the first result instead of queuing again."
+          },
+          {
+            "name": "x-taskbot-client",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which client asks, for the audit: `gui`, `cli` or `api`. Anything else counts as `api`.",
+              "title": "X-Taskbot-Client"
+            },
+            "description": "Which client asks, for the audit: `gui`, `cli` or `api`. Anything else counts as `api`."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RekapCaptureIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RekapCaptureJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wrong state or a reused key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The confirmation failed and is used up: `wrong_passphrase`, `wrong_text`, `challenge_expired`, `challenge_reused`, `challenge_unknown` or `challenge_mismatch`. Nothing was started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`owner_actions_locked`: five wrong passphrases within 15 minutes. Try again after `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the next try.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The same request again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RekapCaptureJobOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/rekap-captures/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "Rekap captures"
+        ],
+        "summary": "Read one Rekap capture job",
+        "operationId": "read_rekap_capture_job_v1_rekap_captures_jobs__job_id__get",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RekapCaptureJobOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AnomalyListOut": {
+        "properties": {
+          "business_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Business Day",
+            "description": "WIB date of this reading.",
+            "examples": [
+              "2027-04-01"
+            ]
+          },
+          "recording": {
+            "type": "string",
+            "enum": [
+              "not_installed",
+              "unreadable",
+              "stopped",
+              "collecting",
+              "active"
+            ],
+            "title": "Recording",
+            "description": "Whether the rule can work. `not_installed`: migration 010 is missing. `unreadable`: the preview login has no access, and once three complete months exist there is no database queue either. `stopped`: the owner stopped the recording for this operator. `collecting`: this operator does not have three complete months yet. In both, a customer can still wait because of months recorded for the other operator."
+          },
+          "recording_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Since",
+            "description": "When the monthly recording began for this operator."
+          },
+          "first_review_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Review Day",
+            "description": "The first WIB day on which this operator can have three complete months.",
+            "examples": [
+              "2027-04-01"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "description": "Maximum rows on this page.",
+            "examples": [
+              100
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset",
+            "description": "Number of rows to skip.",
+            "examples": [
+              0
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Customers waiting for the owner.",
+            "examples": [
+              1
+            ]
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalyRowOut"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Oldest streak first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "business_day",
+          "recording",
+          "recording_since",
+          "first_review_day",
+          "limit",
+          "offset",
+          "total",
+          "rows"
+        ],
+        "title": "AnomalyListOut"
+      },
+      "AnomalyReturnIn": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "const": "return_to_queue",
+            "title": "Decision",
+            "description": "The explicit confirmation: the owner reviewed this customer and returns them to the queue. No other value is accepted."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "gui",
+              "api",
+              "cli"
+            ],
+            "title": "Source",
+            "description": "The client's own label. It does not prove who decided.",
+            "default": "api"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "AnomalyReturnIn"
+      },
+      "AnomalyReturnOut": {
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Review Id"
+          },
+          "returned_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Returned At"
+          },
+          "counts_again_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Counts Again From",
+            "description": "The first WIB month that can count toward a new streak.",
+            "examples": [
+              "2027-05-01"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "review_id",
+          "returned_at",
+          "counts_again_from"
+        ],
+        "title": "AnomalyReturnOut"
+      },
+      "AnomalyRowOut": {
+        "properties": {
+          "nik": {
+            "type": "string",
+            "title": "Customer number",
+            "description": "Customer number, masked according to the current mask_nik setting.",
+            "examples": [
+              "357305****000001"
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Customer name as stored.",
+            "examples": [
+              "Example Customer"
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "Last recorded process/update time as a UTC instant.",
+            "examples": [
+              "2026-11-30T17:00:00Z"
+            ]
+          },
+          "status_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Description",
+            "description": "Last stored status description.",
+            "examples": [
+              "Max kuota reached"
+            ]
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code",
+            "description": "Last stored numeric status code.",
+            "examples": [
+              0
+            ]
+          },
+          "last_transaction_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Transaction At",
+            "description": "Last recorded sale time as a UTC instant.",
+            "examples": [
+              "2026-11-29T05:00:00Z"
+            ]
+          },
+          "quota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota",
+            "description": "Stored KUOTA value.",
+            "examples": [
+              2
+            ]
+          },
+          "review_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Review Id",
+            "description": "Names this review in the return request. It is not a customer number."
+          },
+          "fingerprint": {
+            "type": "string",
+            "title": "Fingerprint",
+            "description": "What the owner reviewed. Send it back in If-Match.",
+            "examples": [
+              "0000000000000000000000000000000000000000000000000000000000000000"
+            ]
+          },
+          "first_month": {
+            "type": "string",
+            "format": "date",
+            "title": "First Month",
+            "description": "First day of the streak's first WIB month.",
+            "examples": [
+              "2027-01-01"
+            ]
+          },
+          "last_month": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Month",
+            "description": "First day of the streak's last WIB month.",
+            "examples": [
+              "2027-03-01"
+            ]
+          },
+          "month_count": {
+            "type": "integer",
+            "title": "Month Count",
+            "description": "Months in the streak, at least 3.",
+            "examples": [
+              3
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "nik",
+          "name",
+          "updated_at",
+          "status_description",
+          "status_code",
+          "last_transaction_at",
+          "quota",
+          "review_id",
+          "fingerprint",
+          "first_month",
+          "last_month",
+          "month_count"
+        ],
+        "title": "AnomalyRowOut",
+        "description": "One customer that the three-month rule keeps out of the database queue."
+      },
       "Area": {
         "type": "string",
         "enum": [
@@ -5753,6 +7548,16 @@
           "pending_delivery",
           "confirmed",
           "audit_hold"
+        ]
+      },
+      "ClickFailure": {
+        "type": "string",
+        "enum": [
+          "not_visible",
+          "forbidden_name",
+          "not_allowed",
+          "click_error",
+          "click_error_after_route_change"
         ]
       },
       "CorrectionActionState": {
@@ -8220,6 +10025,17 @@
           },
           "customer_type": {
             "$ref": "#/components/schemas/Evidence_str_"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason"
           }
         },
         "type": "object",
@@ -8747,6 +10563,196 @@
         ],
         "title": "LoggingLevels"
       },
+      "MaintenanceConfirmIn": {
+        "properties": {
+          "owner_confirmed": {
+            "type": "boolean",
+            "const": true,
+            "title": "Owner Confirmed",
+            "description": "The owner reviewed this request. No other value is accepted."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "owner_confirmed"
+        ],
+        "title": "MaintenanceConfirmIn",
+        "description": "No path, table, database or upload: the server knows them from its own records."
+      },
+      "MaintenanceJobOut": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "database_init",
+              "report_sync"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "refused",
+              "expired",
+              "interrupted",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "operator_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Id",
+            "description": "Only for a report synchronization."
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id",
+            "description": "Only for a report synchronization."
+          },
+          "report_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Run Id",
+            "description": "The report that is synchronized."
+          },
+          "operator_table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Table",
+            "description": "The table recorded at the request."
+          },
+          "result_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Code",
+            "description": "A fixed code once the job has ended."
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TableCountsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "After a successful initialization."
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncCountsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "After a successful synchronization."
+          },
+          "waits": {
+            "type": "integer",
+            "title": "Waits",
+            "description": "Polls on which something else was busy."
+          },
+          "queued_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Queued At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "A job still queued then never starts."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "kind",
+          "status",
+          "operator_id",
+          "run_id",
+          "report_run_id",
+          "operator_table",
+          "result_code",
+          "tables",
+          "report",
+          "waits",
+          "queued_at",
+          "expires_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "MaintenanceJobOut"
+      },
       "NoSale": {
         "properties": {
           "operator_id": {
@@ -9126,6 +11132,142 @@
           "open",
           "closed"
         ]
+      },
+      "OwnerChallengeIn": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "session_export",
+              "rekap_capture"
+            ],
+            "title": "Action"
+          },
+          "operator_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+            "title": "Operator Id",
+            "examples": [
+              "operator_01"
+            ]
+          },
+          "day": {
+            "$ref": "#/components/schemas/WibDay",
+            "description": "The WIB day of a Rekap capture. A session export has none.",
+            "examples": [
+              "2026-12-06"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "operator_id"
+        ],
+        "title": "OwnerChallengeIn"
+      },
+      "OwnerChallengeOut": {
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Challenge Id"
+          },
+          "confirmation_text": {
+            "type": "string",
+            "title": "Confirmation Text",
+            "description": "The owner types this text, exactly.",
+            "examples": [
+              "capture operator_01 2026-12-06"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "challenge_id",
+          "confirmation_text",
+          "expires_at"
+        ],
+        "title": "OwnerChallengeOut"
+      },
+      "OwnerCloseIn": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "session_export",
+              "rekap_capture"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "OwnerCloseIn"
+      },
+      "OwnerCloseOut": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "The job that the request queued. `null`: it queued none, and it cannot do so later."
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "title": "OwnerCloseOut"
+      },
+      "OwnerConfirmationIn": {
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Challenge Id"
+          },
+          "confirmation_text": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Confirmation Text",
+            "examples": [
+              "capture operator_01 2026-12-06"
+            ]
+          },
+          "owner_passphrase": {
+            "type": "string",
+            "maxLength": 1024,
+            "format": "password",
+            "title": "Owner Passphrase",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "challenge_id",
+          "confirmation_text",
+          "owner_passphrase"
+        ],
+        "title": "OwnerConfirmationIn",
+        "description": "The owner's answer to a challenge. The passphrase belongs in the body, never in a\nURL or a header, and no response contains it."
       },
       "QueuePreviewOut": {
         "properties": {
@@ -9595,6 +11737,290 @@
         ],
         "title": "RecoveryInventory"
       },
+      "RekapCaptureCountsOut": {
+        "properties": {
+          "pages": {
+            "type": "integer",
+            "title": "Pages"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "blocked_non_get": {
+            "type": "integer",
+            "title": "Blocked Non Get",
+            "description": "Requests that could change something at the shop. None of them left."
+          },
+          "incomplete": {
+            "type": "boolean",
+            "title": "Incomplete"
+          },
+          "stopped_reason": {
+            "$ref": "#/components/schemas/StoppedReason"
+          },
+          "click_failure_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClickFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "search_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Rows",
+            "description": "How many rows the shop showed for the searched number. `null`: no search, or no clear answer."
+          }
+        },
+        "type": "object",
+        "required": [
+          "pages",
+          "requests",
+          "blocked_non_get",
+          "incomplete",
+          "stopped_reason",
+          "click_failure_detail",
+          "search_rows"
+        ],
+        "title": "RekapCaptureCountsOut",
+        "description": "What the capture counted. Nothing in it comes from a page."
+      },
+      "RekapCaptureIn": {
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Challenge Id"
+          },
+          "confirmation_text": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Confirmation Text",
+            "examples": [
+              "capture operator_01 2026-12-06"
+            ]
+          },
+          "owner_passphrase": {
+            "type": "string",
+            "maxLength": 1024,
+            "format": "password",
+            "title": "Owner Passphrase",
+            "writeOnly": true
+          },
+          "day": {
+            "$ref": "#/components/schemas/WibDay",
+            "description": "The confirmed WIB day, from 31 days ago to today. It is needed.",
+            "examples": [
+              "2026-12-06"
+            ]
+          },
+          "search": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchedNumber"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One customer number to search for, or `null`. It is kept only in the memory of the worker, until the capture starts. A repeated request does not send it again and cannot change it."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "challenge_id",
+          "confirmation_text",
+          "owner_passphrase"
+        ],
+        "title": "RekapCaptureIn"
+      },
+      "RekapCaptureJobOut": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "operator_id": {
+            "type": "string",
+            "title": "Operator Id"
+          },
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "search": {
+            "type": "boolean",
+            "title": "Search",
+            "description": "Whether a customer number was searched."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "refused",
+              "expired",
+              "interrupted"
+            ],
+            "title": "State"
+          },
+          "result_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RekapCaptureResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A fixed code once the job has ended. `incomplete`: the capture stopped early and was stored all the same."
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RekapCaptureCountsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "After a capture that was stored or refused for a leak."
+          },
+          "leak_hits": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leak Hits",
+            "description": "After `leak_refused`: how many values each check found. Nothing was stored then.",
+            "examples": [
+              {
+                "private_values": 1
+              }
+            ]
+          },
+          "capture_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Name",
+            "description": "After success: the folder on the worker's PC, under `TaskBot/rekap-capture`. The owner may have deleted it already.",
+            "examples": [
+              "20261224_101500_000001"
+            ]
+          },
+          "queued_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Queued At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "A job that no worker started by then expires."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "operator_id",
+          "day",
+          "search",
+          "state",
+          "result_code",
+          "counts",
+          "leak_hits",
+          "capture_name",
+          "queued_at",
+          "expires_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "RekapCaptureJobOut",
+        "description": "One request for a Rekap capture. The captured files are never sent."
+      },
+      "RekapCaptureResult": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "incomplete",
+          "leak_refused",
+          "search_lost",
+          "target_refused",
+          "operator_changed",
+          "operator_busy",
+          "operator_without_credentials",
+          "credentials_unreadable",
+          "journal_needs_check",
+          "previous_login_not_ended",
+          "browser_missing",
+          "capture_failed",
+          "files_unavailable",
+          "took_too_long",
+          "login_not_ended",
+          "worker_stopped",
+          "interrupted",
+          "expired",
+          "capability_disabled",
+          "writer_permissions",
+          "database_connection_lost",
+          "database_timeout",
+          "database_error",
+          "internal_error"
+        ]
+      },
       "RekapFenceOut": {
         "properties": {
           "selection_held": {
@@ -9740,6 +12166,57 @@
         "title": "RekapHoldsOut",
         "description": "Open Rekap holds. A hold never expires on its own (Operator API Q25, DEC-063)."
       },
+      "RekapLimitsOut": {
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "title": "Seconds",
+            "description": "Total time limit of the check (TASKBOT_REKAP_SECONDS)."
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests",
+            "description": "Most data requests of the check (TASKBOT_REKAP_REQUESTS)."
+          },
+          "interval_ms": {
+            "type": "integer",
+            "title": "Interval Ms",
+            "description": "Least time between two data requests, in milliseconds (TASKBOT_REKAP_INTERVAL_MS)."
+          },
+          "rereads": {
+            "type": "integer",
+            "title": "Rereads",
+            "description": "Most repeat reads of a report day (TASKBOT_REKAP_REREADS)."
+          },
+          "reread_seconds": {
+            "type": "integer",
+            "title": "Reread Seconds",
+            "description": "Seconds to wait before each repeat read (TASKBOT_REKAP_REREAD_SECONDS)."
+          },
+          "skew": {
+            "type": "integer",
+            "title": "Skew",
+            "description": "Seconds added to each side of a sale attempt when matching (TASKBOT_REKAP_SKEW)."
+          },
+          "window_seconds": {
+            "type": "integer",
+            "title": "Window Seconds",
+            "description": "Longest sale attempt that can still be matched (TASKBOT_REKAP_WINDOW_SECONDS)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "seconds",
+          "requests",
+          "interval_ms",
+          "rereads",
+          "reread_seconds",
+          "skew",
+          "window_seconds"
+        ],
+        "title": "RekapLimitsOut",
+        "description": "The seven read limits of one run's Rekap check, as the run had them."
+      },
       "RekapOperatorHoldsOut": {
         "properties": {
           "operator_id": {
@@ -9786,6 +12263,52 @@
           "holds"
         ],
         "title": "RekapOperatorHoldsOut"
+      },
+      "RekapPolicyOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "on",
+              "invalid_limits",
+              "not_started",
+              "off"
+            ],
+            "title": "Status",
+            "description": "on: the check runs after the last customer. invalid_limits: switched on, but a limit is not valid, so nothing is read. not_started: switched on, but the check could not start and the run sells without it. off: switched off."
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RekapLimitsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null unless the status is on."
+          },
+          "limits_used": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limits Used",
+            "description": "True when the check started to read Rekap Penjualan with these limits, false when it ended before that. Null while that is not known: the run is not finished, or it was cut short."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "limits",
+          "limits_used"
+        ],
+        "title": "RekapPolicyOut",
+        "description": "What the run itself recorded at its start, whatever this backend is set to now."
       },
       "RekapSettlementOut": {
         "properties": {
@@ -10015,6 +12538,23 @@
             ],
             "title": "Operator Ids",
             "description": "Omit to consider all operators."
+          },
+          "batch_ids": {
+            "patternProperties": {
+              "^[A-Za-z][A-Za-z0-9_-]{0,63}$": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "propertyNames": {
+              "examples": [
+                "operator_01"
+              ]
+            },
+            "type": "object",
+            "minProperties": 1,
+            "title": "Batch Ids",
+            "description": "One open batch by operator, with the database switch on or off. Takes only `max_items` beside it. If one batch cannot run, nothing is queued."
           }
         },
         "additionalProperties": false,
@@ -11159,6 +13699,17 @@
             ],
             "description": "Omitted when shadow is disabled or the run has no readable shadow artifact."
           },
+          "rekap_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RekapPolicyOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Rekap check settings this run had. Omitted when the run did not record them: the check and settlement were both off, or the run is from an older version. Omitted does not mean off."
+          },
           "rekap_settlement": {
             "anyOf": [
               {
@@ -11285,6 +13836,246 @@
           "updated_oldest",
           "max_quota_asc"
         ]
+      },
+      "SearchedNumber": {
+        "type": "string",
+        "pattern": "^[0-9]{16}$",
+        "format": "password",
+        "writeOnly": true
+      },
+      "SessionExportCountsOut": {
+        "properties": {
+          "cookie_count": {
+            "type": "integer",
+            "title": "Cookie Count"
+          },
+          "xhr_count": {
+            "type": "integer",
+            "title": "Xhr Count"
+          },
+          "local_storage_items": {
+            "type": "integer",
+            "title": "Local Storage Items"
+          },
+          "session_storage_items": {
+            "type": "integer",
+            "title": "Session Storage Items"
+          },
+          "storage_origins": {
+            "type": "integer",
+            "title": "Storage Origins"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cookie_count",
+          "xhr_count",
+          "local_storage_items",
+          "session_storage_items",
+          "storage_origins"
+        ],
+        "title": "SessionExportCountsOut"
+      },
+      "SessionExportFile": {
+        "type": "string",
+        "enum": [
+          "cookies_enriched.json",
+          "cookies_playwright.json",
+          "cookies_cdp.json",
+          "cookies_sqlite.json",
+          "storage_state.json",
+          "web_storage.json",
+          "network_xhr.json",
+          "session_summary.json"
+        ]
+      },
+      "SessionExportJobOut": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "operator_id": {
+            "type": "string",
+            "title": "Operator Id"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "refused",
+              "expired",
+              "interrupted"
+            ],
+            "title": "State"
+          },
+          "result_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionExportResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A fixed code once the job has ended."
+          },
+          "export_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Name",
+            "description": "After success. The export may be deleted already."
+          },
+          "queued_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Queued At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "A job that no worker started by then expires."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "operator_id",
+          "state",
+          "result_code",
+          "export_name",
+          "queued_at",
+          "expires_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "SessionExportJobOut",
+        "description": "One request for a session export. Nothing in it comes from the shop."
+      },
+      "SessionExportOut": {
+        "properties": {
+          "export_name": {
+            "type": "string",
+            "title": "Export Name",
+            "examples": [
+              "operator_01.20261223-214500"
+            ]
+          },
+          "operator_id": {
+            "type": "string",
+            "title": "Operator Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "It is not listed any more then. A running worker deletes it within five minutes, one that starts later at its start."
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SessionExportFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/SessionExportCountsOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_name",
+          "operator_id",
+          "created_at",
+          "expires_at",
+          "files",
+          "counts"
+        ],
+        "title": "SessionExportOut",
+        "description": "A retained export: its name and five counts, never its content or its path."
+      },
+      "SessionExportResult": {
+        "type": "string",
+        "enum": [
+          "exported",
+          "operator_changed",
+          "operator_busy",
+          "operator_without_credentials",
+          "credentials_unreadable",
+          "journal_needs_check",
+          "previous_login_not_ended",
+          "browser_missing",
+          "export_failed",
+          "files_unavailable",
+          "took_too_long",
+          "login_not_ended",
+          "worker_stopped",
+          "interrupted",
+          "expired",
+          "capability_disabled",
+          "writer_permissions",
+          "database_connection_lost",
+          "database_timeout",
+          "database_error",
+          "internal_error"
+        ]
+      },
+      "SessionExportsOut": {
+        "properties": {
+          "exports": {
+            "items": {
+              "$ref": "#/components/schemas/SessionExportOut"
+            },
+            "type": "array",
+            "title": "Exports",
+            "description": "The newest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "exports"
+        ],
+        "title": "SessionExportsOut"
       },
       "SettingsChange": {
         "properties": {
@@ -11689,6 +14480,19 @@
         "title": "StandaloneRunOut",
         "description": "A run folder that no API run is linked to (\"started outside the API\")."
       },
+      "StoppedReason": {
+        "type": "string",
+        "enum": [
+          "none",
+          "selector_not_found",
+          "expected_page_not_reached",
+          "unexpected_route",
+          "date_range_not_verified",
+          "invalid_search",
+          "browser_error",
+          "unread_responses"
+        ]
+      },
       "SummaryCustomersOut": {
         "properties": {
           "run_id": {
@@ -11740,6 +14544,62 @@
           "customers"
         ],
         "title": "SummaryCustomersOut"
+      },
+      "SyncCountsOut": {
+        "properties": {
+          "rows": {
+            "type": "integer",
+            "title": "Rows",
+            "description": "Report rows. The other four numbers add up to it."
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated",
+            "description": "Customers whose latest status was missing."
+          },
+          "sales_added": {
+            "type": "integer",
+            "title": "Sales Added",
+            "description": "Sales that were missing, added to the quota."
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged",
+            "description": "Rows the database already knew."
+          },
+          "held": {
+            "type": "integer",
+            "title": "Held",
+            "description": "Rows left alone, because the database may know them in another form or somebody removed the customer. Nothing was changed for them."
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "updated",
+          "sales_added",
+          "unchanged",
+          "held"
+        ],
+        "title": "SyncCountsOut"
+      },
+      "TableCountsOut": {
+        "properties": {
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "existing": {
+            "type": "integer",
+            "title": "Existing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "created",
+          "existing"
+        ],
+        "title": "TableCountsOut"
       },
       "VerifiedSale": {
         "properties": {

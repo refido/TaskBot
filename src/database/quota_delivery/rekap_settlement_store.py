@@ -50,6 +50,8 @@ REASON_CODES = frozenset(
         "unchanged_stock_undecided",
         "negative_rule_unsatisfied",
         "insufficient_evidence",
+        # Row 15 when the detail has more than one sale or page (Rekap pilot Q11).
+        "detail_pagination_unverified",
         # Row 13, the negative rule.
         "no_sale_rule_met",
         "no_sale_switch_off",
@@ -177,6 +179,22 @@ class SettlementRecord:
     state: SettlementState
 
 
+# The only states of an unverified hold that the owner's answer may follow.
+_OWNER_STATES = frozenset({SettlementState.PUBLISHED, SettlementState.COMPLETE})
+
+
+def waits_for_owner(record: SettlementRecord) -> bool:
+    """Whether this stored decision leaves the sale to the owner's answer.
+
+    An unverified hold stays `published` for good, because nothing resolves it
+    (`Settlement.replay`); `complete` was always accepted. A hold that is still
+    `decided` has effects to publish, and publishing it after the owner's answer could
+    hold the customer again, so its own replay comes first (F805). `resolved` is not a
+    state a hold should have, so it is refused too.
+    """
+    return record.command.verdict == "unverified_hold" and record.state in _OWNER_STATES
+
+
 def _connect_read_only(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
 
@@ -216,6 +234,19 @@ def _records(
                 values,
             )
         ]
+
+
+def unfinished_records(folder: Path) -> list[SettlementRecord]:
+    """The decisions that `Settlement.replay` can take further, read-only.
+
+    A final decision has steps left until it is complete. A hold has one step, its
+    publication; afterwards it waits for new evidence or the owner.
+    """
+    return _records(
+        folder,
+        "state='decided' OR (state<>'complete' AND verdict IN (?, ?))",
+        ("sold", "not_sold"),
+    )
 
 
 def read_record(folder: Path, event_id: str) -> SettlementRecord | None:

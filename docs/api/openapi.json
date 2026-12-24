@@ -2257,7 +2257,7 @@
           "runs"
         ],
         "summary": "Queue runs across operators",
-        "description": "**Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.\n\nUses the global database switch to choose database or input mode. 202 queues eligible operators in one transaction. 200 returns the existing runs.",
+        "description": "**Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.\n\nUses the global database switch to choose database or input mode. `batch_ids` instead names one open batch per operator. 202 queues eligible operators in one transaction. 200 returns the existing runs.",
         "operationId": "create_run_all_v1_runs_post",
         "security": [
           {
@@ -2298,6 +2298,15 @@
                     "operator_ids": [
                       "operator_01"
                     ]
+                  }
+                },
+                "batches": {
+                  "summary": "Queue one named batch per operator",
+                  "value": {
+                    "batch_ids": {
+                      "operator_01": "00000000-0000-4000-8000-000000000001",
+                      "operator_02": "00000000-0000-4000-8000-000000000002"
+                    }
                   }
                 }
               }
@@ -3358,6 +3367,249 @@
         ]
       }
     },
+    "/v1/operators/{operator_id}/anomalies": {
+      "get": {
+        "tags": [
+          "operators"
+        ],
+        "summary": "List customers held back by the three-month rule",
+        "description": "Customers of this operator, inside and outside Lowokwaru, whose status was `Max kuota reached` in each of three consecutive complete WIB months without a confirmed sale. The queue preview shows them as `Maximum quota three months in a row without a sale, needs owner review`. Read-only.",
+        "operationId": "list_anomalies_v1_operators__operator_id__anomalies_get",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operator_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+              "title": "Operator Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Maximum rows to return.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Maximum rows to return."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "description": "Rows to skip, oldest streak first.",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Rows to skip, oldest streak first."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyListOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query parameters or `unsupported_operator_table` for operators outside OPERATOR_1 and OPERATOR_2.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The read-only preview login or database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operators/{operator_id}/anomalies/{review_id}/return": {
+      "post": {
+        "tags": [
+          "operators"
+        ],
+        "summary": "Return one reviewed customer to the queue",
+        "description": "The owner's decision for one row of the list. Needs If-Match with the row's fingerprint. TaskBot does not identify the person: like every data route, this one trusts the holder of the owner's token. Counting starts again with the next full WIB month. The same request again returns the first decision.",
+        "operationId": "return_customer_v1_operators__operator_id__anomalies__review_id__return_post",
+        "security": [
+          {
+            "BearerToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "operator_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+              "title": "Operator Id"
+            }
+          },
+          {
+            "name": "review_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Review Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\"?[0-9a-f]{64}\"?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnomalyReturnIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyReturnOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query parameters or `unsupported_operator_table` for operators outside OPERATOR_1 and OPERATOR_2.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The read-only preview login or database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown operator or review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The customer changed after the review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match is missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/recovery/events": {
       "get": {
         "tags": [
@@ -3637,6 +3889,322 @@
   },
   "components": {
     "schemas": {
+      "AnomalyListOut": {
+        "properties": {
+          "business_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Business Day",
+            "description": "WIB date of this reading.",
+            "examples": [
+              "2027-04-01"
+            ]
+          },
+          "recording": {
+            "type": "string",
+            "enum": [
+              "not_installed",
+              "unreadable",
+              "stopped",
+              "collecting",
+              "active"
+            ],
+            "title": "Recording",
+            "description": "Whether the rule can work. `not_installed`: migration 010 is missing. `unreadable`: the preview login has no access, and once three complete months exist there is no database queue either. `stopped`: the owner stopped the recording for this operator. `collecting`: this operator does not have three complete months yet. In both, a customer can still wait because of months recorded for the other operator."
+          },
+          "recording_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recording Since",
+            "description": "When the monthly recording began for this operator."
+          },
+          "first_review_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Review Day",
+            "description": "The first WIB day on which this operator can have three complete months.",
+            "examples": [
+              "2027-04-01"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "description": "Maximum rows on this page.",
+            "examples": [
+              100
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset",
+            "description": "Number of rows to skip.",
+            "examples": [
+              0
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Customers waiting for the owner.",
+            "examples": [
+              1
+            ]
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalyRowOut"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Oldest streak first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "business_day",
+          "recording",
+          "recording_since",
+          "first_review_day",
+          "limit",
+          "offset",
+          "total",
+          "rows"
+        ],
+        "title": "AnomalyListOut"
+      },
+      "AnomalyReturnIn": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "const": "return_to_queue",
+            "title": "Decision",
+            "description": "The explicit confirmation: the owner reviewed this customer and returns them to the queue. No other value is accepted."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "gui",
+              "api",
+              "cli"
+            ],
+            "title": "Source",
+            "description": "The client's own label. It does not prove who decided.",
+            "default": "api"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "AnomalyReturnIn"
+      },
+      "AnomalyReturnOut": {
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Review Id"
+          },
+          "returned_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Returned At"
+          },
+          "counts_again_from": {
+            "type": "string",
+            "format": "date",
+            "title": "Counts Again From",
+            "description": "The first WIB month that can count toward a new streak.",
+            "examples": [
+              "2027-05-01"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "review_id",
+          "returned_at",
+          "counts_again_from"
+        ],
+        "title": "AnomalyReturnOut"
+      },
+      "AnomalyRowOut": {
+        "properties": {
+          "nik": {
+            "type": "string",
+            "title": "Customer number",
+            "description": "Customer number, masked according to the current mask_nik setting.",
+            "examples": [
+              "357305****000001"
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Customer name as stored.",
+            "examples": [
+              "Example Customer"
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "Last recorded process/update time as a UTC instant.",
+            "examples": [
+              "2026-11-30T17:00:00Z"
+            ]
+          },
+          "status_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Description",
+            "description": "Last stored status description.",
+            "examples": [
+              "Max kuota reached"
+            ]
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code",
+            "description": "Last stored numeric status code.",
+            "examples": [
+              0
+            ]
+          },
+          "last_transaction_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Transaction At",
+            "description": "Last recorded sale time as a UTC instant.",
+            "examples": [
+              "2026-11-29T05:00:00Z"
+            ]
+          },
+          "quota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota",
+            "description": "Stored KUOTA value.",
+            "examples": [
+              2
+            ]
+          },
+          "review_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Review Id",
+            "description": "Names this review in the return request. It is not a customer number."
+          },
+          "fingerprint": {
+            "type": "string",
+            "title": "Fingerprint",
+            "description": "What the owner reviewed. Send it back in If-Match.",
+            "examples": [
+              "0000000000000000000000000000000000000000000000000000000000000000"
+            ]
+          },
+          "first_month": {
+            "type": "string",
+            "format": "date",
+            "title": "First Month",
+            "description": "First day of the streak's first WIB month.",
+            "examples": [
+              "2027-01-01"
+            ]
+          },
+          "last_month": {
+            "type": "string",
+            "format": "date",
+            "title": "Last Month",
+            "description": "First day of the streak's last WIB month.",
+            "examples": [
+              "2027-03-01"
+            ]
+          },
+          "month_count": {
+            "type": "integer",
+            "title": "Month Count",
+            "description": "Months in the streak, at least 3.",
+            "examples": [
+              3
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "nik",
+          "name",
+          "updated_at",
+          "status_description",
+          "status_code",
+          "last_transaction_at",
+          "quota",
+          "review_id",
+          "fingerprint",
+          "first_month",
+          "last_month",
+          "month_count"
+        ],
+        "title": "AnomalyRowOut",
+        "description": "One customer that the three-month rule keeps out of the database queue."
+      },
       "AttemptWindow": {
         "properties": {
           "started_at": {
@@ -5237,6 +5805,17 @@
           },
           "customer_type": {
             "$ref": "#/components/schemas/Evidence_str_"
+          },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Reason"
           }
         },
         "type": "object",
@@ -6616,6 +7195,57 @@
         "title": "RekapHoldsOut",
         "description": "Open Rekap holds. A hold never expires on its own (Operator API Q25, DEC-063)."
       },
+      "RekapLimitsOut": {
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "title": "Seconds",
+            "description": "Total time limit of the check (TASKBOT_REKAP_SECONDS)."
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests",
+            "description": "Most data requests of the check (TASKBOT_REKAP_REQUESTS)."
+          },
+          "interval_ms": {
+            "type": "integer",
+            "title": "Interval Ms",
+            "description": "Least time between two data requests, in milliseconds (TASKBOT_REKAP_INTERVAL_MS)."
+          },
+          "rereads": {
+            "type": "integer",
+            "title": "Rereads",
+            "description": "Most repeat reads of a report day (TASKBOT_REKAP_REREADS)."
+          },
+          "reread_seconds": {
+            "type": "integer",
+            "title": "Reread Seconds",
+            "description": "Seconds to wait before each repeat read (TASKBOT_REKAP_REREAD_SECONDS)."
+          },
+          "skew": {
+            "type": "integer",
+            "title": "Skew",
+            "description": "Seconds added to each side of a sale attempt when matching (TASKBOT_REKAP_SKEW)."
+          },
+          "window_seconds": {
+            "type": "integer",
+            "title": "Window Seconds",
+            "description": "Longest sale attempt that can still be matched (TASKBOT_REKAP_WINDOW_SECONDS)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "seconds",
+          "requests",
+          "interval_ms",
+          "rereads",
+          "reread_seconds",
+          "skew",
+          "window_seconds"
+        ],
+        "title": "RekapLimitsOut",
+        "description": "The seven read limits of one run's Rekap check, as the run had them."
+      },
       "RekapOperatorHoldsOut": {
         "properties": {
           "operator_id": {
@@ -6662,6 +7292,52 @@
           "holds"
         ],
         "title": "RekapOperatorHoldsOut"
+      },
+      "RekapPolicyOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "on",
+              "invalid_limits",
+              "not_started",
+              "off"
+            ],
+            "title": "Status",
+            "description": "on: the check runs after the last customer. invalid_limits: switched on, but a limit is not valid, so nothing is read. not_started: switched on, but the check could not start and the run sells without it. off: switched off."
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RekapLimitsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null unless the status is on."
+          },
+          "limits_used": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limits Used",
+            "description": "True when the check started to read Rekap Penjualan with these limits, false when it ended before that. Null while that is not known: the run is not finished, or it was cut short."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "limits",
+          "limits_used"
+        ],
+        "title": "RekapPolicyOut",
+        "description": "What the run itself recorded at its start, whatever this backend is set to now."
       },
       "RekapSettlementOut": {
         "properties": {
@@ -6881,6 +7557,23 @@
             ],
             "title": "Operator Ids",
             "description": "Omit to consider all operators."
+          },
+          "batch_ids": {
+            "patternProperties": {
+              "^[A-Za-z][A-Za-z0-9_-]{0,63}$": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "propertyNames": {
+              "examples": [
+                "operator_01"
+              ]
+            },
+            "type": "object",
+            "minProperties": 1,
+            "title": "Batch Ids",
+            "description": "One open batch by operator, with the database switch on or off. Takes only `max_items` beside it. If one batch cannot run, nothing is queued."
           }
         },
         "additionalProperties": false,
@@ -8008,6 +8701,17 @@
               }
             ],
             "description": "Omitted when shadow is disabled or the run has no readable shadow artifact."
+          },
+          "rekap_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RekapPolicyOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Rekap check settings this run had. Omitted when the run did not record them: the check and settlement were both off, or the run is from an older version. Omitted does not mean off."
           },
           "rekap_settlement": {
             "anyOf": [

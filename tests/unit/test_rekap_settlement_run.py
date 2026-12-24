@@ -21,17 +21,27 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
-from rekap_fixture import RekapLedger
-from settlement_run import OPERATOR, LedgerReader, Run, Sale, recent_start, write_run
+from rekap_fixture import WIB, RekapLedger
+from settlement_run import (
+    OPERATOR,
+    LedgerReader,
+    Run,
+    Sale,
+    fix_clock,
+    recent_start,
+    write_run,
+)
 
 from scripts import rekap_reconcile as command
 from src.business_workflow.operator_run import rekap_settlement
 from src.business_workflow.operator_run.account_runner import AccountRunner
 from src.business_workflow.operator_run.rekap_history import ATTEMPT_LOG, log_pre_click
 from src.business_workflow.operator_run.rekap_in_run import (
+    RunSettlement,
     SettlementResult,
     receipt_evidence,
 )
@@ -48,6 +58,7 @@ from src.business_workflow.operator_run.rekap_settlement import (
 )
 from src.business_workflow.operator_run.rekap_shadow import Settings
 from src.controllers import rekap_recovery, run_execution
+from src.controllers.recovery_actions import Decision, apply_decision
 from src.controllers.rekap_recovery import AppRunScope, StoppedRunReport
 from src.database.app_store.run_store import RunRecord
 from src.database.operator_quota_store.operator_store import OperatorDatabaseManager
@@ -57,6 +68,12 @@ from src.database.operator_quota_store.operator_targets import (
     OperatorTargets,
 )
 from src.database.quota_delivery import report_syncer
+from src.database.quota_delivery.rekap_settlement_store import (
+    VERDICTS,
+    SettlementRecord,
+    SettlementState,
+    SettlementStore,
+)
 from src.database.quota_delivery.report_syncer import DatabaseReportSyncer
 from src.shared.rekap_settlement_projection import (
     SettlementEffect,
@@ -203,6 +220,7 @@ class World:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    fix_clock(monkeypatch)
     world = World(tmp_path, monkeypatch)
     for name, value in {
         "TASKBOT_REKAP_RECOVERY": "1",
@@ -240,7 +258,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
         ),
     )
     runs = Mock()
-    runs.has_open_run.return_value = False
+    runs.active_operator_ids.return_value = set()
     runs.find_report_run.side_effect = lambda _, operator, report_run: (
         world.record if (operator, report_run) == (OPERATOR, world.run.run_id) else None
     )
@@ -309,6 +327,22 @@ def test_a_stopped_run_is_settled_by_the_command(
     # Repeating it decides only the held sale again and delivers nothing twice.
     assert world.reconcile("--apply") == command.EXIT_HELD
     assert len(world.quota) == 1 and world.acknowledged == [sold]
+
+
+@pytest.mark.parametrize("second", [45, 55], ids=["sold_before", "sold_after"])
+def test_a_run_across_midnight_holds_only_the_sale_on_both_days(
+    world: World, second: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The shop sold both. The later attempt began at 23:59 and ended after midnight."""
+    world.run = Run(world.reports, datetime(2026, 11, 17, 23, 58, second, tzinfo=WIB))
+    world.record = _record(world.run)
+    before, across = world.stopped((FIRST, True), (SECOND, True))
+    assert world.reconcile("--apply") == command.EXIT_HELD
+    output = capsys.readouterr().out
+    assert f"{before} sold exact_detail_match" in output
+    assert f"{across} unverified_hold count_evidence_missing" in output
+    assert [row["nik"] for row in world.quota] == [FIRST]
+    assert world.acknowledged == [before]
 
 
 def test_a_dry_run_changes_no_file(world: World, capsys) -> None:
@@ -659,6 +693,272 @@ def test_a_failed_read_records_nothing(world: World) -> None:
         {"time_budget_exhausted": 1},
     )
     assert world.batch == [] and syncer.list_deferred() == (event,)
+    syncer.close()
+
+
+@pytest.mark.parametrize("caller", ["command", "run"])
+def test_a_row_whose_report_id_changed_is_held(world: World, caller: str) -> None:
+    """F806: the search names the row with another ID than the day list did."""
+    world.ledger.rotating_ids = True
+    world.stopped((FIRST, True), (SECOND, False))
+    _settle(world, caller)
+    assert world.quota == [] and world.acknowledged == []
+    assert [outcome for _, outcome in world.batch] == ["unverified_hold"] * 2
+
+
+@pytest.mark.parametrize("listed", ["other", "both"])
+def test_two_transactions_that_look_the_same_never_settle(
+    world: World, listed: str
+) -> None:
+    """Two shop sales share every visible field, and only the ID and transaction differ.
+
+    The day lists the other one (or both) and the search returns this one.
+    """
+    syncer = world.syncer()
+    world.attempt(syncer, FIRST)
+    sales = world.ledger.sales[OPERATOR]
+    (sale,) = sales
+    other = replace(sale, report_id="z" * 88, transaction_id=str(uuid.uuid4()))
+    sales.append(other)
+    reader = LedgerReader(world.ledger)
+    day_payloads, search = reader.day_payloads, reader.search
+
+    def day_list(day: Any) -> Any:
+        sales[:] = [other] if listed == "other" else [sale, other]
+        return day_payloads(day)
+
+    def searched(*args: Any) -> Any:
+        sales[:] = [sale]
+        return search(*args)
+
+    world.monkeypatch.setattr(reader, "day_payloads", day_list)
+    world.monkeypatch.setattr(reader, "search", searched)
+    result = _in_run(world, syncer).settle(reader, SETTINGS, None)
+    assert result.verdicts == {"unverified_hold": 1}, result
+    assert world.quota == [] and syncer.review_count() == 1
+    syncer.close()
+
+
+def test_a_day_reread_with_changed_report_ids_is_unstable(world: World) -> None:
+    """The reread stays strict: a row that is not the same row holds the day."""
+    world.ledger.rotating_ids = True
+    syncer = world.syncer()
+    world.attempt(syncer, FIRST)
+    late = Sale(
+        SECOND,
+        world.run.started + timedelta(minutes=2),
+        str(uuid.uuid4()),
+        confirmed=True,
+    )
+    world.run.sales.append(late)
+    reader = LedgerReader(world.ledger)
+    world.monkeypatch.setattr(
+        reader,
+        "wait",
+        lambda _: world.ledger.add(OPERATOR, SECOND, when=late.sold_at),
+    )
+    result = _in_run(world, syncer).settle(reader, replace(SETTINGS, rereads=1), None)
+    assert result.reasons == {"unstable_reread": 1}, result
+    assert world.acknowledged == [] and syncer.review_count() == 1
+    syncer.close()
+
+
+class _FlakyReader(LedgerReader):
+    """A reader whose first reads fail and whose `restart` answers `allowed`."""
+
+    def __init__(
+        self, world: World, step: str, errors: list[Exception], allowed: bool = True
+    ) -> None:
+        super().__init__(world.ledger)
+        self.errors, self.allowed, self.restarts = errors, allowed, 0
+        original = getattr(self, step)
+
+        def read(*args: Any) -> Any:
+            if self.errors:
+                raise self.errors.pop(0)
+            return original(*args)
+
+        setattr(self, step, read)
+
+    def restart(self) -> bool:
+        self.restarts += 1
+        return self.allowed
+
+
+TRANSIENT = pytest.mark.parametrize(
+    ("step", "error"),
+    [
+        ("day_payloads", RekapError("unexpected_route")),
+        ("day_payloads", RekapError("expected_read_missing")),
+        ("day_payloads", PlaywrightTimeout("synthetic")),
+        ("search", RekapError("expected_read_missing")),
+        ("search", PlaywrightTimeout("synthetic")),
+        ("detail", RekapError("navigation_control_missing")),
+    ],
+    ids=[
+        "day-route",
+        "day-missing",
+        "day-timeout",
+        "search-missing",
+        "search-timeout",
+        "detail-control",
+    ],
+)
+
+
+@TRANSIENT
+def test_one_transient_read_failure_is_read_again(
+    world: World, step: str, error: Exception
+) -> None:
+    """F807: one slow answer or stray page no longer holds every sale of the run."""
+    syncer = world.syncer()
+    events = [world.attempt(syncer, FIRST), world.attempt(syncer, SECOND, minute=1)]
+    reader = _FlakyReader(world, step, [error])
+    result = _in_run(world, syncer).settle(reader, SETTINGS, None)
+    assert (result.state, result.verdicts, reader.restarts) == (
+        "settled",
+        {"sold": 2},
+        1,
+    )
+    assert world.acknowledged == events and len(world.quota) == 2
+    syncer.close()
+
+
+@TRANSIENT
+@pytest.mark.parametrize("allowed", [True, False], ids=["second", "refused"])
+def test_a_second_or_refused_retry_keeps_the_sale_held(
+    world: World, step: str, error: Exception, allowed: bool
+) -> None:
+    syncer = world.syncer()
+    world.attempt(syncer, FIRST)
+    reader = _FlakyReader(world, step, [error] * (2 if allowed else 1), allowed)
+    try:
+        result = _in_run(world, syncer).settle(reader, SETTINGS, None)
+        assert "sold" not in result.verdicts
+    except PlaywrightTimeout:
+        assert step == "search"  # `ShadowRun._settle` records a failed settlement.
+    assert reader.restarts == 1 and not reader.errors
+    assert world.quota == [] and syncer.review_count() == 1
+    syncer.close()
+
+
+@pytest.mark.parametrize(
+    "error", [RekapError("time_budget_exhausted"), PlaywrightTimeout("synthetic")]
+)
+def test_a_retry_that_cannot_finish_keeps_what_the_first_read_proved(
+    error: Exception,
+) -> None:
+    """A run over midnight: one day was read, the other failed, and so did the retry."""
+    first: list[Any] = [("read", None, None), ("unread", None, "expected_read_missing")]
+    observe = Mock(side_effect=[first, error])
+    reader = Mock()
+    reader.restart.return_value = True
+    assert RunSettlement._evidence(reader, observe) is first
+    assert observe.call_count == 2 and reader.restart.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "code", ["session_lost", "shop_throttled", "time_budget_exhausted", "invalid_shape"]
+)
+def test_a_failure_that_is_not_transient_is_never_read_again(
+    world: World, code: str
+) -> None:
+    syncer = world.syncer()
+    world.attempt(syncer, FIRST)
+    reader = _FlakyReader(world, "day_payloads", [RekapError(code)])
+    result = _in_run(world, syncer).settle(reader, SETTINGS, None)
+    assert (result.verdicts, result.reasons) == ({"unverified_hold": 1}, {code: 1})
+    assert reader.restarts == 0 and world.quota == []
+    syncer.close()
+
+
+# --- The owner's answer after settlement stored a hold (F805) ---------------------------
+
+
+def _answer(world: World, event: str, *, sold_at: datetime | None) -> str:
+    action = "no-sale" if sold_at is None else "confirmed"
+    decision = Decision(
+        uuid.UUID(event), OPERATOR, action, "needs_receipt_check", sold_at
+    )
+    return apply_decision(_manager(), decision, uuid.uuid4())
+
+
+@pytest.fixture
+def no_conflict(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        DatabaseReportSyncer, "review_settlement_conflict", lambda *_, **__: False
+    )
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_the_owner_settles_two_held_sales_of_one_run_one_by_one(
+    world: World, no_conflict: None, order: tuple[int, int]
+) -> None:
+    """The run's own settlement stored a hold for each, as on 22 December."""
+    events = world.stopped((FIRST, False), (SECOND, False))
+    _settle(world, "run")
+    assert world.batch == [(event, "unverified_hold") for event in events]
+    answers = [None, world.run.sales[1].sold_at]
+    open_events = set(events)
+    for index in order:
+        event = events[index]
+        assert _answer(world, event, sold_at=answers[index]) == "succeeded"
+        open_events.remove(event)
+        syncer = world.syncer()
+        assert syncer._require_journal().unresolved_event_ids() == open_events
+        syncer.close()
+        # The same answer again finds no open event and changes nothing.
+        assert _answer(world, event, sold_at=answers[index]) == "refused"
+    (row,) = world.quota
+    assert (row["nik"], row["status"]) == (SECOND, "completed")
+
+
+@pytest.mark.parametrize("sold", [False, True], ids=["unpublished-hold", "decided"])
+def test_an_unfinished_settlement_still_refuses_the_owners_answer(
+    world: World, no_conflict: None, sold: bool
+) -> None:
+    """A hold not yet published, and a decided sale, must finish their own replay."""
+    (event,) = world.stopped((FIRST, sold))
+    crash = Mock(side_effect=RuntimeError("lost connection"))
+    with pytest.MonkeyPatch.context() as patch:
+        if sold:
+            patch.setattr(DatabaseReportSyncer, "resolve_deferred", crash)
+        else:
+            patch.setattr(run_execution, "apply_settlement_effect", crash)
+        _settle(world, "run")
+    assert crash.called
+    for sold_at in (None, world.run.sales[0].sold_at):
+        assert _answer(world, event, sold_at=sold_at) == "refused"
+    assert world.quota == []
+    syncer = world.syncer()
+    assert syncer.review_count() == 1
+    syncer.close()
+
+
+@pytest.mark.parametrize("state", list(SettlementState))
+@pytest.mark.parametrize("verdict", sorted(VERDICTS))
+def test_the_worker_accepts_an_answer_only_after_a_published_or_complete_hold(
+    world: World, no_conflict: None, verdict: str, state: SettlementState
+) -> None:
+    """F805: `apply_decision` for every stored verdict in every state."""
+    (event,) = world.stopped((FIRST, False))
+    _settle(world, "run")
+    stored = SettlementStore.get
+
+    def get(store: SettlementStore, event_id: str) -> SettlementRecord | None:
+        record = stored(store, event_id)
+        assert record is not None and record.state is SettlementState.PUBLISHED
+        return replace(
+            record, command=replace(record.command, verdict=verdict), state=state
+        )
+
+    world.monkeypatch.setattr(SettlementStore, "get", get)
+    allowed = verdict == "unverified_hold" and state.value in ("published", "complete")
+    expected = "succeeded" if allowed else "refused"
+    assert _answer(world, event, sold_at=None) == expected
+    assert world.quota == []
+    syncer = world.syncer()
+    assert syncer.review_count() == int(not allowed)
     syncer.close()
 
 

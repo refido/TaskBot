@@ -39,6 +39,8 @@ WITH settings AS (
                -- Held for the owner's check until the owner changes the row.
                WHEN status = 'NIK parsing failed' THEN 'NIK parsing failed needs owner check'
                WHEN status = 'Unknown skip, needs owner check' THEN status
+               -- Three months at the limit without a sale: db_query/queries/customer-anomalies.sql.
+               WHEN customer_number = ANY(%(anomalies)s::bigint[]) THEN %(anomaly_reason)s::text
                WHEN updated_at IS NULL THEN 'Missing update time'
                WHEN updated_at >= business_day + 1 OR last_sale_at >= business_day + 1
                    THEN 'Future timestamp needs review'

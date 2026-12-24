@@ -109,6 +109,7 @@ class Observation:
     day_safe: bool
     negative: NegativeChecks | None = None
     shop_row: Any = None
+    detail_reason: str | None = None
     canonical_id: str | None = None
 
 
@@ -693,6 +694,7 @@ def test_fake_sessions_register_no_private_values(world: World) -> None:
     from src.shared import privacy
 
     world.held(NUMBER)
+    manager()  # The database password is registered here, not by a shop session.
     before = set(privacy._private_values)
     world.run(*scope_args())
     world.app = AppSettings(

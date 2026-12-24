@@ -74,7 +74,7 @@ def _payload(sale: Sale) -> dict[str, Any]:
 
 
 def test_owner_reasons_are_their_own_set_beside_p1s() -> None:
-    assert len(REASON_CODES) == 30
+    assert len(REASON_CODES) == 31
     assert projection.OWNER_REASON_CODES == frozenset({"owner_no_sale", "owner_sale"})
     assert not projection.OWNER_REASON_CODES & REASON_CODES
     effect = SettlementEffect(
