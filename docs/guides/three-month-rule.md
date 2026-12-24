@@ -46,13 +46,14 @@ $target = @('-h', (Read-Host 'DB_HOST'), '-p', (Read-Host 'DB_PORT'), '-d', (Rea
 
 `already_installed` harus kosong.
 
-**2. Backup.** Jangan lanjut bila salah satu perintah gagal.
+**2. Backup.** Jangan lanjut bila salah satu perintah gagal. Perintah kedua membaca seluruh arsip tanpa
+menyentuh database, jadi berkas yang terpotong ditolak.
 
 ```powershell
 $dump = Join-Path (Read-Host 'Folder backup privat') ("taskbot-before-010-" + (Get-Date -Format yyyyMMdd-HHmmss) + ".dump")
 & "$bin\pg_dump.exe" @target -Fc -f $dump
 if ($LASTEXITCODE -ne 0) { throw 'Backup gagal. Jangan lanjut.' }
-& "$bin\pg_restore.exe" --list $dump | Out-Null
+& "$bin\pg_restore.exe" --file=NUL $dump
 if ($LASTEXITCODE -ne 0) { throw 'Arsip tidak terbaca. Jangan lanjut.' }
 ```
 

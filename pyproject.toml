@@ -44,6 +44,7 @@ follow_untyped_imports = true
 # set for the whole project in [tool.mypy] above (Structure Q18).
 [[tool.mypy.overrides]]
 module = [
+    "adoption_rehearsal",
     "api_http",
     "api_parity",
     "api_roles",
@@ -56,6 +57,7 @@ module = [
     "scripts.rekap_capture_privacy",
     "scripts.rekap_shadow_evidence",
     "database_cases",
+    "disposable_cluster",
     "entry",
     "evidence",
     "fixture_clock",
@@ -79,6 +81,7 @@ module = [
     "shop",
     "socket_retention",
     "switch_cases",
+    "test_disposable_cluster",
     "test_joint_startup",
     "test_loopback",
     "test_process_job",
