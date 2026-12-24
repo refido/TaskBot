@@ -310,6 +310,7 @@ mod tests {
                     code: "batch_has_held_sale".into(),
                     message: message.into(),
                     items: Vec::new(),
+                    retry_after: None,
                 },
             }),
             WriteIssue::Conflict(notice) if notice == message

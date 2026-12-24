@@ -24,6 +24,7 @@ from test_rekap_shadow import run_pilot  # noqa: F401 - fixture
 from src.business_workflow.operator_run import rekap_settlement
 from src.business_workflow.operator_run.account_runner import AccountRunner
 from src.business_workflow.operator_run.rekap_settlement import Approval, Policy
+from src.business_workflow.pacing.rate_limiter import LoginRetryRateLimiter
 from src.controllers import rekap_recovery, run_execution
 from src.database.app_store.run_store import RunRecord
 from src.database.operator_quota_store.operator_store import OperatorDatabaseManager
@@ -33,6 +34,8 @@ from src.database.operator_quota_store.operator_targets import (
     OperatorTargets,
 )
 from src.database.quota_delivery import report_syncer
+
+pytestmark = pytest.mark.usefixtures("away_from_midnight")
 
 OPERATOR = "operator_01"
 RUN_ID = uuid.UUID(int=7)
@@ -159,6 +162,118 @@ def test_the_run_settles_its_held_sale_in_the_same_session(
     assert run.payload["attempts"][0]["verdict"] == (
         "match" if case == "unconfirmed_present" else "no_match_yet"
     )
+
+
+def test_a_shop_that_renames_its_report_rows_keeps_the_sale_held(
+    run_pilot,  # noqa: F811
+    settled: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F806: with a new `customerReportId` in every response, nothing proves that the
+    searched row is the listed one. The check names this and the hold stays."""
+    monkeypatch.setenv("TASKBOT_REKAP_SECONDS", "60")
+    monkeypatch.setenv("TASKBOT_REKAP_REQUESTS", "60")
+    run = run_pilot(
+        "unconfirmed_present", quota_syncer=settled.syncer, rotating_ids=True
+    )
+    assert (run.submit_count, run.login_count, run.ledger.forbidden) == (1, 1, 0)
+    assert len(run.ledger.issued_ids) > 1
+    (attempt,) = run.payload["attempts"]
+    assert (attempt["verdict"], attempt["reason"]) == (
+        "ambiguous",
+        "search_report_id_changed",
+    )
+    assert settled.batch == ["unverified_hold"] and settled.quota == []
+    assert run.outcome["status"] == "needs_review"
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_one_failed_read_is_repeated_once_in_the_same_session(
+    run_pilot,  # noqa: F811
+    settled: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: int,
+) -> None:
+    """F807: the settlement's first reads fail in passing. One fresh guarded tab may
+    read again; a second failure keeps the hold. No login and no sale is repeated."""
+    from src.business_workflow.operator_run.rekap_in_run import RunSettlement
+    from src.business_workflow.operator_run.rekap_matching import RekapError
+    from src.business_workflow.operator_run.rekap_reader import BrowserReader
+
+    monkeypatch.setenv("TASKBOT_REKAP_SECONDS", "60")
+    monkeypatch.setenv("TASKBOT_REKAP_REQUESTS", "60")
+    failed: list[int] = []
+    restarted: list[bool] = []
+    settling: list[bool] = []
+    day_payloads, restart = BrowserReader.day_payloads, BrowserReader.restart
+    settle = RunSettlement.settle
+
+    def reading(reader: BrowserReader, *args: Any, **kwargs: Any) -> Any:
+        if settling and len(failed) < failures:
+            failed.append(1)
+            reader.failure = "unexpected_route"
+            raise RekapError("unexpected_route")
+        return day_payloads(reader, *args, **kwargs)
+
+    def restarting(reader: BrowserReader) -> bool:
+        restarted.append(restart(reader))
+        return restarted[-1]
+
+    def settling_now(self: Any, *args: Any, **kwargs: Any) -> Any:
+        settling.append(True)
+        return settle(self, *args, **kwargs)
+
+    monkeypatch.setattr(BrowserReader, "day_payloads", reading)
+    monkeypatch.setattr(BrowserReader, "restart", restarting)
+    monkeypatch.setattr(RunSettlement, "settle", settling_now)
+    run = run_pilot("unconfirmed_present", quota_syncer=settled.syncer)
+    assert (run.submit_count, run.login_count, run.ledger.forbidden) == (1, 1, 0)
+    assert failed == [1] * failures and restarted == [True]
+    sold = failures == 1
+    assert settled.batch == ["sold" if sold else "unverified_hold"]
+    assert len(settled.quota) == int(sold)
+
+
+@pytest.mark.parametrize(
+    ("sign_out", "follow_up", "logins"),
+    [
+        ("pending", True, 2),
+        ("login", True, 2),
+        # No customer follows: only the interrupted sale logged in before DEC-094.
+        ("pending", False, 1),
+        ("login", False, 2),
+    ],
+)
+def test_a_sign_out_at_the_sale_logs_in_once_and_goes_on(
+    run_pilot,  # noqa: F811
+    settled: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    sign_out: str,
+    follow_up: bool,
+    logins: int,
+) -> None:
+    """DEC-094 in the real browser: the sale stays held, one login follows, the next
+    customer is served, and the run's own check settles the held sale."""
+    monkeypatch.setenv("TASKBOT_REKAP_SECONDS", "60")
+    monkeypatch.setenv("TASKBOT_REKAP_REQUESTS", "60")
+    monkeypatch.setattr(LoginRetryRateLimiter, "_reserve_delay_seconds", lambda *_: 0.1)
+    run = run_pilot(
+        "unconfirmed_present",
+        quota_syncer=settled.syncer,
+        follow_up=follow_up,
+        sign_out=sign_out,
+    )
+    assert (run.submit_count, run.login_count, run.ledger.forbidden) == (1, logins, 0)
+    assert run.lookup_count == 1 + follow_up
+    if logins == 1:
+        assert run.payload["reasons"] == ["session_lost"]
+        assert settled.batch == [] and settled.quota == []
+        assert run.outcome["review"]["hold_count"] == 1
+        assert run.outcome["review"]["stop_cause"] == "shop_signed_out"
+        return
+    assert settled.batch == ["sold"] and len(settled.quota) == 1 + follow_up
+    assert run.outcome["status"] == "completed_with_errors"
+    assert "review" not in run.outcome
 
 
 def test_a_confirmed_sale_is_captured_and_leaves_nothing_to_settle(

@@ -103,13 +103,37 @@ class SessionRecoveryService:
             ) from exc
 
     def restore_logged_out_session(self) -> None:
-        account_key = str(
+        self.login_retry_rate_limiter.wait_before_retry(self.page, self._account_key())
+        self._open_shop()
+        self._login()
+
+    def login_after_hold(self, should_stop: Callable[[], bool] | None = None) -> bool:
+        """Log in again after a held sale; False when the owner stopped it first.
+
+        The same paced login as `restore_logged_out_session`, on the same page and with
+        the same account. It asks for a stop during the wait and just before the login.
+        """
+        if not self.login_retry_rate_limiter.wait_before_retry(
+            self.page, self._account_key(), should_stop=should_stop or (lambda: False)
+        ):
+            return False
+        self._open_shop()
+        if should_stop is not None and should_stop():
+            return False
+        self._login()
+        return True
+
+    def _account_key(self) -> str:
+        return str(
             getattr(self.config, "operator_id", None)
             or getattr(self.config, "email_user", "operator_01")
         )
-        self.login_retry_rate_limiter.wait_before_retry(self.page, account_key)
+
+    def _open_shop(self) -> None:
         self.page.goto(self.config.url_application)
         self.page.wait_for_load_state(self.load_state)
+
+    def _login(self) -> None:
         self.login.login(self.config.email_user, self.config.pin_user)
         self.page.wait_for_load_state(self.load_state)
         self.dashboard.ensure_on_dashboard()

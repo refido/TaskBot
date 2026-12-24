@@ -65,6 +65,7 @@ REASON_CODES = frozenset(
         "search_detail_matched",
         "search_identity_conflict",
         "search_missing",
+        "search_report_id_changed",
         "session_lost",
         "shadow_artifact_write_failed",
         "shadow_failed",

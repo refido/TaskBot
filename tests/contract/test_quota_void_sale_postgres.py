@@ -67,7 +67,12 @@ def pg(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(report_syncer, "recovery_directory", lambda: tmp_path)
     monkeypatch.delenv("PGOPTIONS", raising=False)
-    return manager
+    yield manager
+    query(
+        manager,
+        'DROP TABLE IF EXISTS public."OPERATOR_1", public."OPERATOR_2", '
+        "public.taskbot_quota_receipts, public.taskbot_quota_voids",
+    )
 
 
 @pytest.fixture

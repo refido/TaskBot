@@ -96,6 +96,9 @@ pub struct ErrorBody {
     pub message: String,
     #[serde(default)]
     pub items: Vec<ErrorItem>,
+    /// From the `Retry-After` header, not from the body.
+    #[serde(skip)]
+    pub retry_after: Option<std::time::Duration>,
 }
 
 #[derive(Deserialize)]

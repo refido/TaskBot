@@ -49,6 +49,10 @@ def test_report_click_timeout_recovers_after_delayed_render(
 
     def click_with_test_deadline(target: Locator, *, timeout: float) -> None:
         assert timeout == 8_000
+        # A cold browser can need longer than the short deadline to call the button
+        # stable. Wait for that first, without clicking, so that the deadline covers
+        # only the sent click (F808).
+        locator_click(target, trial=True, timeout=timeout)
         # Trigger Playwright's real action timeout with a short-running handler.
         locator_click(target, timeout=750)
 

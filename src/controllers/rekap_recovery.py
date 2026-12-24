@@ -107,8 +107,14 @@ class AppRunScope:
         self._database = database or AppDatabase.for_writer(manager.config)
 
     def operator_busy(self, operator_id: str) -> bool:
+        """Whether a run is selling. The caller holds the operator's journal lease.
+
+        A queued run does not count: it waits for the hold that this command settles. It
+        cannot start meanwhile, because a claim takes the same lease and keeps it until
+        the run is stored as running.
+        """
         with self._database.transaction(readonly=True) as cursor:
-            return run_store.has_open_run(cursor, operator_id)
+            return operator_id in run_store.active_operator_ids(cursor)
 
     def stopped_run(self, run_id: str) -> StoppedRun | None:
         with self._database.transaction(readonly=True) as cursor:

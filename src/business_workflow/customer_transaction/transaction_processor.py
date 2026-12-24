@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Final
+from typing import Final, NoReturn
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
@@ -136,6 +136,16 @@ class _SubmittedSale:
     puzzle: PuzzleSolveOutcome
 
 
+@dataclass(frozen=True, slots=True)
+class _SignedOutHold:
+    """A stored hold whose shop session is gone; no login has followed it yet."""
+
+    error: SessionExpiredError
+    # Whether to log in even when no customer follows. The off-receipt and interrupted
+    # sales did so before DEC-094, so that the Rekap check after the run could read.
+    login_without_next: bool
+
+
 # The mixins are imported after every other import so that the modules they import for
 # their annotations load in the same order as before the Phase R8 split.
 from src.business_workflow.customer_transaction.transaction_records import (
@@ -189,6 +199,11 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
     _review_hold_niks: tuple[str, ...] = ()
     _definitive_result = False
     review_stop_cause: str | None = None
+    # DEC-094: at most one login per run after a possible sale, only once its hold is
+    # stored, on the same page and only for the account that was signed in at the start.
+    shop_profile_name: str | None = None
+    _signed_out_hold: _SignedOutHold | None = None
+    _hold_login_used = False
     _RETRY_PROCESS: str = "process_single_nik"
 
     def __init__(
@@ -231,6 +246,12 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
             if self._fence_holds(str(nik)):
                 self._note_fenced(str(nik), stage="before_customer")
                 continue
+            if (
+                self._signed_out_hold is not None
+                and not self._already_handled(nik)
+                and not self._login_after_hold(should_stop)
+            ):
+                return STOPPED_BY_OWNER
             holds_before = len(self._review_hold_niks)
             self._definitive_result = False
             try:
@@ -284,14 +305,102 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
             if len(self._review_hold_niks) > holds_before:
                 consecutive_review_holds += 1
                 if consecutive_review_holds >= self._MAX_CONSECUTIVE_REVIEW_HOLDS:
-                    self.review_stop_cause = "consecutive_holds_limit"
-                    raise UnconfirmedSaleRequiresReview
+                    self._stop_at_hold_limit("consecutive_holds_limit", should_stop)
                 if len(self._review_hold_niks) >= self._MAX_TOTAL_REVIEW_HOLDS:
-                    self.review_stop_cause = "total_holds_limit"
-                    raise UnconfirmedSaleRequiresReview
+                    self._stop_at_hold_limit("total_holds_limit", should_stop)
             elif self._definitive_result:
                 consecutive_review_holds = 0
+        if (lost := self._end_signed_out(should_stop)) is not None:
+            self._stop_signed_out(lost)
         return None
+
+    def _stop_at_hold_limit(
+        self, cause: str, should_stop: Callable[[], bool] | None
+    ) -> NoReturn:
+        lost = self._end_signed_out(should_stop)
+        self.review_stop_cause = cause
+        raise UnconfirmedSaleRequiresReview from lost
+
+    def _end_signed_out(
+        self, should_stop: Callable[[], bool] | None
+    ) -> SessionExpiredError | None:
+        """No customer follows: return the sign-out that still ends the run, if any."""
+        hold = self._signed_out_hold
+        if hold is not None and hold.login_without_next and not self._hold_login_used:
+            self._login_after_hold(should_stop)
+            hold = self._signed_out_hold
+        return None if hold is None else hold.error
+
+    def _stop_signed_out(
+        self, error: SessionExpiredError, cause: str = "shop_signed_out"
+    ) -> NoReturn:
+        """Stop for review; the cause tells the Rekap check that the session is gone."""
+        self.review_stop_cause = cause
+        self._log_review_stop()
+        raise UnconfirmedSaleRequiresReview from error
+
+    def _login_after_hold(self, should_stop: Callable[[], bool] | None) -> bool:
+        """Use the run's one login after a stored hold (DEC-094); False on an owner stop.
+
+        Every failure, a second sign-out and another account end the operator for
+        review, as every sign-out did before. The held sale is never repeated.
+        """
+        hold = self._signed_out_hold
+        if hold is None:
+            return True
+        if self._hold_login_used:
+            self._stop_signed_out(hold.error)
+        self._hold_login_used = True
+        self._log_hold_login("started")
+        try:
+            if not self._get_session_recovery_service().login_after_hold(should_stop):
+                self._log_hold_login("stopped_by_owner")
+                return False
+            same_account = self._same_shop_account()
+            problem = SaleSessionHealth(
+                self.page, self.dashboard, self.config.url_application
+            ).inspect()
+        except Exception as exc:  # noqa: BLE001 - one login only; any failure stops for review.
+            self._log_hold_login("failed", error_type=type(exc).__name__)
+            self._stop_signed_out(hold.error)
+        if not same_account:
+            self._log_hold_login("account_unverified")
+            self._stop_signed_out(hold.error, "shop_health_unavailable")
+        if problem is not None:
+            self._log_hold_login("shop_unfit")
+            self._stop_signed_out(hold.error, problem)
+        self._signed_out_hold = None
+        self.review_stop_cause = None
+        self._log_hold_login("succeeded")
+        # Logging in takes a while, so ask once more before the next customer.
+        return should_stop is None or not should_stop()
+
+    def _same_shop_account(self) -> bool:
+        """Whether the shop shows the profile name of the run's first login.
+
+        A name that could not be read at either login proves nothing, so it is False.
+        """
+        expected = self.shop_profile_name
+        if not isinstance(expected, str):
+            return False
+        name = self.dashboard.get_profile_name()
+        return name is not None and name.split() == expected.split()
+
+    def _log_hold_login(self, result: str, **fields: str) -> None:
+        logger.bind(
+            event="transaction.hold_login",
+            operator_id=self.operator_id,
+            result=result,
+            **fields,
+        ).info("Login after a held sale")
+
+    def _log_review_stop(self) -> None:
+        # The log names why the operator stops here; the report rows cannot.
+        logger.bind(
+            event="transaction.review_stop",
+            operator_id=self.operator_id,
+            stop_cause=self.review_stop_cause,
+        ).warning("The shop is not fit for another sale after an uncertain one")
 
     @property
     def fenced_customers(self) -> tuple[str, ...]:
@@ -386,11 +495,7 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
         uncertain result can never submit it again. Any other error once the submission
         started ends the customer as an unconfirmed sale (`_record_interrupted_sale`).
         """
-        if (
-            str(nik) in self._confirmed_success_niks
-            or str(nik) in self._unconfirmed_transaction_niks
-            or str(nik) in self._review_hold_niks
-        ):
+        if self._already_handled(nik):
             return
         run = _CustomerRun(nik=nik, started_at=self.reporter.start_item(nik))
         try:
@@ -398,6 +503,13 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
         finally:
             if run.sale_health is not None:
                 run.sale_health.close()
+
+    def _already_handled(self, nik: str) -> bool:
+        return (
+            str(nik) in self._confirmed_success_niks
+            or str(nik) in self._unconfirmed_transaction_niks
+            or str(nik) in self._review_hold_niks
+        )
 
     def _process_started_customer(self, run: _CustomerRun) -> None:
         nik = run.nik
@@ -896,8 +1008,36 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
             run.customer_information,
             recover=False,
         )
-        if self._recover_timeout_on_same_session(health, original_problem):
+        try:
+            fit = self._recover_timeout_on_same_session(health, original_problem)
+        except SessionExpiredError as exc:
+            self._hold_after_sign_out(run, exc, login_without_next=False)
+            return
+        if fit:
             self._defer_recorded_review_hold(run.nik)
+        elif self.review_stop_cause is not None:
+            self._log_review_stop()
+
+    def _hold_after_sign_out(
+        self, run: _CustomerRun, error: SessionExpiredError, *, login_without_next: bool
+    ) -> None:
+        """Store the hold first; only a stored hold may be followed by a login (DEC-094).
+
+        Raises the sign-out, which stops the operator for review, when the hold cannot
+        be stored or the shop shows a problem that a login would not mend.
+        """
+        problem = (
+            run.sale_health.problem_besides_sign_out()
+            if run.sale_health is not None
+            else "shop_health_unavailable"
+        )
+        self.review_stop_cause = problem or "shop_signed_out"
+        if problem is None:
+            self._defer_recorded_review_hold(run.nik)
+        if str(run.nik) not in self._review_hold_niks:
+            self._log_review_stop()
+            raise error
+        self._signed_out_hold = _SignedOutHold(error, login_without_next)
 
     def _recover_timeout_on_same_session(
         self, health: SaleSessionHealth | None, original_problem: str | None
@@ -942,9 +1082,21 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
                 else None
             ),
         )
+        deferrable = self._review_deferral_available()
         self._record_unconfirmed_transaction(
-            nik, run.started_at, held, sale.puzzle, run.customer_information
+            nik,
+            run.started_at,
+            held,
+            sale.puzzle,
+            run.customer_information,
+            recover=not deferrable,
         )
+        if deferrable:
+            try:
+                self._get_session_recovery_service().recover_dashboard_without_login()
+            except SessionExpiredError as exc:
+                self._hold_after_sign_out(run, exc, login_without_next=True)
+                return
         self._defer_recorded_review_hold(nik)
 
     def _defer_recorded_review_hold(self, nik: str) -> None:
@@ -1058,8 +1210,16 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
         The click on PROSES PENJUALAN may already have reached the shop, so the error
         is never retried: the error row carries the unconfirmed marker, the open quota
         event stays for a receipt check and the operator stops for review. A failed
-        puzzle (`PuzzleSolveFailedError`) keeps its own terminal path.
+        puzzle (`PuzzleSolveFailedError`) keeps its own terminal path. When the shop
+        signed out and the journal can defer the event, the sale is held instead and
+        the run may log in once (`_hold_after_sign_out`, DEC-094).
         """
+        signed_out = (
+            exc
+            if isinstance(exc, SessionExpiredError)
+            and self._review_deferral_available()
+            else None
+        )
         self._unconfirmed_transaction_niks.add(str(run.nik))
         self._record_unconfirmed_transaction(
             run.nik,
@@ -1074,7 +1234,10 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
             run.customer_information,
             observation_error=exc,
             puzzle_solved=run.puzzle_solved,
+            recover=signed_out is None,
         )
+        if signed_out is not None:
+            self._hold_after_sign_out(run, signed_out, login_without_next=True)
 
     def _record_unconfirmed_transaction(
         self,
@@ -1138,7 +1301,12 @@ class TransactionProcessor(TransactionRecords, TransactionServiceSteps):
                     **fields,
                 )
         self._capture_failure_artifact(nik, "transaction_unconfirmed")
-        if recover:
+        if not recover:
+            return
+        if self._hold_login_used and str(nik) in self._unconfirmed_transaction_niks:
+            # The run already logged in once after a possible sale (DEC-094).
+            self._get_session_recovery_service().recover_dashboard_without_login()
+        else:
             self._handle_session_recovery()
 
     def _navigate_to_transaction(self, nik: str) -> str | None:

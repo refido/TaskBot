@@ -18,6 +18,8 @@ use crate::{
     shell, transport,
 };
 
+const GONE: &str = "TaskBot no longer lists this event as open. It may already have a decision, or its journal cannot be read now. Check the refreshed events before you decide again.";
+
 fn clock() -> Clock {
     Clock {
         elapsed: Duration::ZERO,
@@ -150,6 +152,16 @@ async fn recovery_distinguishes_unavailable_journals_from_an_empty_scan() {
         let (_, controller) = setup(scenario, &clock).await;
         let harness = harness(controller, clock);
         assert!(harness.query_all(By::new().label(label)).count() > 0);
+        assert_eq!(
+            harness
+                .query_all(By::new().label_contains("A journal that TaskBot cannot verify"))
+                .count()
+                > 0,
+            matches!(
+                scenario,
+                Scenario::RecoveryUnreadable | Scenario::RecoveryIdentity
+            )
+        );
         assert_eq!(
             harness
                 .query(By::new().label("No interrupted runs reported."))
@@ -663,4 +675,137 @@ async fn recovery_no_sale_posts_one_scoped_decision_and_polls_to_completion() {
     let refresh = ui.state_mut().advance(&now, true).unwrap();
     assert_eq!(refresh.query, Query::Recovery(RecoveryQuery::Refresh(None)));
     assert_eq!(posts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_decision_on_an_event_that_is_no_longer_listed_says_so() {
+    use axum::{Json, Router, http::StatusCode, routing::post};
+
+    // Only this code says that the event is gone. Any other 404 leaves the job to be checked.
+    for (code, gone) in [("recovery_event_not_found", true), ("not_found", false)] {
+        let now = clock();
+        let mut ui = deciding(|_| {}).await;
+        ui.get_by_label("Record no sale").click();
+        ui.run();
+        ui.get_by_label("Confirm decision").click();
+        ui.run();
+        let poll = ui.state_mut().advance(&now, true).unwrap();
+        let Query::Recovery(RecoveryQuery::Submit(key, ..)) = poll.query else {
+            panic!("missing decision")
+        };
+        let error = serde_json::json!({"error": {"code": code, "message": "", "items": []}});
+        let router = Router::new().route(
+            "/v1/recovery/events/{event}/no-sale",
+            post(move || async move { (StatusCode::NOT_FOUND, Json(error)) }),
+        );
+        let listener = fixture::bind(0).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let api = Api::new(&format!("http://localhost:{port}")).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        finish(&api, ui.state_mut(), &now, poll).await;
+        ui.run();
+        assert_eq!(shows(&ui, GONE), gone);
+        let state = &ui.state().model.recovery;
+        assert_eq!(state.pending.is_none(), gone);
+        assert_eq!(state.detail.is_none() && state.selection.is_none(), gone);
+        let mut later = clock();
+        later.elapsed += POLL_INTERVAL;
+        let next = if gone {
+            RecoveryQuery::Refresh(None)
+        } else {
+            RecoveryQuery::Job(key)
+        };
+        assert_eq!(
+            ui.state_mut().advance(&later, true).unwrap().query,
+            Query::Recovery(next)
+        );
+        if gone {
+            // "This event" must not stay above the evidence of another one.
+            let other = event(ui.state(), 1);
+            ui.state_mut()
+                .dispatch(Intent::Recovery(Action::Open(other)), &later);
+            ui.run();
+            assert_eq!(ui.state().model.recovery.selection, Some(other));
+            assert!(!shows(&ui, GONE));
+        }
+    }
+}
+
+/// Harness for one event with actions on, after `change`.
+async fn deciding(
+    change: impl FnOnce(&mut crate::recovery::Detail),
+) -> Harness<'static, Controller> {
+    let time = clock();
+    let (api, mut controller) = setup(Scenario::Populated, &time).await;
+    open(&api, &mut controller, &time, 0).await;
+    let detail = controller.model.recovery.detail.as_mut().unwrap();
+    detail.actions_enabled = true;
+    change(detail);
+    harness(controller, clock())
+}
+
+fn shows(harness: &Harness<'static, Controller>, label: &str) -> bool {
+    harness.query_all(By::new().label(label)).count() > 0
+}
+
+#[tokio::test]
+async fn recovery_says_why_rekap_left_a_sale_open() {
+    let harness = deciding(|_| {}).await;
+    let text = "Rekap shows more than one sale or page for this customer. TaskBot reads only a single sale, so check the whole list in Rekap Penjualan.";
+    assert!(shows(&harness, text));
+    assert!(
+        !harness
+            .get_by_label("Record no sale")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[tokio::test]
+async fn recovery_offers_no_answer_for_a_sale_that_finishes_itself() {
+    let harness = deciding(|detail| {
+        detail.event.hold_reason = Some("decision_recorded".into());
+    })
+    .await;
+    assert!(shows(
+        &harness,
+        "Rekap already settled this sale. TaskBot records it without you."
+    ));
+    for label in ["Record verified sale", "Record no sale"] {
+        assert!(harness.get_by_label(label).accesskit_node().is_disabled());
+    }
+}
+
+#[tokio::test]
+async fn recovery_waits_only_for_the_operator_that_sells() {
+    let harness = deciding(|detail| {
+        detail.operator_has_active_run =
+            serde_json::from_value(serde_json::json!({"available": true, "value": true})).unwrap();
+    })
+    .await;
+    assert!(shows(
+        &harness,
+        "This operator is selling now. Decide after its run. The other operators can keep selling."
+    ));
+    assert!(
+        harness
+            .get_by_label("Record no sale")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[tokio::test]
+async fn recovery_warns_that_a_queued_run_can_sell_again_after_no_sale() {
+    let mut harness = deciding(|_| {}).await;
+    harness.get_by_label("Record no sale").click();
+    harness.run();
+    assert!(shows(
+        &harness,
+        "Record no sale? A queued run of this operator can then start at once and sell to this customer again."
+    ));
+    assert!(shows(
+        &harness,
+        "Continue only if Rekap Penjualan shows no sale for this attempt."
+    ));
 }

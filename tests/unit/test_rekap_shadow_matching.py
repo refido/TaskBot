@@ -1,4 +1,6 @@
+from dataclasses import replace
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -155,6 +157,40 @@ def test_exact_search_ignores_an_unrelated_duplicate_mask() -> None:
     assert comparison.days[0]["unexplained"] == 1
     assert NUMBER not in str(comparison.payload())
     assert "Contoh" not in str(comparison.payload())
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        ([{}], ("match", "search_detail_matched")),
+        ([{"report_id": "b" * 88}], ("ambiguous", "search_report_id_changed")),
+        ([{}, {"report_id": "b" * 88}], ("match", "search_detail_matched")),
+        ([{"quantity": 2}], ("ambiguous", "search_attribution_ambiguous")),
+        ([], ("ambiguous", "search_attribution_ambiguous")),
+    ],
+    ids=["same", "other-id", "same-and-lookalike", "changed", "absent"],
+)
+def test_a_searched_row_must_be_the_very_row_of_the_day_list(
+    listed: list[dict[str, Any]], expected: tuple[str, str]
+) -> None:
+    """F806: a row that differs only by its ID is named, and never matched.
+
+    It can be another sale with the same visible fields, so its detail is not opened.
+    """
+    comparison = Comparison([attempt(confirmed=False)], Settings(rereads=0))
+    reader = Reader([[replace(ROW, **changes) for changes in listed]], [ROW])
+    opened: list[RekapRow] = []
+    original = reader.detail
+
+    def detail(day: date, row: RekapRow) -> object:
+        opened.append(row)
+        return original(day, row)
+
+    reader.detail = detail  # type: ignore[method-assign]
+    comparison.run(reader, NOW - timedelta(minutes=1), NOW)
+    (result,) = comparison.results
+    assert (result["verdict"], result["reason"]) == expected
+    assert len(opened) == int(expected[0] == "match")
 
 
 def test_only_missing_confirmed_sales_trigger_visibility_rereads() -> None:

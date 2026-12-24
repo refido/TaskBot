@@ -31,6 +31,8 @@ DEADLINE_SECONDS = 120
 RUN_ID = "20261205_100000_a1b2c3"
 DEST = ("fixture", 1, "test", "OPERATOR_1", "operator_01")
 
+pytestmark = pytest.mark.usefixtures("away_from_midnight")
+
 
 class Search(StrEnum):
     UNIQUE = "unique"
@@ -48,6 +50,7 @@ class Observation:
     day_safe: bool
     negative: Any = None
     shop_row: Any = None
+    detail_reason: str | None = None
     canonical_id: str | None = None
 
 

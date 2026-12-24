@@ -1,4 +1,4 @@
-"""Recovery jobs. Only the supervisor, between runs, opens a journal for writing."""
+"""Recovery jobs. Only the supervisor's recovery lane opens a journal for writing."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from src.database.operator_quota_store.operator_targets import (
 from src.database.quota_delivery import manual_correction, recover_quota
 from src.database.quota_delivery.rekap_settlement_store import (
     STORE_FILE,
-    SettlementState,
+    waits_for_owner,
 )
 from src.database.quota_delivery.report_syncer import DatabaseReportSyncer
 
@@ -145,8 +145,12 @@ def apply_decision(
     *,
     guard: Guard | None = None,
     outcome: Outcome | None = None,
+    busy: Callable[[], bool] | None = None,
 ) -> str:
-    """Apply one owner decision between runs.
+    """Apply one owner decision while the operator does not sell.
+
+    `busy` is asked again once this holds the writer lease. A claim keeps that lease
+    until its run is stored as running, so the answer cannot change afterwards.
 
     With `TASKBOT_REKAP_MANUAL_CORRECTION=1` a confirmed sale or no-sale also corrects
     the run's report, and a no-sale waits 60 minutes after the attempt (manual
@@ -160,6 +164,14 @@ def apply_decision(
         result.code = "switch_off"
         return "refused"
     event = str(request.event_id)
+    # The journal was verified when the owner decided. Its files may have changed since,
+    # and opening them already writes. A refusal is final: the owner decides again.
+    found = recover_quota.verified_journal(manager, request.operator_id)
+    if found.needs_rollback:
+        recover_quota.undo_cut_write(manager, request.operator_id)
+    elif found.state not in ("empty", "outstanding"):
+        result.code = "journal_unavailable"
+        return "refused"
     layout = recover_quota.probe_journal(manager, request.operator_id)
     if layout == recover_quota.JournalFormat.MISSING:
         return "refused"
@@ -170,6 +182,9 @@ def apply_decision(
             manager,
             allow_deferrals=recover_quota.opens_unchanged(manager, request.operator_id),
         )
+        if busy is not None and busy():
+            result.code = "operator_busy"
+            return "refused"
         state = journal.event_state(event)
         if (
             state is None
@@ -188,10 +203,7 @@ def apply_decision(
         # Its own replay must finish before a manual answer can be considered.
         if journal.allow_deferrals:
             previous = syncer.open_settlement_store(read_only=True).get(event)
-            if previous is not None and (
-                previous.state != SettlementState.COMPLETE
-                or previous.command.verdict != "unverified_hold"
-            ):
+            if previous is not None and not waits_for_owner(previous):
                 return "refused"
         elif (
             layout != recover_quota.JournalFormat.LEGACY
@@ -313,7 +325,12 @@ def process_next_recovery(
     config: DatabaseConfig,
     *,
     reports_root: Path = PROJECT_ROOT / "reports",
-) -> None:
+) -> bool:
+    """Answer the oldest queued decision; False when none waits.
+
+    Only a running run of the operator refuses it. A queued run waits for the journal
+    that this decision settles, so it must not (automatic recovery plan, stage 1a).
+    """
     # A previous supervisor may have died after a local commit. Never auto-repeat it.
     with database.transaction() as cursor:
         cursor.execute(
@@ -325,21 +342,21 @@ def process_next_recovery(
         )
         row = cursor.fetchone()
         if not row:
-            return
+            return False
         key, request = row[0], Decision(*row[1:6])
         operator = operator_registry.get_operator(cursor, request.operator_id)
         if (
             row[6]
             or not operator
             or operator.operator_id != request.operator_id
-            or run_store.has_open_run(cursor, request.operator_id)
+            or request.operator_id in run_store.active_operator_ids(cursor)
         ):
             cursor.execute(
                 "UPDATE taskbot_app.recovery_job SET status='refused',finished_at=clock_timestamp() WHERE job_id=%s",
                 (key,),
             )
             _finish_audit(cursor, [key], "queue_expired" if row[6] else "operator_busy")
-            return
+            return True
         cursor.execute(
             "UPDATE taskbot_app.recovery_job SET status='running' WHERE job_id=%s",
             (key,),
@@ -357,6 +374,11 @@ def process_next_recovery(
         operator.legacy_table, operator.display_name, operator_id=operator.operator_id
     )
     outcome = Outcome()
+
+    def busy() -> bool:
+        with database.transaction(readonly=True) as cursor:
+            return request.operator_id in run_store.active_operator_ids(cursor)
+
     guard = (
         None
         if expected is None
@@ -369,6 +391,7 @@ def process_next_recovery(
             key,
             guard=guard,
             outcome=outcome,
+            busy=busy,
         )
     except manual_correction.CorrectionRefused as exc:
         # Raised before the journal changes; the report correction is idempotent.
@@ -395,3 +418,4 @@ def process_next_recovery(
                 "changes=%s, applied_fingerprint=%s WHERE job_id=%s",
                 (code, sorted(set(changes)), outcome.fingerprint, key),
             )
+    return True

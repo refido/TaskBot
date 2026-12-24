@@ -43,7 +43,10 @@ def capture_operator(
 ) -> Capture:
     """Use the existing login only. The normal runner bootstrap starts other services."""
     with PlaywrightSession(
-        config, service_workers="block", accept_downloads=False
+        config,
+        service_workers="block",
+        accept_downloads=False,
+        private_input=True,  # The customer number, the e-mail and the PIN.
     ) as session:
         page = session.require_page()
         context = page.context
@@ -77,6 +80,19 @@ def capture_operator(
         cookies = context.cookies()
     capture.finish(cookies)
     return capture
+
+
+def shop_target_allowed(value: str) -> bool:
+    """Whether this is the plain HTTPS address of a shop, with nothing added to it."""
+    url = urlsplit(value)
+    return (
+        url.scheme == "https"
+        and bool(url.hostname)
+        and url.username is None
+        and url.password is None
+        and not url.fragment
+        and not parse_qsl(url.query, keep_blank_values=True)
+    )
 
 
 class CaptureArguments(argparse.ArgumentParser):
@@ -115,17 +131,11 @@ def main() -> int:
             ),
             None,
         )
-        url = urlsplit(settings.url_application)
         if (
             selected is None
             or not selected.email_user
             or not selected.pin_user
-            or url.scheme != "https"
-            or not url.hostname
-            or url.username is not None
-            or url.password is not None
-            or url.fragment
-            or parse_qsl(url.query, keep_blank_values=True)
+            or not shop_target_allowed(settings.url_application)
         ):
             print(
                 "Capture requires a configured shop HTTPS URL and operator.",

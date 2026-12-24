@@ -1,5 +1,12 @@
 # TaskBot packaged backend plan
 
+**Status 2026-12-22.** Nothing is built and Packaging Q1–Q5 are open. The
+[cross-plan audit](../activities/2026-12-22-plan-audit.md#butir-gui-lain) recommends
+building Packaging Q5 (revision in `/v1/health` and the GUI) first and on its own: today
+nobody can see which revision runs. The signed installer waits for the certificate decision.
+The recommended path starts scripts by absolute path, so it needs no console entry points
+(R16) and no move of `taskbot_serve.py` (R14b).
+
 **Status 2026-12-05.** Plan only. Nothing is built, measured or installed. The owner asked for the plan first on December 5, after the GUI launcher shipped. Agent D wrote the advice and Agent A's documentation worker turned it into this plan. Claims marked **VERIFIED** were checked by Agent D against `forge` `fd828a7`. Claims marked **INFERRED** are estimates that a build must measure. [GUI launcher evidence](../activities/2026-12-04-gui-runs-backend.md) · [Shutdown review](../activities/2026-12-05-gui-shutdown-review.md)
 
 ## Goal

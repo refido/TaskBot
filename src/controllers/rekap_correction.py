@@ -53,9 +53,9 @@ from src.database.quota_delivery.recovery_reader import (
 )
 from src.database.quota_delivery.rekap_settlement_store import (
     SettlementRecord,
-    SettlementState,
     audit_records,
     read_record,
+    waits_for_owner,
 )
 from src.shared.rekap_settlement_projection import (
     MANUAL_SWITCH,
@@ -532,11 +532,7 @@ def refusal(facts: Facts, now: datetime) -> str | None:
         return "journal_unavailable"
     settlement = facts.settlement
     if (
-        settlement is not None
-        and (
-            settlement.state != SettlementState.COMPLETE
-            or settlement.command.verdict != "unverified_hold"
-        )
+        settlement is not None and not waits_for_owner(settlement)
     ) or facts.report_refusal == "already_settled":
         return "already_settled"
     if facts.report is not None and facts.report.report == "not_unconfirmed":

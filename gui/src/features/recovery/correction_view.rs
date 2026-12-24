@@ -6,10 +6,10 @@ use eframe::egui::{self, RichText, Ui};
 
 use crate::{
     controller::Intent,
-    model::wib,
+    model::{Problem, wib},
     recovery::{
-        Action, Candidate, CorrectionAction, Flow, Preview, State, Step, check_text, refusal_text,
-        warning_text,
+        Action, Candidate, CorrectionAction, EVENT_GONE, Flow, Preview, State, Step, check_text,
+        refusal_text, warning_text,
     },
     theme::card,
 };
@@ -149,7 +149,16 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
 
 fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
     ui.heading("Review changes");
-    if let Some(problem) = flow.problem {
+    if flow.step == Step::Gone {
+        crate::theme::warning_banner(ui, EVENT_GONE);
+        if ui.button("Close").clicked() {
+            send(intents, CorrectionAction::Close);
+        }
+        return;
+    }
+    if let Some(problem) = flow.problem
+        && flow.step != Step::Unsure
+    {
         ui.label(format!("Correction read failed. {}", problem.label()));
     }
     let Some(preview) = &flow.preview else {
@@ -178,6 +187,15 @@ fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
         }
         Step::Unsure => {
             ui.label("Not sure the request arrived.");
+            match flow.problem {
+                Some(Problem::NotFound) => {
+                    ui.label("The API does not offer corrections now. TASKBOT_REKAP_MANUAL_CORRECTION may be off.");
+                }
+                Some(problem) => {
+                    ui.label(problem.label());
+                }
+                None => {}
+            }
             if ui.button("Check what happened").clicked() {
                 send(intents, CorrectionAction::CheckWhatHappened);
             }
@@ -191,7 +209,7 @@ fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
             });
         }
         Step::Done => done(ui, flow, preview, intents),
-        Step::Loading => {}
+        Step::Loading | Step::Gone => {}
     }
     if flow.step == Step::Confirm {
         confirm(ui, preview, intents);

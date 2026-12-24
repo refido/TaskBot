@@ -48,6 +48,11 @@ impl Panel {
         }
     }
 
+    /// The API runs under a launcher of this Windows user, so its files are on this PC.
+    pub fn local(&self) -> bool {
+        self.backend.owned || self.session.local()
+    }
+
     pub fn render(
         &mut self,
         ctx: &egui::Context,

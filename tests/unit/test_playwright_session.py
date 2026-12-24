@@ -212,15 +212,24 @@ def test_playwright_session_uses_configured_headless_mode(monkeypatch, headless:
         lambda: FakePlaywrightStarter(),
     )
 
-    session = playwright_session_module.PlaywrightSession(
-        cast(Config, SimpleNamespace(headless=headless))
-    )
-    with session:
+    config = cast(Config, SimpleNamespace(headless=headless))
+    with playwright_session_module.PlaywrightSession(config) as session:
         assert session.require_page() is not None
+    with playwright_session_module.PlaywrightSession(config, private_input=True):
+        pass
 
     # Only a visible browser needs to keep drawing while another window covers it.
     covered = {"widget.windows.window_occlusion_tracking.enabled": False}
-    assert launch_values == [(headless, None if headless else covered)]
+    untyped = {
+        "browser.sessionstore.privacy_level": 2,
+        "browser.formfill.enable": False,
+        "browser.cache.disk.enable": False,
+        "places.history.enabled": False,
+    }
+    assert launch_values == [
+        (headless, None if headless else covered),
+        (headless, untyped if headless else covered | untyped),
+    ]
 
 
 @pytest.mark.parametrize(

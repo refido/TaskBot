@@ -22,7 +22,9 @@ use crate::{
 };
 
 const FIRST: Uuid = Uuid::from_u128(0x111);
+const LATER: Uuid = Uuid::from_u128(0x114);
 const FINGERPRINT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+const GONE: &str = "TaskBot no longer lists this event as open. It may already have a decision, or its journal cannot be read now. Check the refreshed events before you decide again.";
 const CHANGED: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
 
 fn at(seconds: u64) -> Clock {
@@ -386,6 +388,89 @@ async fn a_refusal_is_shown_as_a_sentence_and_drops_the_key() {
             )
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn an_event_that_is_no_longer_listed_ends_the_review() {
+    for edge in [CorrectionEdge::Gone, CorrectionEdge::StaleThenGone] {
+        let (api, mut controller) = setup(Some(edge)).await;
+        confirmed(&api, &mut controller).await;
+        act(&mut controller, CorrectionAction::Record);
+        correction(read(&api, &mut controller, &at(0)).await);
+        let state = flow(&controller);
+        assert_eq!(state.step, Step::Gone);
+        assert!(state.preview.is_none() && state.request.is_none() && state.job.is_none());
+        assert!(state.ticked.is_empty() && !state.stale);
+        // The events are read again at once, and the old key is never sent again.
+        assert_eq!(
+            read(&api, &mut controller, &at(0)).await,
+            Query::Recovery(RecoveryQuery::Refresh(None))
+        );
+        act(&mut controller, CorrectionAction::CheckWhatHappened);
+        assert_eq!(flow(&controller).step, Step::Gone);
+        let mut harness = harness(controller);
+        assert!(harness.query(By::new().label(GONE)).is_some());
+        for label in ["Check what happened", "Continue", "Record no sale"] {
+            assert!(harness.query(By::new().label(label)).is_none(), "{label}");
+        }
+        harness.get_by_label("Close").click();
+        harness.run();
+        assert!(harness.state().model.recovery.correction.is_none());
+        assert!(harness.query(By::new().label(GONE)).is_none());
+        assert_eq!(submits(&api).await.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn an_event_that_is_gone_never_ends_the_review_of_another_one() {
+    let (api, mut controller) = setup(Some(CorrectionEdge::Gone)).await;
+    confirmed(&api, &mut controller).await;
+    act(&mut controller, CorrectionAction::Record);
+    read(&api, &mut controller, &at(0)).await;
+    // The list is not refreshed yet, so the same event can be opened again.
+    act(&mut controller, CorrectionAction::Review(FIRST));
+    let poll = controller.advance(&at(0), true).unwrap();
+    let result = transport::request(&api, &poll).await;
+    let gone = Completion {
+        session: poll.session,
+        generation: poll.generation,
+        day: poll.day,
+        result,
+    };
+    act(&mut controller, CorrectionAction::Review(LATER));
+    controller.complete(gone, &at(0));
+    assert_eq!(flow(&controller).event_id, LATER);
+    assert_eq!(flow(&controller).step, Step::Loading);
+    assert_eq!(
+        read(&api, &mut controller, &at(0)).await,
+        Query::Recovery(RecoveryQuery::Preview(LATER))
+    );
+    assert_eq!(flow(&controller).step, Step::Review);
+}
+
+#[tokio::test]
+async fn another_404_says_nothing_about_the_event() {
+    let (api, mut controller) = setup(Some(CorrectionEdge::SwitchedOff)).await;
+    confirmed(&api, &mut controller).await;
+    act(&mut controller, CorrectionAction::Record);
+    let first = correction(read(&api, &mut controller, &at(0)).await);
+    assert_eq!(flow(&controller).step, Step::Unsure);
+    let mut harness = harness(controller);
+    for label in [
+        "Not sure the request arrived.",
+        "The API does not offer corrections now. TASKBOT_REKAP_MANUAL_CORRECTION may be off.",
+    ] {
+        assert!(harness.query(By::new().label(label)).is_some(), "{label}");
+    }
+    assert!(harness.query(By::new().label(GONE)).is_none());
+    // Only the owner's click sends it again, with the same key and body.
+    harness.get_by_label("Check what happened").click();
+    harness.run();
+    let controller = harness.state_mut();
+    let again = correction(read(&api, controller, &at(1)).await);
+    assert_eq!(again, first);
+    assert_eq!(flow(controller).step, Step::Unsure);
+    assert_eq!(submits(&api).await.len(), 2);
 }
 
 #[tokio::test]

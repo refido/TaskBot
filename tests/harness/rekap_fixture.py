@@ -188,9 +188,15 @@ class RekapLedger:
         receipt_route: str = "struk",
         busy_sale_page: bool = False,
         dashboard_goto: str | None = None,
+        rotating_ids: bool = False,
+        sign_out: str | None = None,
     ) -> None:
         assert dashboard_goto in (None, *DASHBOARD_GOTO_CASES)
         self.dashboard_goto = dashboard_goto
+        # End the shop session at the first sale: "pending" answers the usual page
+        # without a result, "login" answers the login page itself.
+        assert sign_out in (None, "pending", "login")
+        self.sign_out = sign_out
         # Dashboard documents that reached the server, and POSTs to its path.
         self.dashboard_documents = 0
         self.dashboard_posts = 0
@@ -215,6 +221,10 @@ class RekapLedger:
         self.lag = lag
         self.outcome = outcome
         self.paginated = paginated
+        # Give every report row a new `customerReportId` in each response, and answer
+        # a detail read for any ID issued so far.
+        self.rotating_ids = rotating_ids
+        self.issued_ids: dict[str, str] = {}
         self.sales: dict[str, list[Sale]] = defaultdict(list)
         self.stock: dict[str, int] = defaultdict(lambda: 4321)
         self.products = products
@@ -243,6 +253,14 @@ class RekapLedger:
         )
         self.sales[operator].append(sale)
         return sale
+
+    def _report_row(self, sale: Sale) -> dict[str, object]:
+        row = sale.report_row()
+        if self.rotating_ids:
+            issued = (uuid4().hex * 3)[:88]
+            self.issued_ids[issued] = sale.report_id
+            row["customerReportId"] = issued
+        return row
 
     def payload(
         self, operator: str, path: str, params: dict[str, list[str]]
@@ -274,7 +292,7 @@ class RekapLedger:
                         "profit": 3000 * len(rows),
                         "gross": 18000 * len(rows),
                     },
-                    "customersReport": [sale.report_row() for sale in rows],
+                    "customersReport": [self._report_row(sale) for sale in rows],
                 },
             }
         if path == SUMMARY:
@@ -293,6 +311,7 @@ class RekapLedger:
                 "status": "OK",
             }
         requested = params["customerReportId"][0]
+        requested = self.issued_ids.get(requested, requested)
         by_id = [sale for sale in rows if sale.report_id == requested]
         transactions = [sale.transaction() for sale in by_id]
         # Synthetic pagination only. Neither the parameter nor cursor meaning has

@@ -25,7 +25,15 @@ from test_rekap_batch_fence_postgres import context  # noqa: F401 - fixture
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
 from rekap_fixture import RekapLedger
-from settlement_run import OPERATOR, LedgerReader, Run, Sale, recent_start, write_run
+from settlement_run import (
+    OPERATOR,
+    LedgerReader,
+    Run,
+    Sale,
+    fix_clock,
+    recent_start,
+    write_run,
+)
 
 from scripts import rekap_reconcile as command
 from src.business_workflow.operator_run import rekap_settlement
@@ -74,7 +82,8 @@ class World:
             # The attempts below started a few minutes ago, after the intake.
             cursor.execute(
                 "UPDATE taskbot_app.customer_batch SET submitted_at = "
-                "now() - interval '10 minutes'"
+                "%s - interval '6 minutes'",
+                (self.report.started,),
             )
             claimed = run_store.claim_next(cursor, settings_version=1)
         assert claimed is not None and claimed.run_id == self.run_id
@@ -189,6 +198,7 @@ def world(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> World:
+    fix_clock(monkeypatch)
     for name, value in {
         "TASKBOT_REKAP_RECOVERY": "1",
         "TASKBOT_REKAP_SETTLEMENT": "1",

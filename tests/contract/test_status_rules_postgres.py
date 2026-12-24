@@ -87,6 +87,12 @@ def pg() -> Iterator[tuple[Any, OperatorDatabaseManager]]:
         )
         manager.ensure_delivery_receipts(conn)
         yield conn, manager
+        conn.rollback()  # A failed test can leave its transaction broken.
+        with conn, conn.cursor() as cursor:
+            cursor.execute(
+                'DROP TABLE public."OPERATOR_1", public."OPERATOR_2", '
+                "public.taskbot_quota_receipts"
+            )
 
 
 def insert(conn: Any, table: str, nik: int, description: str, **fields: Any) -> None:

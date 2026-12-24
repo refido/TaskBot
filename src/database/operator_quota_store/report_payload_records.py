@@ -44,7 +44,7 @@ _CUSTOMER_TYPE_FIELDS = (
     "jenisPengguna",
 )
 
-_SUCCESS_STATUSES = {"completed", "success", "successful"}
+SALE_STATUSES = frozenset({"completed", "success", "successful"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +81,8 @@ class OperatorDbRecord:
     conflict: bool
     event_time: datetime
     jenis_pengguna: str = ""
+    # False when the row had no readable time and `event_time` is the sync time instead.
+    event_time_known: bool = True
 
     @classmethod
     def from_report_payload(
@@ -92,13 +94,7 @@ class OperatorDbRecord:
         is_successful = counts_toward_quota(status)
         status_mapping = _map_report_status(status)
         problem = "" if is_successful else _build_problem(payload)
-        event_time = _parse_report_datetime(
-            payload.get("finished_at")
-            or payload.get("updated_time")
-            or payload.get("UPDATED_TIME")
-            or payload.get("created_time")
-            or payload.get("CREATED_TIME")
-        )
+        reported_time = read_report_time(payload)
 
         return cls(
             operator=target.operator_name,
@@ -109,7 +105,9 @@ class OperatorDbRecord:
             status_code_description=status_mapping.description,
             problem=problem,
             conflict=bool(problem),
-            event_time=event_time,
+            event_time=reported_time
+            or _normalize_datetime(datetime.now().astimezone()),
+            event_time_known=reported_time is not None,
             jenis_pengguna=_extract_first_text(payload, _CUSTOMER_TYPE_FIELDS),
         )
 
@@ -183,7 +181,7 @@ def format_db_datetime(value: datetime) -> str:
 
 
 def counts_toward_quota(status: Any) -> bool:
-    return _normalize_status(status) in _SUCCESS_STATUSES
+    return _normalize_status(status) in SALE_STATUSES
 
 
 def _normalize_status(value: Any) -> str:
@@ -229,11 +227,25 @@ def _parse_nik(value: Any) -> int:
     return int(normalized)
 
 
-def _parse_report_datetime(value: Any) -> datetime:
-    if value is None or not str(value).strip():
-        return _normalize_datetime(datetime.now().astimezone())
+def read_report_time(payload: Mapping[str, Any]) -> datetime | None:
+    """When the row's outcome happened, in local time, or None when it does not say."""
+    return _read_report_datetime(
+        payload.get("finished_at")
+        or payload.get("updated_time")
+        or payload.get("UPDATED_TIME")
+        or payload.get("created_time")
+        or payload.get("CREATED_TIME")
+    )
 
-    raw_value = str(value).strip()
+
+def _parse_report_datetime(value: Any) -> datetime:
+    return _read_report_datetime(value) or _normalize_datetime(
+        datetime.now().astimezone()
+    )
+
+
+def _read_report_datetime(value: Any) -> datetime | None:
+    raw_value = "" if value is None else str(value).strip()
     for parser in (
         datetime.fromisoformat,
         lambda text: datetime.strptime(text, TIMESTAMP_FORMAT).astimezone(),
@@ -243,7 +255,7 @@ def _parse_report_datetime(value: Any) -> datetime:
         except ValueError:
             continue
 
-    return _normalize_datetime(datetime.now().astimezone())
+    return None
 
 
 def _coerce_db_datetime(value: Any) -> datetime | None:

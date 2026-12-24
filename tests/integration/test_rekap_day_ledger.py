@@ -24,6 +24,8 @@ from src.business_workflow.operator_run.rekap_shadow import Settings
 
 DEADLINE_SECONDS = 90
 
+pytestmark = pytest.mark.usefixtures("away_from_midnight")
+
 
 def run_check(case: str, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "harness"))

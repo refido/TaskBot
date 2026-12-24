@@ -122,4 +122,4 @@ $previewArgs += @(
 )
 ```
 
-For `--compare-day`, enter the updated sales counts and state at the closing prompt after final sync. The database-input pilot covers inside Lowokwaru. Expanding it depends on confirmed outside sales and closure data, and verified monthly history for the three-month anomaly check. [Outside preview rules](../activities/2026-11-27-db2-customer-selection-preview.md#run-the-preview) · [Pilot scope](../activities/2026-11-28-database-customer-source-test-mode.md#db2-and-db6)
+For `--compare-day`, enter the updated sales counts and state at the closing prompt after final sync. The database-input pilot covers inside Lowokwaru. Expanding it depends on confirmed outside sales and closure data. The preview also prints whether the [three-month rule](three-month-rule.md) works and how many customers it holds back. [Outside preview rules](../activities/2026-11-27-db2-customer-selection-preview.md#run-the-preview) · [Pilot scope](../activities/2026-11-28-database-customer-source-test-mode.md#db2-and-db6)

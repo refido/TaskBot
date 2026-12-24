@@ -233,6 +233,8 @@ def detail_matches(payload: object, candidate: RekapRow) -> bool:
         or not isinstance(cursor, str)
         or len(cursor) != 94
     ):
+        # Not exactly one sale and the end of the list. Nobody has seen what the shop sends
+        # then, so nothing reads further (Rekap pilot Q11).
         raise RekapError("detail_pagination_unverified")
     row = obj(transactions[0])
     raw_id = row.get("transactionIdUnique")

@@ -61,6 +61,27 @@ def test_each_sequential_login_retry_waits_the_full_default_two_minutes():
     assert page.timeouts == [120_000, 120_000]
 
 
+@pytest.mark.parametrize(
+    ("stop_after", "waits"), [(0, []), (2, [1_000] * 2), (3, [1_000, 1_000, 500])]
+)
+def test_a_login_wait_ends_when_the_owner_stops(stop_after, waits):
+    page = FakePage()
+    limiter = LoginRetryRateLimiter(
+        min_retry_delay_seconds=2.5, monotonic_func=lambda: 100.0
+    )
+    assert not limiter.wait_before_retry(
+        page, "operator_01", should_stop=lambda: len(page.timeouts) >= stop_after
+    )
+    assert page.timeouts == waits
+
+
+def test_a_login_wait_without_a_stop_lasts_the_full_delay():
+    page = FakePage()
+    limiter = LoginRetryRateLimiter(monotonic_func=lambda: 100.0)
+    assert limiter.wait_before_retry(page, "operator_01", should_stop=lambda: False)
+    assert sum(page.timeouts) == 120_000 and max(page.timeouts) == 1_000
+
+
 def test_login_retry_reservations_are_independent_between_accounts():
     first_page = FakePage()
     second_page = FakePage()

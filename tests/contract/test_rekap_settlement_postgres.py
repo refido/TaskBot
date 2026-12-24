@@ -77,6 +77,11 @@ def pg(monkeypatch, tmp_path):
         )
         manager.ensure_delivery_receipts(conn)
         yield conn, manager
+        conn.rollback()  # A failed test can leave its transaction broken.
+        with conn, conn.cursor() as cursor:
+            cursor.execute(
+                'DROP TABLE public."OPERATOR_1", public.taskbot_quota_receipts'
+            )
 
 
 def stored(conn, nik):

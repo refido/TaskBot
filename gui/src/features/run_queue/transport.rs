@@ -1,17 +1,21 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use uuid::Uuid;
 
 use crate::{
     client::{Api, Error},
     recovery::Inventory,
-    run_queue::{Mode, Preview, Request, ResultRows, Review, Setup, Submission},
+    run_queue::{Mode, Preview, Request, ResultRows, Review, Setup, Submission, Waiting},
     transport::status,
     wire::{Batch, Run},
 };
 
 pub enum Job {
-    Open(Option<(Uuid, String)>),
+    /// Read the form, for these batches by operator when there are any.
+    Open(BTreeMap<String, Uuid>),
     Preview(Request),
     Submit(Submission),
     Replay(Arc<Submission>),
@@ -19,7 +23,7 @@ pub enum Job {
 }
 
 pub enum Outcome {
-    Open(Box<Setup>, Option<(Uuid, String)>),
+    Open(Box<Setup>, BTreeMap<String, Uuid>),
     Review(Review),
     Changed(Review),
     Submitted(ResultRows),
@@ -40,10 +44,10 @@ pub async fn perform(
             (result, Some(submission))
         }
         Job::Submit(submission) => submit(api, token, submission).await,
-        Job::Open(target) => (
+        Job::Open(batches) => (
             setup(api, token)
                 .await
-                .map(|data| Outcome::Open(Box::new(data), target)),
+                .map(|data| Outcome::Open(Box::new(data), batches)),
             None,
         ),
         Job::Preview(request) => (
@@ -125,8 +129,14 @@ async fn preview(api: &Api, token: &str, request: Request) -> Result<Review, Err
     let recovery = api.get::<Inventory>(token, &["v1", "recovery", "events"], &[]);
     let (setup, recovery) = tokio::join!(setup(api, token), recovery);
     let setup = setup?;
-    let (attention, recovery_complete) = match recovery {
+    let (attention, mut waiting, recovery_complete) = match recovery {
         Ok(inventory) => {
+            let waiting: BTreeMap<_, _> = inventory
+                .operators
+                .iter()
+                .map(|operator| (operator.operator_id.clone(), waits_for(&operator.events)))
+                .filter(|(_, waiting)| *waiting != Waiting::default())
+                .collect();
             let affected = inventory
                 .interrupted_runs
                 .into_iter()
@@ -135,16 +145,13 @@ async fn preview(api: &Api, token: &str, request: Request) -> Result<Review, Err
                     inventory
                         .operators
                         .into_iter()
-                        .filter(|operator| {
-                            !operator.events.is_empty()
-                                || operator.journal_state
-                                    == crate::recovery::JournalState::Outstanding
-                        })
+                        .filter(needs_attention)
                         .map(|operator| operator.operator_id),
                 )
                 .collect::<BTreeSet<_>>();
             (
                 affected,
+                waiting,
                 inventory.complete && inventory.other_journal_count == Some(0),
             )
         }
@@ -170,6 +177,7 @@ async fn preview(api: &Api, token: &str, request: Request) -> Result<Review, Err
         return Err(conflict("operator_selection_changed"));
     }
     if request.operator.is_none()
+        && request.mode != Mode::Batch
         && (request.mode == Mode::Database) != setup.settings.database_queue_enabled
     {
         return Err(conflict("queue_mode_changed"));
@@ -177,11 +185,13 @@ async fn preview(api: &Api, token: &str, request: Request) -> Result<Review, Err
     let mut batches: Vec<_> = setup
         .batches
         .iter()
-        .filter(|batch| {
-            request.batch == Some(batch.batch_id)
-                || (request.mode == Mode::Input
-                    && !request.inline.contains(&batch.operator_id)
-                    && operators.iter().any(|(id, _)| id == &batch.operator_id))
+        .filter(|batch| match request.mode {
+            Mode::Batch => request.batches.get(&batch.operator_id) == Some(&batch.batch_id),
+            Mode::Input => {
+                !request.inline.contains(&batch.operator_id)
+                    && operators.iter().any(|(id, _)| id == &batch.operator_id)
+            }
+            Mode::Database => false,
         })
         .map(|batch| {
             (
@@ -192,26 +202,56 @@ async fn preview(api: &Api, token: &str, request: Request) -> Result<Review, Err
         })
         .collect();
     batches.sort();
-    if request.batch.is_some() && (batches.len() != 1 || batches[0].2 == 0) {
+    if request.mode == Mode::Batch
+        && (batches.len() != request.batches.len()
+            || batches.iter().any(|(_, _, pending)| *pending == 0))
+    {
         return Err(conflict("open_batch_changed"));
     }
     let attention = attention
         .into_iter()
         .filter(|id| operators.iter().any(|(operator, _)| operator == id))
         .collect();
+    waiting.retain(|id, _| operators.iter().any(|(operator, _)| operator == id));
     Ok(Review {
         preview: Preview {
             version: setup.settings.version,
             shop: setup.settings.url_application,
             operators,
             batches,
+            parallel: setup.settings.max_concurrent_accounts,
             attention,
+            waiting,
             recovery_complete,
             mode: request.mode,
         },
         request,
         checked_at: chrono::Utc::now(),
     })
+}
+
+pub(super) fn needs_attention(operator: &crate::recovery::Operator) -> bool {
+    !operator.events.is_empty()
+        || operator.journal_state == crate::recovery::JournalState::Outstanding
+        || operator.journal_state.needs_check()
+}
+
+pub(super) fn waits_for(events: &[crate::recovery::Event]) -> Waiting {
+    use crate::recovery::EventState;
+    let known = events
+        .iter()
+        .filter(|event| {
+            event.finishes_itself()
+                || matches!(
+                    event.state,
+                    EventState::Confirmed | EventState::PendingDelivery
+                )
+        })
+        .count();
+    Waiting {
+        undecided: events.len() - known,
+        known,
+    }
 }
 
 fn conflict(code: &str) -> Error {
@@ -221,6 +261,7 @@ fn conflict(code: &str) -> Error {
             code: code.into(),
             message: String::new(),
             items: vec![],
+            retry_after: None,
         },
     }
 }
@@ -255,10 +296,12 @@ impl ResultRows {
         }
     }
 
-    pub fn all(data: RunAll, replayed: bool) -> Self {
+    pub fn all(data: RunAll, requested: Mode, replayed: bool) -> Self {
         Self {
+            // The API counts named batches as input mode.
             mode: match data.mode {
                 RunAllMode::DatabaseQueue => Mode::Database,
+                RunAllMode::Input if requested == Mode::Batch => Mode::Batch,
                 RunAllMode::Input => Mode::Input,
             },
             replayed,

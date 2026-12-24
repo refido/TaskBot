@@ -6,6 +6,22 @@
 - **Status.** Both operators completed the DB2 day comparison and DB6 manual-list comparison. [November 28 operator results](../activities/2026-11-28-db2-db6-operator-comparison.md). DB6 has a local manual-list comparison and a verified synthetic restart, fallback and restore rehearsal. DB5 retained the baseline index configuration after testing both candidates. [DB6 comparison and evidence](../activities/2026-11-27-db6-daily-input-rehearsal.md) · [DB2 operator command](../activities/2026-11-27-db2-customer-selection-preview.md#compare-one-processing-day) · [DB5 measurements](../activities/2026-11-27-db5-index-measurements.md) · [DB4 evidence](../activities/2026-11-27-db4-writer-recovery-rehearsal.md) · [DB3 evidence](../activities/2026-11-27-db3-customer-selection-schema-copy.md) · [Owner decisions](2026-11-26-plan-owner-questions-and-answers.md)
 - **Related.** [Project structure plan](2026-11-25-plan-project-structure.md) (the database code moves in its Phase R4) · [Modernization plan](2026-11-23-plan-modernization.md)
 
+## Anomaly rule and monthly history · status 2026-12-23
+
+The rule is decided (Q16, Q23) and built (DEC-097). **It is not installed.** It starts when the owner applies migration 010, and **every month without recording delays it by a month.** [Owner steps](../guides/three-month-rule.md) · [What was built and proved](../activities/2026-12-23-three-month-rule.md)
+
+| Step | State | Waits for |
+| --- | --- | --- |
+| 1 · Record | Built. One row per customer, WIB month and operator table, in the transaction that stores the status. Without the tables nothing is recorded and quota delivery works as before | The owner installs migration 010 after a backup, best before 1 January 2027 |
+| 2 · Fill in earlier months | Will not be built. The owner answered Database Q27 no (DEC-101): count from the first full month after the installation | – |
+| 3 · Read | Built. Three consecutive complete months, each with a limit and no confirmed sale. Sales are the receipts minus the voids, hand-synced sales without their own receipt, and the sale times on the customer rows | Step 1 |
+| 4 · Use | Built. The queue leaves these customers out. The preview, the API, the terminal and the GUI show them in a separate review list. Only the owner returns one, and the decision is kept | Three complete months of history |
+
+- **When it takes effect.** If recording starts before 1 January, the first complete months are January to March, so the first exclusion is possible on 1 April 2027. Earlier months are never filled in (DEC-101).
+- **Missing data never excludes.** A month without recording is unknown, not zero. Missing rights never release a customer who already waits.
+- **Not needed for this:** adopting the normalized schema of DB3 and DB4. Its `customer_month` table was the rehearsed model.
+- **Open:** Database Q28 (when the count starts again after a return).
+
 ## Resume on December 1, 2026 (WIB)
 
 **Status 2026-12-14.** This section is history. The owner approved the DB6 daily cutover on 2026-11-30, so the pilot decision below no longer waits. The normalized schema and writer stay rehearsed only.
@@ -16,7 +32,7 @@ Work paused on November 28 with the inside-Lowokwaru pilot and both cannot-trans
 
 **2026-11-30.** The owner approved DB6 daily cutover to database-queue runs through the API. The first live request queued two runs, and both failed before customer selection. [DB6 approval](2026-11-26-plan-owner-questions-and-answers.md#db6-daily-cutover-approval) · [Live follow-up](../activities/2026-11-30-api-run-all-and-database-switch.md#live-follow-up-2026-11-30)
 
-- **Broader rollout.** Connect outside-Lowokwaru selection to verified per-operator monthly sales totals and the monthly closure state. Connect the three-month anomaly rule to verified monthly customer history. [Pilot scope](../activities/2026-11-28-database-customer-source-test-mode.md)
+- **Broader rollout.** Connect outside-Lowokwaru selection to verified per-operator monthly sales totals and the monthly closure state. The three-month anomaly rule has its monthly history since DEC-097 ([status](#anomaly-rule-and-monthly-history--status-2026-12-23)). [Pilot scope](../activities/2026-11-28-database-customer-source-test-mode.md)
 - **Verification.** Replay DB1 on a second machine, check the operational machine and database-session time zones, and compare the live schema with the reference export. [Open items](#open-items)
 - **Separate decisions.** Operational adoption of the normalized schema and writer, and cleanup of cross-operator customer overlaps, each require approval. [DB6 cutover and fallback](../activities/2026-11-27-db6-daily-input-rehearsal.md#proposed-first-switch-and-fallback)
 

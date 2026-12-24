@@ -16,35 +16,27 @@ use crate::{
     theme::card,
 };
 
-/// The two tabs above Queue preview, drawn only when the backend has the route. When its
-/// switch is off, one line names it; before the answer nothing is drawn.
-pub fn tabs(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
-    match screen.available {
-        Some(true) => {
-            ui.horizontal(|ui| {
-                if crate::theme::option(ui, !screen.active, "Queue list").clicked() && screen.active
-                {
-                    intents.push(Action::Hide);
-                }
-                if crate::theme::option(ui, screen.active, "DB2 preview").clicked()
-                    && !screen.active
-                {
-                    intents.push(Action::Show);
-                }
-                crate::glossary::help(ui, crate::glossary::Term::Db2);
+/// Its tab above Queue preview, drawn only when the backend has the route.
+pub fn tab(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
+    if screen.available == Some(true) {
+        if crate::theme::option(ui, screen.active, "DB2 preview").clicked() && !screen.active {
+            intents.push(Action::Show);
+        }
+        crate::glossary::help(ui, crate::glossary::Term::Db2);
+    }
+}
+
+/// One line that names the switch when it is off; before the answer nothing is drawn.
+pub fn switch_note(ui: &mut Ui, screen: &Screen) {
+    if screen.available == Some(false) {
+        egui::Frame::new()
+            .fill(ui.visuals().selection.bg_fill)
+            .inner_margin(egui::Margin::symmetric(12, 6))
+            .corner_radius(5)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(SWITCH_OFF);
             });
-        }
-        Some(false) => {
-            egui::Frame::new()
-                .fill(ui.visuals().selection.bg_fill)
-                .inner_margin(egui::Margin::symmetric(12, 6))
-                .corner_radius(5)
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(SWITCH_OFF);
-                });
-        }
-        None => {}
     }
 }
 

@@ -1,5 +1,43 @@
 # CLI, API and desktop GUI parity
 
+**Status 2026-12-24, P11.** The Rekap capture with the customer search is built in the API, the worker and
+the GUI, off by default ([activity note](../activities/2026-12-24-rekap-capture.md), DEC-104). That was the
+last package that this plan had approved. The [P11 brief](#p11--rekap-capture-trigger-g16) names what was
+built differently. Open are owner decisions only: P4 phase B and P8.
+
+**Status 2026-12-23, P10.** The session export is built in the API, the worker and the GUI, off by
+default ([activity note](../activities/2026-12-23-session-export.md), DEC-103). It purges every five
+minutes instead of hourly, and its shared part (`shop_login_jobs.py`) is ready for P11. What remains is
+P11.
+
+**Status 2026-12-23, `sync-report`.** The command follows the same evidence as **Re-sync report**
+([activity note](../activities/2026-12-23-sync-report-command.md), DEC-102). What remains is P10, then
+P11.
+
+**Status 2026-12-23, I2.** The shared owner confirmation is built: the passphrase check, the
+challenges, the lock and the audit (migration 012), and the GUI dialog, all off without a verifier
+([activity note](../activities/2026-12-23-owner-action.md), DEC-100). No action uses it yet. What
+remains is P10, then P11.
+
+**Status 2026-12-23, P6.** I1 and P6 are built: the shared maintenance queue (migration 011), and
+table initialization and report re-sync in the API, worker and GUI, off by default
+([activity note](../activities/2026-12-23-database-maintenance.md), DEC-099).
+
+**Status 2026-12-23.** P4 phase A is built: each run records the Rekap check settings it had, and
+the API, the terminal client and the GUI show them read-only
+([activity note](../activities/2026-12-23-rekap-run-policy.md), DEC-098). Phase B stays a later
+choice of the owner and is not built. What remains is I1, then P6, and I1 with I2, then P10,
+then P11.
+
+**Status 2026-12-22.** The [cross-plan audit](../activities/2026-12-22-plan-audit.md) found
+that step I1, the shared job table, was never built
+([F810](../activities/2026-12-22-plan-audit.md#f810--verified--the-shared-job-table-the-parity-plan-builds-on-does-not-exist)).
+The required order is therefore I1, then P6, and I1 with I2, then P10, then P11. P4 phase A
+depends on none of these and can go at any time. All of these packages have owner approval.
+The P11 brief now includes the search that DEC-065 requires. The proposed restructuring steps
+[R12 and R14a](2026-11-25-plan-project-structure.md#r11r16--revised-after-the-december-22-review)
+would make I1 and P10 smaller, but they are not approved and nothing here waits for them.
+
 **Status 2026-12-21.** The owner reports the recovery actions (P5) activated.
 P4, P6, I2, P10 and P11 are approved and not built. The default order is P6, P4,
 then I2 with P10 and P11. An answer to
@@ -100,9 +138,9 @@ value or a read-only view. The package column points to
 | G02 | Standalone `main.py` run history visible in the API and GUI | Yes (files) | No | No | P12 (was P1 phase B) | DEC-061, Parity Q20 | Yes, new read routes |
 | G03 | API documentation and schema from the desktop | `export_openapi.py` | Yes (`/v1/docs`, `/v1/openapi.json`) | No | P2 | Parity Q6 | No |
 | G04 | Database queue switch and history limit in the desktop | `.env` | Yes (`PATCH /v1/settings`, `limit`) | Partial (read-only switch, fixed limit) | P3 | Parity Q7 (switch only) | No |
-| G05 | Rekap shadow on or off | `TASKBOT_REKAP_SHADOW` | No (worker inherits env) | No | P4 | Parity Q8 | Yes |
-| G06 | Rekap read bounds (seven `TASKBOT_REKAP_*` values) | `.env` | No | No | P4 | Parity Q8 | Yes (read-only) |
-| G07 | Logging levels and rotation | `.env` | No | No | P4 | Parity Q10 | Yes (read-only) |
+| G05 | Rekap shadow on or off | `TASKBOT_REKAP_SHADOW` | Shown per run since 2026-12-23, not chosen | Shown per run | P4 | Parity Q8 | Yes |
+| G06 | Rekap read bounds (seven `TASKBOT_REKAP_*` values) | `.env` | Shown per run since 2026-12-23 | Shown per run | P4 | Parity Q8 | Yes (read-only) |
+| G07 | Logging levels and rotation | `.env` | Yes, levels (`GET /v1/diagnostics/logging`, behind a switch) | Yes, levels | P4 | Parity Q10 | Yes (read-only) |
 | G08 | Browser interaction debug and pause | `.env` | No (worker refuses pause) | No | none | Parity Q10 | Keep local |
 | G09 | Deliver known recovery outcomes (`drain`) | Yes | Optional | Optional | P5 | Parity Q9 | Yes |
 | G10 | Confirm one sale with receipt time (`confirmed`) | Yes | Optional | Optional | P5 | Parity Q9 | Yes |
@@ -328,7 +366,9 @@ Copy this section into every worker brief.
 5. New behavior defaults off. A new CLI command is off by being opt-in. A new
    API route or field is off unless its capability switch (named in the
    package) is set; with every switch off the OpenAPI snapshot, the golden
-   master and existing responses stay byte-identical.
+   master and existing responses stay byte-identical. The owner approved one
+   limited exception on 2026-12-23: the OpenAPI schema of the optional
+   `rekap_policy` block of P4 (DEC-098). The rule holds for everything else.
 6. Contract changes are additive only: new routes, new optional request
    fields, new response fields. Never rename, remove or change the type or
    status code of an existing field or route without owner approval.
@@ -425,6 +465,23 @@ process with a 10-minute timeout, marks a job left `running` by a dead
 worker `interrupted`, and never re-queues them. When a package switch is 0
 the worker refuses its queued jobs with `capability_disabled`. (Not to be
 confused with the wave-1 integration task, which was also called "I1".)
+
+**Status 2026-12-22, I1.** Not built. Deduplication (`dedupe_job`, migration
+006), recovery actions (`recovery_job`, 008) and manual correction
+(`recovery_correction`, 009) each got their own table and claim code. Leave
+those three as they are: moving them changes tables that hold live records and
+gives their callers nothing. I1 serves only the new kinds: `database_init`,
+`report_sync`, `session_export` and `rekap_capture`. The migration number is the next free
+one at merge time, because several plans need one
+([F811](../activities/2026-12-22-plan-audit.md#f811--verified--several-plans-need-the-next-migration-number)).
+Until R14a is approved, I1 hooks into `supervise()` directly, as deduplication does today.
+
+**Status 2026-12-23, I1.** Built with P6 as migration 011, `maintenance_jobs.py` and one hook in
+`supervise()`. The table already has the rules for `session_export` and `rekap_capture`: the audit
+fields, no second attempt, and one open shop-login job at a time. P10 and P11 still have to add
+their handlers with the child process, the 10-minute timeout, and a refusal with their own switches
+off. Until then the worker leaves these kinds alone.
+([activity note](../activities/2026-12-23-database-maintenance.md))
 
 ### P1 · Terminal API client (G01, G02)
 
@@ -566,6 +623,19 @@ confused with the wave-1 integration task, which was also called "I1".)
   the run field override a bound.
 - **Security.** No file paths, log contents, URLs, headers or browser state.
 - **Dependencies.** W1 evidence, W3 merged, W4 boundary, integrator.
+- **Status 2026-12-23.** Phase A is built
+  ([activity note](../activities/2026-12-23-rekap-run-policy.md), DEC-098, F825). It differs from
+  the shape above in four ways. The record is a file of its own in the operator's report folder,
+  because it must exist before the first summary. The module is `src/shared/rekap_policy.py`,
+  because the sale workflow writes it and may not import the API. With every switch off nothing is
+  recorded, and the display says "not recorded", never "off". The summary of such a run is
+  unchanged, but the OpenAPI documents gain the optional block. That breaks the line "summary and
+  OpenAPI unchanged" above, and the owner approved it on 2026-12-23 as a limited exception
+  ([proof and reason](../activities/2026-12-23-rekap-run-policy.md#the-openapi-exception)).
+  The logging view (G07) was built earlier (DEC-063, DEC-064). Phase B is not built.
+- **Status 2026-12-22 (history).** The evidence gate is met: pilot 6 compared all 200
+  confirmed sales (F770). Phase A is ready to build. Nothing in `src/` or
+  `gui/src/` records the applied policy yet. Phase B stays a later choice.
 
 ### P5 · Recovery actions (G09–G11)
 
@@ -629,7 +699,8 @@ confused with the wave-1 integration task, which was also called "I1".)
   `maintenance_view.rs`, `maintenance_tests.rs`,
   `gui/src/fixture/maintenance.rs`.
 - **Do not edit.** `scripts/db_management.py` (reference only),
-  `report_syncer.py`.
+  `report_syncer.py`. This held for P6. The owner's answer to Database Q29 changed the command
+  afterwards.
 - **Contract (proposed, behind `TASKBOT_API_DB_MAINTENANCE=0`).**
   `POST /v1/database/init` (create missing approved tables in the
   provisioned database; never create the database) and
@@ -646,6 +717,16 @@ confused with the wave-1 integration task, which was also called "I1".)
   logs. PostgreSQL checks only on the coordinator's allow-listed test
   database, in the assigned slot.
 - **Dependencies.** Integrator step I1, Parity Q11. Parallel with P5.
+- **Status 2026-12-22.** Approved, not built. It comes right after I1 and is
+  its first user.
+- **Status 2026-12-23.** Built behind `TASKBOT_API_DB_MAINTENANCE=0` (DEC-099). It also needs
+  migration 010, because an added sale has no receipt and only the monthly history remembers it.
+  The GUI files are in `gui/src/features/maintenance/`, and the file checks of the report are tested
+  together with the database instead of in a separate unit file.
+  [Activity note](../activities/2026-12-23-database-maintenance.md)
+- **Status 2026-12-23, the command.** `sync-report` now follows the same evidence as the API and the
+  GUI (Database Q29, DEC-102), so G13 has one set of rules. Files and `--table` stay with the command.
+  [Activity note](../activities/2026-12-23-sync-report-command.md)
 
 ### P7 · Guided setup (G14)
 
@@ -674,6 +755,11 @@ keep it local. The capture trigger (G16) that this package also held moved to
 G15 later: an authenticated worker heartbeat (last poll time, no paths) in a
 new route, after its source is proved. Process start and stop stay with the
 desktop launcher (`taskbot_serve.py`, `gui/src/backend*.rs`).
+
+**Status 2026-12-22.** Parity Q10 is answered, but its item (f), "keep the worker
+heartbeat", can be read as "build it" or as "leave it as a separate topic".
+[GUI Q8](2026-11-26-plan-owner-questions-and-answers.md#gui-q8--arti-persetujuan-heartbeat)
+asks which. If it is built, it extends the existing worker state.
 
 ### Packages for DEC-061 (I2, P9–P12)
 
@@ -708,6 +794,22 @@ the routers are not registered: OpenAPI, the golden master and existing
 responses stay byte-identical, and the new routes answer 404.
 
 ### I2 · Owner-action confirmation (shared by P10 and P11)
+
+**Built on 2026-12-23** ([activity note](../activities/2026-12-23-owner-action.md), DEC-100). Where the
+code differs from the text below, the code and the note win:
+
+- The rules are in `src/controllers/owner_action.py` and the verifier in
+  `src/shared/owner_passphrase.py`, because the controllers of P10 and P11 call them. The GUI part is
+  the folder `gui/src/features/owner_action/`.
+- The lockout is not also kept in memory. The audit table alone decides, for every API process.
+- The client labels are `gui`, `api` and `cli`, as in the job table of migration 011.
+- There are two more outcomes: `challenge_unknown` and `challenge_mismatch`.
+- A capture needs a day and an export refuses one (`422 invalid_day`).
+- P10 and P11 queue their job with `OwnerActions.submit`. `maintenance_jobs.submit` refuses their two
+  kinds without it. The shared part makes the job for the confirmed operator and day, and the worker
+  reads them with `Target.of(job)`, never from its own clock.
+- A second route closes a challenge after a lost answer and returns the job, if there is one. The GUI
+  never sends an action twice, and so not a searched customer number either.
 
 - **Goal.** A confirmation that only the owner can give, for actions that
   sign in to the shop. It makes an unintended start by an agent, a script or
@@ -926,6 +1028,9 @@ responses stay byte-identical, and the new routes answer 404.
 - **Do not edit.** `user_sessions.py`, `export_session.py` and
   `export_service.py`: the handler calls `export_account_session(config,
   output_dir)` unchanged, so the CLI keeps its behavior and its tests.
+  Status 2026-12-22: the handler uses the modules where they are today. If
+  [R12](2026-11-25-plan-project-structure.md#r11r16--revised-after-the-december-22-review)
+  is approved first, it uses `src/session_export` instead.
 - **Contract (behind `TASKBOT_API_SESSION_EXPORT=0` and an I2 verifier).**
   - `POST /v1/operators/{operator_id}/session-exports` with
     `Idempotency-Key!` and `{challenge_id, confirmation_text,
@@ -1007,6 +1112,12 @@ responses stay byte-identical, and the new routes answer 404.
 
 Replaces the capture half of P8. P8 keeps only G15.
 
+- **Built on 2026-12-24** ([activity note](../activities/2026-12-24-rekap-capture.md)). Different from this
+  brief: `day` is required; the result codes are `capture_failed`, `browser_missing` and `took_too_long`
+  instead of `browser_error` and `timeout`; a queued run is a warning and only a running one refuses, as in
+  P10; the GUI files are in `gui/src/features/rekap_capture/`; and there are two edits outside the list, an
+  option `private_input` of `PlaywrightSession` and its use in `scripts/rekap_capture.py`. The private
+  channel is a named pipe of the worker.
 - **Goal.** The owner can start one `scripts/rekap_capture.py` capture for
   one operator and day from the GUI (and the API it uses), with the CLI's
   read-only guards and sanitized output. Agents still never start one
@@ -1028,10 +1139,23 @@ Replaces the capture half of P8. P8 keeps only G15.
   test must pass unchanged. No other edit to `scripts/rekap_capture*.py`.
 - **Contract (behind `TASKBOT_API_REKAP_CAPTURE=0` and an I2 verifier).**
   - `POST /v1/operators/{operator_id}/rekap-captures` with
-    `Idempotency-Key!` and `{day, challenge_id, confirmation_text,
+    `Idempotency-Key!` and `{day, search, challenge_id, confirmation_text,
     owner_passphrase}` (I2 action `rekap_capture`, bound to operator and
     day). `day` is a WIB date from 31 days ago to today, or null for the
-    CLI's default. No `search` field (Parity Q18). Status codes as in P10.
+    CLI's default. `search` is an optional customer number (Parity Q18,
+    DEC-065). Status codes as in P10.
+  - **Rules for `search`** (updated 2026-12-22; the first version of this
+    brief left it out). The number is sent once and kept only in the memory of
+    the worker process. It is never in the job table, the stored request hash,
+    a log, a file, a response or a validation error. The job row stores only
+    that a search was requested. Results show counts and masked numbers.
+  - **Open design point, settle it before building.** The API and the worker
+    are separate processes, so the number needs a private channel between
+    them. A database row, a file, an environment variable or a command-line
+    argument breaks the rule. Compare a Windows named pipe limited to the same
+    user with a one-time read over loopback. If the number is lost, for
+    example because the API restarts first, the job ends as `search_lost` and
+    never runs without the search.
   - `GET /v1/rekap-captures/jobs/{job_id}`: state, allow-listed
     `result_code` (`completed`, `incomplete`, `leak_refused`,
     `operator_busy`, `target_refused`, `browser_error`, `timeout`,
@@ -1083,7 +1207,8 @@ Replaces the capture half of P8. P8 keeps only G15.
   returns counts only, target refusal for each URL shape that `main()`
   refuses, switch off and empty verifier give 404 and an unchanged OpenAPI,
   no planted sentinel (customer number, email, PIN, cookie) in responses,
-  rows or `caplog`. Loopback merchant: the job publishes the same
+  rows, files, process arguments or `caplog`, also for the `search` value and
+  its hash; a lost `search` value ends the job. Loopback merchant: the job publishes the same
   `capture.json` shape as `capture_operator` does in the existing test, under
   the scratch `LOCALAPPDATA` only, and the network log shows GET-only after
   login.
@@ -1095,6 +1220,9 @@ Replaces the capture half of P8. P8 keeps only G15.
   carry no path, URL, receipt ID, report ID or customer data.
 - **Dependencies.** I1, I2, PostgreSQL slot. Not during a supervised W1/W4
   pilot on the same operator.
+- **Also useful for settlement.** A capture with search is one way to get the
+  missing evidence for a detail with more than one page
+  ([Rekap pilot Q11](2026-11-26-plan-owner-questions-and-answers.md#rekap-pilot-q11--bukti-detail-rekap-lebih-dari-satu-halaman)).
 
 ### P12 · Standalone run history (G02)
 
@@ -1448,7 +1576,8 @@ belongs to the GUI flow.
 - Whether `RunOut` exposes the run source well enough for P3 to list the
   queued database runs a switch-off would cancel.
 - Whether the API process can know the worker's effective Rekap policy
-  without new run metadata (P4 assumes it cannot).
+  without new run metadata (P4 assumes it cannot). Answered on 2026-12-23: it cannot, so the run
+  records it (F825).
 - That `drain_recovery`, `confirm_recovery` and `dismiss_no_sale` can run
   inside the worker without CLI-only side effects (printing, prompts) after
   W2 merges.

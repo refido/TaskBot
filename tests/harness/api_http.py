@@ -19,6 +19,7 @@ from isolation import (
     HOST,
     PG_CONNECT,
     PORT,
+    PREVIEW_ROLE,
     PROJECT,
     check_dotenv,
     database_name,
@@ -68,6 +69,7 @@ def serve(cluster: Path) -> None:
     check_dotenv(PROJECT)
     scratch = Path.cwd().resolve()
     api_role = os.environ["DB_API_USER"]
+    reader = os.environ.get("DB_PREVIEW_USER", "")
     database = database_name(os.environ["DB_NAME"])
     if (
         not scratch.is_relative_to(cluster / "verification")
@@ -75,6 +77,7 @@ def serve(cluster: Path) -> None:
         or os.environ["DB_HOST"] != HOST
         or os.environ["DB_PORT"] != str(PORT)
         or not API_ROLE.fullmatch(api_role)
+        or (reader and not PREVIEW_ROLE.fullmatch(reader))
         or any(
             Path(os.environ[key]) != scratch / "local"
             for key in ("APPDATA", "LOCALAPPDATA")
@@ -88,15 +91,20 @@ def serve(cluster: Path) -> None:
     from src.api.http import create_app
     from src.controllers import ControllerContext
     from src.database.app_store.connection import AppDatabase
+    from src.database.operator_customer_views import PreviewDatabase
+    from src.database.quota_delivery.quota_journal import recovery_directory
+    from src.database.quota_delivery.recovery_reader import JournalLocation
     from src.shared.credential_cipher import CredentialCipher
 
     def guarded_connect(*args: object, **kwargs: Any) -> connection:
-        if args or (
-            kwargs.get("host"),
-            kwargs.get("port"),
-            kwargs.get("dbname"),
-            kwargs.get("user"),
-        ) != (HOST, PORT, database, api_role):
+        target = (kwargs.get("host"), kwargs.get("port"), kwargs.get("dbname"))
+        login = kwargs.get("user")
+        if (
+            args
+            or target != (HOST, PORT, database)
+            or not login
+            or login not in {api_role, reader}
+        ):
             raise RuntimeError("Unexpected API PostgreSQL destination")
         conn = PG_CONNECT(**kwargs)
         try:
@@ -106,14 +114,24 @@ def serve(cluster: Path) -> None:
             raise
         return conn
 
+    if recovery_directory() != scratch / "local" / "TaskBot" / "quota-recovery":
+        raise RuntimeError("Quota journal is outside API scratch state")
     app_db = AppDatabase.for_api(load_env_file=False)
     cipher = CredentialCipher.from_env(load_env_file=False)
     app = create_app(
         lambda: ControllerContext(
-            database=app_db, cipher=cipher, reports_root=scratch / "reports"
+            database=app_db,
+            cipher=cipher,
+            reports_root=scratch / "reports",
+            preview_database=PreviewDatabase.for_api(os.environ),
+            recovery_journals=JournalLocation(
+                recovery_directory(), HOST, PORT, database
+            ),
         ),
         token=os.environ["TASKBOT_API_TOKEN"],
         docs_enabled=False,
+        # As api_server.py: each optional feature reads only its own switch.
+        environ=os.environ,
     )
     with bind_loopback(0) as listener:
         host, port = listener.getsockname()

@@ -16,6 +16,7 @@ from uuid import UUID
 
 from psycopg2 import Error as PostgresError
 
+from src.database import customer_anomalies
 from src.database.app_store import batch_store, run_store
 from src.database.customer_selection_preview import OutsideSales, capture_preview
 from src.database.operator_quota_store.operator_store import (
@@ -196,6 +197,17 @@ class DatabaseReportSyncer:
         numbers = [
             str(number) for position, number, _, _ in rows if position is not None
         ]
+        held = sum(row[3] == customer_anomalies.REVIEW_REASON for row in rows)
+        if held:
+            logger.bind(
+                event="database.selection.customers_left_out",
+                operator_id=operator_id,
+                area=area,
+                count=held,
+            ).info(
+                "Customers left out by the three-month rule wait for the owner: {}",
+                held,
+            )
         if numbers:
             self._ensure_database(manager)
             self._ensure_receipts(manager, self._get_connection(manager))
@@ -337,6 +349,8 @@ class DatabaseReportSyncer:
             raise SettlementUnsupported(
                 "Settlement is not supported on the normalized store"
             )
+        if self._settlement_store is not None:
+            self._settlement_store.close()
         self._settlement_store = SettlementStore(self._journal, read_only=read_only)
         return self._settlement_store
 

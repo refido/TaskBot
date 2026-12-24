@@ -410,7 +410,7 @@ uv run --locked python -m scripts.db_management init
 uv run --locked python -m scripts.db_management sync-report <path-to-items.jsonl>
 ```
 
-File-based manual sync needs an unmasked report produced with `MASK=0`; a masked customer number cannot be reconstructed. Use `--table OPERATOR_1` (or the matching numbered table) when an imported legacy report has no resolvable operator. Only configured numbered targets are required, so a one-account setup does not need `NAME_OPERATORS_2`; arbitrary numeric suffixes such as operator 3 are supported.
+File-based manual sync needs an unmasked report produced with `MASK=0`; a masked customer number cannot be reconstructed. A sale that the database may already know is held, and no missing sale is added without migration 010 or without the report's `summary.json`. [What the command prints](docs/guides/how-to-use-taskbot.md#synchronize-a-report-from-the-terminal) Use `--table OPERATOR_1` (or the matching numbered table) when an imported legacy report has no resolvable operator. Only configured numbered targets are required, so a one-account setup does not need `NAME_OPERATORS_2`; arbitrary numeric suffixes such as operator 3 are supported.
 
 With database sync enabled, a successful terminal-file write queues the row for a one-row database transaction. A failed file write can prevent that delivery. A skipped or unresolved DB row is treated as a sync failure rather than acknowledged. The pending row remains available for final retry and the account is marked unsuccessful if persistence still fails. Consent, update, restart, workflow, and retry events never enter the transaction table.
 

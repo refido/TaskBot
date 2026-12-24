@@ -1,28 +1,18 @@
 use crate::{
     client::Api,
-    controller::{Poll, valid_operator_id},
+    controller::Poll,
     customer::{self, PAGE_SIZE, Query, ResultPage, Rows, View},
     model::Problem,
-    read_transport::operator,
+    read_transport::active_operators,
     transport::problem,
     wire::{CustomerState, DailyCustomers, QueuePreview},
 };
 
 pub async fn read(api: &Api, poll: &Poll, query: &Query) -> Result<ResultPage, Problem> {
     let token = poll.token.as_str();
-    let ((settings, _), operators) =
-        tokio::try_join!(api.settings(token), api.operators(token)).map_err(problem)?;
-    let operators: Vec<_> = operators
-        .into_iter()
-        .filter(|row| row.active && valid_operator_id(&row.operator_id))
-        .map(operator)
-        .collect();
-    let operator = query
-        .operator
-        .as_ref()
-        .filter(|id| operators.iter().any(|row| &row.id == *id))
-        .cloned()
-        .or_else(|| operators.first().map(|row| row.id.clone()));
+    let (settings, operators, operator) = active_operators(api, token, query.operator.as_deref())
+        .await
+        .map_err(problem)?;
     let result = match &operator {
         Some(id) => {
             let view = if query.operator.as_ref() == Some(id) {

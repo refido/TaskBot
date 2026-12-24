@@ -43,6 +43,8 @@ FIXED = datetime.fromisoformat(
     if os.environ.get("PILOT_MONTH_RESET") == "1"
     else "2026-11-23T12:00:00+07:00"
 )
+# Only a case whose Rekap check compares the run with the shop's own sale times needs it.
+REAL_CLOCK = os.environ.get("HARNESS_REAL_CLOCK") == "1"
 
 
 class FixedClock(datetime):
@@ -199,7 +201,8 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
                 blocked_probe |= route.request.url == probe_url
                 route.abort()
 
-        ctx = new_context(browser, **kwargs, service_workers="block")
+        # The Rekap check asks for the same block itself.
+        ctx = new_context(browser, **{**kwargs, "service_workers": "block"})
         ctx.route("**/*", local_only)
         # An unconnected route cannot reach the shop. Closing it here can
         # block sync Playwright before the callback returns.
@@ -226,7 +229,7 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
     def fixed_context(settings: AppSettings) -> RunContext:
         return create_context(
             settings,
-            now=FIXED,
+            now=None if REAL_CLOCK else FIXED,
             suffix=os.environ.get("HARNESS_REPORT_SUFFIX", "ab01"),
             reports_root=reports,
         )
@@ -261,10 +264,6 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
         patch.object(Browser, "new_context", guarded_context),
         patch.object(Browser, "new_page", unsupported_browser),
         patch.object(RunContext, "from_settings", side_effect=fixed_context),
-        patch.object(reporter, "now_iso", return_value=FIXED.isoformat()),
-        patch.object(analytics, "datetime", FixedClock),
-        patch.object(main, "datetime", FixedClock),
-        patch.object(operator_store, "datetime", FixedClock),
         patch.object(TransactionProcessor, "_get_puzzle_service", fixture_puzzle),
         (
             interrupt_persistence(
@@ -284,6 +283,12 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
         ),
         ExitStack() as recovery,
     ):
+        if not REAL_CLOCK:
+            recovery.enter_context(
+                patch.object(reporter, "now_iso", return_value=FIXED.isoformat())
+            )
+            for module in (analytics, main, operator_store):
+                recovery.enter_context(patch.object(module, "datetime", FixedClock))
         if role in {"supervisor", "worker"}:
             import api_worker
             from src.controllers import run_execution
@@ -322,7 +327,11 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
             children = 0
 
             def isolated_child(
-                command: list[str], *, cwd: Path, env: dict[str, str]
+                command: list[str],
+                *,
+                cwd: Path,
+                env: dict[str, str],
+                creationflags: int = 0,
             ) -> int:
                 nonlocal children
                 expected = [sys.executable, str(PROJECT / "api_worker.py"), "--execute"]
@@ -349,11 +358,17 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
                     ],
                     cwd=scratch,
                     env={**env, "HARNESS_REPORT_SUFFIX": suffix},
+                    creationflags=creationflags,
                 )
 
             with (
                 patch.object(
-                    api_worker, "subprocess", SimpleNamespace(call=isolated_child)
+                    api_worker,
+                    "subprocess",
+                    SimpleNamespace(
+                        call=isolated_child,
+                        CREATE_NO_WINDOW=subprocess.CREATE_NO_WINDOW,
+                    ),
                 ),
                 patch.object(sys, "argv", [str(PROJECT / "api_worker.py")]),
             ):
@@ -361,9 +376,12 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
                     lease_free = run_execution.journal_lease_free
 
                     def observed_lease(
-                        config: DatabaseConfig, table: str, operator: str
+                        config: DatabaseConfig,
+                        table: str,
+                        operator: str,
+                        held: ExitStack | None = None,
                     ) -> bool:
-                        available = lease_free(config, table, operator)
+                        available = lease_free(config, table, operator, held)
                         if not available:
                             (scratch / "worker-saw-held-lease").touch()
                         return available
@@ -373,7 +391,8 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
                             run_execution, "journal_lease_free", observed_lease
                         )
                     )
-                raise SystemExit(api_worker.main())
+                # For the supervisor these are its options, such as `--stop-file <path>`.
+                raise SystemExit(api_worker.main(run_ids))
         if first := os.environ.get("PILOT_WORKER_FIRST"):
             recovery.enter_context(
                 schedule_workers(main, first, scratch / "scheduler.jsonl")

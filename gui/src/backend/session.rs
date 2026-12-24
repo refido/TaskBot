@@ -32,7 +32,7 @@ struct Observation {
     control: Option<(PathBuf, Activity)>,
 }
 
-fn plain(dir: &Path) -> bool {
+pub(crate) fn plain(dir: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(dir) else {
         return false;
     };
@@ -93,6 +93,11 @@ fn signal(dir: &Path, command: &str) -> bool {
 impl Session {
     pub fn busy(&self) -> bool {
         self.observation.busy || self.stopping.is_some() || self.next.is_none()
+    }
+
+    /// The API runs under a launcher of this Windows user.
+    pub fn local(&self) -> bool {
+        self.observation.control.is_some()
     }
 
     pub fn label(&self) -> Option<&'static str> {

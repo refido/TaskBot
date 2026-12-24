@@ -6,6 +6,7 @@ from src.database.app_store.connection import Cursor
 # space used by the existing intake lock. Take this lock before legacy locks.
 _KEY = ("taskbot_app.operator_maintenance", 1)
 _LEDGER_KEY = ("taskbot_app.operator_maintenance", 2)
+_REPORT_KEY = ("taskbot_app.operator_maintenance", 3)
 
 
 def join(cursor: Cursor) -> None:
@@ -25,3 +26,11 @@ def try_exclusive(cursor: Cursor) -> bool:
 def lock_ledger(cursor: Cursor) -> None:
     """Serialize maintenance idempotency and cleanup independently of intake."""
     cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s), %s)", _LEDGER_KEY)
+
+
+def lock_report_sync(cursor: Cursor) -> None:
+    """Let one saved report at a time compare itself with the operator tables.
+
+    Only report synchronizations take it, so runs and deliveries never wait for it.
+    """
+    cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s), %s)", _REPORT_KEY)

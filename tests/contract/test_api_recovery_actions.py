@@ -18,6 +18,7 @@ from test_rekap_settlement_run_postgres import (
     write_run,
 )
 
+from scripts import rekap_reconcile as command
 from src.api.http.recovery_action_routes import install
 from src.controllers.context import PROJECT_ROOT
 from src.controllers.recovery_actions import SWITCH, process_next_recovery
@@ -158,6 +159,58 @@ def test_owner_decision_replay_and_delivery(
         )
     assert world.holds() == {number(1): ("sold" if confirmed else "not_sold", True)}
     assert len(world.quota()) == int(confirmed)
+    _run_script(database, folder / "008-recovery-actions.undo.sql")
+
+
+def test_two_held_sales_of_one_run_are_decided_one_by_one(
+    world: World,  # noqa: F811 - fixture
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """F805: the settlement read both sales, matched neither and published two holds.
+
+    Each hold stays open for the owner's own decision. One decision never touches the
+    other event, and a decided event is not decided again.
+    """
+    from uuid import UUID
+
+    from src.controllers.recovery_actions import Decision, apply_decision
+
+    database = os.environ["TASKBOT_QUOTA_TEST_DB"]
+    folder = PROJECT_ROOT / "db_query" / "migrations"
+    _run_script(database, folder / "008-recovery-actions.sql")
+    world.start(2)
+    with closing(world.open()) as syncer:
+        sold = world.attempt(syncer, 1, sold=False)
+        not_sold = world.attempt(syncer, 2, sold=False, deferred=False)
+    write_run(world.report)
+    held = dict.fromkeys((number(1), number(2)), "unverified")
+    world.finish(held, dict.fromkeys(held, "unverified_hold"))
+    assert world.reconcile() == command.EXIT_HELD, capsys.readouterr()
+    assert world.holds() == dict.fromkeys(held, ("unverified_hold", False))
+    assert world.quota() == []
+
+    manager = world.manager()
+    confirmed = Decision(
+        UUID(sold),
+        OPERATOR,
+        "confirmed",
+        "needs_receipt_check",
+        world.report.sales[0].sold_at,
+    )
+    absent = Decision(UUID(not_sold), OPERATOR, "no-sale", "needs_receipt_check", None)
+    assert apply_decision(manager, confirmed, uuid4()) == "succeeded"
+    assert world.quota() == [(int(number(1)), 1)]
+    with closing(world.open()) as syncer:
+        journal = syncer._require_journal()
+        assert journal.event_state(sold) is None
+        assert journal.event_state(not_sold) == 0
+    assert world.holds()[number(2)] == ("unverified_hold", False)
+    assert apply_decision(manager, confirmed, uuid4()) == "refused"
+    assert apply_decision(manager, absent, uuid4()) == "succeeded"
+    assert apply_decision(manager, absent, uuid4()) == "refused"
+    assert world.quota() == [(int(number(1)), 1)]
+    with closing(world.open()) as syncer:
+        syncer._require_journal().require_resolved()
     _run_script(database, folder / "008-recovery-actions.undo.sql")
 
 

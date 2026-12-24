@@ -1,5 +1,21 @@
 # TaskBot end-of-run Rekap reconciliation
 
+**Status 2026-12-24.** Recovery beside the runs is built and never signs in to the shop (DEC-096). The owner keeps it
+that way (Rekap pilot Q7, DEC-105), so an older sale whose evidence is not enough waits for the owner's decision in
+**Recovery**. Starting a new run while a sale is held still waits for Rekap pilot Q5 and Q6. The rehearsal of the
+second hold, an owner stop and a restart [passed on the dummy shop](../activities/2026-12-24-hold-rehearsal.md).
+[Current order](../handoff/2026-12-24-handoff.md#prioritas-berikutnya)
+
+**Status 2026-12-22 (history).** The older line "Phase 3 has not started" is out of date. The approved Phase 3 (DEC-060) is about
+one run, and that part is built. Continuing in a later run is new scope.
+
+| Part | State |
+| --- | --- |
+| Continue **within the same run** after an uncertain sale (Phase 3) | Built, active when `TASKBOT_QUOTA_DEFERRED_EVENTS=1` (DEC-077, DEC-094). It continues after a confirmation timeout in a healthy shop, after a finished sale without its receipt page, and once after a sign-out. It stops at 2 holds in a row or 3 in total, and at once for any other uncertain result, as DEC-077 decided. The dummy-shop rehearsal of the second hold, an owner stop and a restart passed on 2026-12-24. Left: the supervised DEC-060 pilot after W09 |
+| Continue **in the next run** while an older sale is still held (new scope) | Not approved and not built. Designed in the [automatic recovery plan](2026-12-22-plan-automatic-recovery.md), stages 0 to 3, which waits for Rekap pilot Q5 to Q8 and Q10. The red tests of stage 0 need no answer |
+
+[Audit](../activities/2026-12-22-plan-audit.md#7-paket-untuk-poin-5)
+
 **Status 2026-12-21.** Phase 1 is proven in the real shop: pilot 6 compared all 200 confirmed sales (F770). Phase 2
 settlement is on since 2026-12-16, and the owner reports the recovery actions activated on 2026-12-21. No real held
 sale has been settled in the records yet. Phase 3 has not started.

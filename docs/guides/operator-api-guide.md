@@ -152,6 +152,26 @@ remain in this state. Files above 8 MiB return `409 run_summary_too_large`.
 While a run is active, keep the last successful response on a
 temporary read failure and poll again after three seconds.
 
+### The Rekap check settings of a run
+
+`GET /v1/runs/{run_id}/summary` has an optional `rekap_policy` block. The run recorded it before
+login, so it stays right when the backend is restarted with other settings.
+
+| `status` | Meaning |
+| --- | --- |
+| `on` | The check runs after the last customer. `limits` has its seven limits |
+| `invalid_limits` | Switched on, but a `TASKBOT_REKAP_*` limit was not valid. Nothing is read from Rekap Penjualan |
+| `not_started` | Switched on, but the check could not start. The run sells without it |
+| `off` | Switched off |
+
+`limits_used` is `true` when the check started to read with these limits, `false` when it ended
+before that, for example after a Stop, and `null` while that is not known.
+
+**No block does not mean off.** The run is from an older version, had both the check and Rekap
+settlement off, or its record cannot be read. The block is read-only; the settings themselves stay in
+`.env`. The results of the check (`rekap_shadow`) still appear only while the backend itself runs
+with `TASKBOT_REKAP_SHADOW=1`.
+
 ### Why a run ended, the worker and the daily evidence
 
 `GET /v1/runs/{run_id}` adds a `diagnosis` block beside `status` and `status_reason`,
@@ -225,6 +245,17 @@ $daily = Invoke-RestMethod "$api/operators/operator_01/daily?day=2026-12-01&limi
 Each row contains `nik`, `name`, `updated_at`, `status_description`, `status_code`, `last_transaction_at` and the stored `quota`. Queue rows also contain `position` and `reason`. The current `mask_nik` setting changes how the customer number appears, for example `357305****000001` when enabled. Names appear as stored. Treat both responses as customer data.
 
 An unknown operator returns `404 operator_not_found`. Invalid query parameters return 422, and operators mapped to another legacy table return `422 unsupported_operator_table`. If the preview login is missing or cannot read the operator tables with the required privileges, the view returns `503 preview_unavailable`. The API logs one startup warning if `DB_PREVIEW_USER` is unset or is not a separate login. [OpenAPI contract](../api/openapi.json)
+
+### Customers held back by the three-month rule
+
+A customer whose status was `Max kuota reached` in three consecutive complete WIB months, without a confirmed sale, leaves the database queue and waits for the owner. The rule works after migration 010 and three complete months. [Install, use and stop it](three-month-rule.md)
+
+- `GET /v1/operators/{operator_id}/anomalies` returns the waiting customers, longest wait first (`limit` 1 to 200, default 100; `offset` from 0). `recording` says whether the rule can work: `active`, `collecting`, `stopped`, `unreadable` or `not_installed`. Only `active` makes an empty list mean that nobody waits. A customer can wait while this operator is `stopped` or `collecting`, because of months recorded for the other operator.
+- `POST /v1/operators/{operator_id}/anomalies/{review_id}/return` stores the owner's decision for one row. Send the row's `fingerprint` in `If-Match` and `{"decision": "return_to_queue"}` in the body. `412 stale_review` means that the customer changed: load the list again. `404 review_not_found` means that this operator's list has no such review. The same request again returns the first decision.
+
+TaskBot does not identify the person who decides. Like every data route, this one trusts the holder of `TASKBOT_API_TOKEN`, and `source` is only the client's own label.
+
+`503 month_history_unavailable` means that migration 010 or its grants are missing. Once three complete months exist, a preview login that cannot read the history gets `503 preview_unavailable` for the queue as well, and a database run stops before it chooses customers. Otherwise it could offer a customer whom only the owner may return. Run `taskbot_grant_month_history` again for the three logins.
 
 ## Search customer records and count statuses
 
@@ -318,6 +349,327 @@ The archive has no automatic purge and retains full customer rows, approval meta
 
 During an owner-controlled maintenance window, stop the API, worker, CLI and external writers. As the archive owner with access to both operator tables, identify the job, source table and opaque pair ID in the archive. Run `SELECT taskbot_app.restore_dedupe_row('<job UUID>', '<source table>', '<pair ID>');`. The function locks both tables and checks the archived column set against the current table. A mismatch reports the differing column names without any row values. It refuses when the target row exists and records the restore time on success. Review any overlap recreated by the restore before starting runs. Migration undo refuses while archived rows or queued deduplication jobs remain. [Undo 006](../../db_query/migrations/006-deduplication.undo.sql)
 
+## Create operator tables and synchronize a report again
+
+Two owner requests that the worker carries out (parity P6). Both are off until you
+[turn on database maintenance](#turn-on-database-maintenance).
+
+| Request | What it does | What it never does |
+| --- | --- | --- |
+| `POST /v1/database/init` | Creates `OPERATOR_1` and `OPERATOR_2` where they are missing | Create a database, change an existing table or reset a quota |
+| `POST /v1/runs/{run_id}/sync-report` | Compares a finished run's own report with the operator's table and stores what is missing | Read another file, use another table or count a sale twice |
+
+**In the GUI:** **Settings** > **Administration** > **Initialize tables**, or open a run and choose
+**Re-sync report**. Both show a review first.
+
+**With the API:** send a new `Idempotency-Key` and the body `{"owner_confirmed": true}`. The answer
+is 202 with a `job_id`. Read it at `GET /v1/maintenance/jobs/{job_id}`. While it is `queued`,
+`POST /v1/maintenance/jobs/{job_id}/cancel` stops it. The same key always returns the same job.
+
+### What a synchronization does with each row
+
+| Result | Meaning |
+| --- | --- |
+| `sales_added` | The database had no trace of this sale. The quota went up by one |
+| `updated` | A newer status was stored. No quota changed |
+| `unchanged` | The database already knows the row, or you voided the sale |
+| `held` | TaskBot cannot tell, so it changed nothing |
+
+- **In doubt, the quota stays.** A sale is held when anything newer exists for the customer, when a
+  receipt has a slightly different time, or when the row was removed on purpose or by deduplication.
+  It is also held when the monthly history of either operator table may already hold it. A held sale
+  can leave the quota too low. Check it in Rekap Penjualan first.
+- **Every quota journal on the worker's PC counts**, also one of older settings, for example from
+  before the database host got another name. An open sale there holds only its own customer. A journal
+  that cannot be read holds every missing sale, and statuses are still stored.
+- **Synchronize the oldest report first.** A newer status or sale holds the older sales. A report that
+  already added a sale never adds another one.
+- **You can ask again safely.** A second request, a crash or a restart never adds the same sale twice.
+- **An added sale has no receipt.** The monthly history remembers it as a sale without a receipt, so
+  it cannot be voided with `void-sale`.
+- **The report must have complete customer numbers.** A report with masked numbers is refused as a
+  whole. Different customers can share the visible digits, and TaskBot never guesses.
+
+### When a request is refused
+
+A refusal changes nothing. The `code` or `result_code` names the reason.
+
+| Code | What to do |
+| --- | --- |
+| `report_changed` | The report or its corrections changed after your request. Ask again |
+| `report_unreadable` | The report, its `summary.json` or its corrections are missing or damaged. TaskBot does not guess what was corrected. Compare the sales in Rekap Penjualan yourself |
+| `report_unsafe` | The report or a file beside it is behind a link. TaskBot does not follow it |
+| `report_in_other_table` | Another operator table already has results of this report. Check which table the operator used before you ask again |
+| `operator_busy` | Wait until the operator's queued or running run has ended |
+| `journal_events_outstanding` | Settle the operator's open sales in **Recovery** first |
+| `journal_busy`, `maintenance_busy`, `database_busy` | Another program is working, for example a second report synchronization. The worker tries ten times, then refuses |
+| `journal_unavailable` | The operator's recovery journal is missing or not in order. Check the operator in **Recovery** |
+| `month_history_unavailable` | Install migration 010 or repair its grants |
+| `table_layout_differs` | One of the two operator tables is old or unknown. TaskBot does not change it, and does not synchronize while it cannot read both |
+| `writer_permissions` | The worker's login may not create or change the table |
+| `took_too_long` | The report needs more than 30 seconds, with the look into the quota journals. About 14,000 rows fit on a normal PC |
+| `capability_disabled` | The switch is off for the worker |
+
+The worker does one request before it starts the next run. No run starts meanwhile, for at most
+about half a minute. A request that nobody starts within 12 hours expires.
+
+### Turn on database maintenance
+
+1. Install [migration 010](three-month-rule.md) and its grants first. Without the monthly history a
+   synchronization is refused.
+2. Back up the database. Let the runs finish, then stop the API, the worker and the CLI.
+3. Run [011-maintenance-jobs.sql](../../db_query/migrations/011-maintenance-jobs.sql) as the owner of
+   `taskbot_app`. As the same owner, run
+   `SELECT taskbot_app.grant_maintenance_access('<DB_API_USER>', '<DB_USER>');`.
+4. Set `TASKBOT_API_DB_MAINTENANCE=1` for the API and the worker, then start both.
+
+**After a new table is created**, give the API login its rights again: repeat
+`SELECT taskbot_app.grant_access('<DB_API_USER>', '<DB_USER>');` from the
+[one-time setup](#one-time-setup). Until then the API cannot read that table. The worker's login also
+needs the right to create tables in the schema `public`.
+
+**To turn it off**, let open requests finish and set the switch to 0 for both. The
+[undo script](../../db_query/migrations/011-maintenance-jobs.undo.sql) also removes the history of
+requests.
+
+`scripts/db_management.py` keeps its `init` and `sync-report` commands. Since 2026-12-23
+`sync-report` follows [the same rules for each row](#what-a-synchronization-does-with-each-row), so
+it no longer counts a sale twice. Use it for a run that the API does not know, for example one that
+`main.py` started. [How it differs](how-to-use-taskbot.md#synchronize-a-report-from-the-terminal)
+
+## Confirm an action with the owner's passphrase
+
+Some actions sign in to the shop outside a run. TaskBot asks the owner to confirm each one with a
+passphrase that no file, database or program holds. The bearer token alone cannot start them.
+
+These are the [session export](#export-a-shop-session) and the
+[Rekap capture](#capture-rekap-penjualan). Without either you do not need to set it up.
+
+### Turn on the owner confirmation
+
+1. Install [migration 011](#turn-on-database-maintenance) and its grants first. The switch of database
+   maintenance may stay off.
+2. Back up the database. Let the runs finish, then stop the API and the worker.
+3. Run [012-owner-action.sql](../../db_query/migrations/012-owner-action.sql) as the owner of
+   `taskbot_app`. As the same owner, run
+   `SELECT taskbot_app.grant_owner_action_access('<DB_API_USER>');`.
+4. In a terminal of your own, run `uv run --locked python -m src.api.owner_action_setup`. It asks for a
+   new passphrase twice and does not show it. Use at least 12 characters, and one that you use nowhere
+   else.
+5. Put the line that it prints, `TASKBOT_OWNER_ACTION_VERIFIER=…`, in `.env`. Start the API and the
+   worker.
+
+**Keep the passphrase to yourself.** Do not write it in `.env`, a chat or a script, and do not give it
+to an agent. The line in `.env` cannot be used as a passphrase, but keep it private too: whoever has it
+can try out short or common passphrases.
+
+**You forgot it, or somebody saw it:** repeat steps 4 and 5. Nothing else changes.
+
+**To turn it off**, empty the line and restart the API. The
+[undo script](../../db_query/migrations/012-owner-action.undo.sql) also removes the audit.
+
+### How a confirmation works
+
+1. `POST /v1/owner-actions/challenges` with `action`, `operator_id` and, for a capture, `day` returns a
+   text such as `capture operator_01 2026-12-06`. It starts nothing.
+2. The owner types the text and the passphrase. The action's own request sends both with the
+   `challenge_id`, in the body and never in the URL.
+
+A confirmation is for that action, operator and day only. It lasts two minutes and allows **one try**:
+after a mistake, ask for a new one. Asking again, or restarting the API, ends the older one.
+
+| Answer | What to do |
+| --- | --- |
+| `403 wrong_passphrase` or `wrong_text` | Ask for a new confirmation and type both again |
+| `403 challenge_expired`, `challenge_reused`, `challenge_unknown` or `challenge_mismatch` | Ask for a new confirmation |
+| `409 shop_login_busy` | Another such job is queued or running. Wait until it ends. This cost no try |
+| `429 owner_actions_locked` | Five wrong passphrases within 15 minutes. Wait until the time in `Retry-After`, at most 15 minutes. A restart does not end the lock |
+| `503 owner_actions_unavailable` | Migration 012 or its grant is missing |
+| `404 not_found` | No passphrase is set up |
+
+None of these started anything.
+
+**When the answer is lost, do not send the action again.** If the first request never arrived, the second
+one starts the action and signs out other sessions of that account. Ask instead:
+`POST /v1/owner-actions/challenges/{challenge_id}/close` with the same `Idempotency-Key` and the
+`action` in the body. It starts nothing and needs no passphrase.
+
+| `job_id` in the answer | Meaning |
+| --- | --- |
+| An ID | The action started, and this is its job |
+| `null` | It did not start. It cannot start later either, because the confirmation is closed now |
+
+With any other answer nobody can tell yet. Ask again later.
+
+### See who tried
+
+Every try is stored before its answer: the time, action, operator, result, client and the Windows
+account that runs the API. The passphrase and the typed text are never stored. TaskBot does not know
+the person: `accepted` means that somebody knew the passphrase. The client name is what the program says
+about itself. Rows older than 90 days are removed at the next try. As the owner of `taskbot_app`:
+
+```sql
+SELECT attempted_at, action, operator_id, outcome, client_label, windows_account
+FROM taskbot_app.owner_action_attempt ORDER BY attempted_at DESC LIMIT 50;
+```
+
+A try that you did not make means that somebody has your API token. Make a new `TASKBOT_API_TOKEN`, and a
+new passphrase if the try was `accepted`.
+
+## Export a shop session
+
+The API and the GUI can do what `user_sessions.py` does, for one operator at a time: sign in to the shop
+with a new browser, and store the cookies and storage of that session as files on this PC. Off by default.
+
+**An export signs out every other session of that shop account**, also a manual sale in your own browser.
+Do not start one while somebody sells by hand as that operator.
+
+### Turn on the session export
+
+1. Set up the [owner's passphrase](#turn-on-the-owner-confirmation), with migrations 011 and 012.
+2. Install the browser once: `uv run --locked playwright install chromium`.
+3. Set `TASKBOT_API_SESSION_EXPORT=1` for the API and the worker, then restart both. They also need the
+   same `TASKBOT_OWNER_ACTION_VERIFIER`.
+
+**To turn it off**, set the switch to 0 for both. The worker still deletes the exports that are left.
+
+### Start an export
+
+The GUI does these steps in [Shop tools](gui-user-guide.md#shop-tools). With the API:
+
+1. Ask for a [confirmation](#how-a-confirmation-works) with the action `session_export`.
+2. `POST /v1/operators/{operator_id}/session-exports` with an `Idempotency-Key`, the `challenge_id`, the
+   text and the passphrase. It answers 202 with a job.
+3. Read `GET /v1/session-exports/jobs/{job_id}` until it has ended.
+
+| Answer to the request | What to do |
+| --- | --- |
+| `409 operator_busy` | The operator has a running run. Wait until it ends |
+| `409 operator_inactive` or `operator_without_credentials` | Correct the operator first |
+| `409 shop_login_busy` | Another job that signs in to the shop is queued or running |
+| `404 operator_not_found` | Write the ID exactly, with the same upper and lower case |
+
+None of these signed in, and none used up a try of the passphrase.
+
+| `result_code` of the job | Meaning |
+| --- | --- |
+| `exported` | The files are there |
+| `operator_changed` | The operator, its credentials or the shop address changed after your confirmation |
+| `operator_busy` | A run or another TaskBot program worked for the operator |
+| `journal_needs_check` | The operator's recovery journal is not in order. [Check it](#a-journal-that-taskbot-cannot-verify) |
+| `previous_login_not_ended` | An earlier login has not ended yet, or the worker could not check that when it started. If this stays, restart the backend |
+| `expired` | No worker started it within five minutes |
+| `capability_disabled` | The switch or the passphrase is missing for the worker |
+| `browser_missing` | Do step 2 of [turning it on](#turn-on-the-session-export) |
+| `export_failed`, `took_too_long` | The login or the export did not work, or it took more than ten minutes |
+| `login_not_ended` | The browser of the export did not end, so the export does not count. The operator waits until it has ended. If this stays, restart the backend |
+| `worker_stopped`, `interrupted` | The worker stopped before the end |
+
+**No export is ever repeated by itself.** After the last four rows TaskBot may have signed in, but it keeps
+no files. While an export runs, no new run starts.
+
+### Where the files are
+
+`%LOCALAPPDATA%\TaskBot\session-exports\<operator>\<WIB time>` on the PC of the worker. No API answer has
+a path or anything from the files.
+
+**Whoever has these files can use the shop account.** Do not copy them to a chat, a cloud folder or an
+agent. Windows lets only your Windows account, the administrators and the system open them. The files are
+not encrypted: every program that runs as you can read them too.
+
+TaskBot keeps **one export per operator, for 24 hours**. The worker deletes the rest at its start, before
+each export and every five minutes, also when the switch is off.
+
+| When | What happens to the files |
+| --- | --- |
+| **The worker does not run** | Nothing is deleted. Files older than 24 hours stay until the worker starts again, although `GET /v1/session-exports` no longer lists them. Before you stop TaskBot for a longer time, delete the exports |
+| **Another program has a file open** | That file stays, and the export with it. The worker tries again every five minutes. `DELETE` answers `409 session_export_in_use`: close the program and delete again. Some of the files may be gone by then |
+| `TaskBot`, `session-exports` or the operator's folder is a link or a junction, or belongs to another account | TaskBot makes, lists and deletes nothing there (`503 session_exports_unavailable`, or `files_unavailable` for a job). Put a real folder back. What the link points to is left alone |
+| You deleted them, on an SSD | Nobody can promise that the data is gone. To end the session itself, sign in to the shop again as that operator |
+
+`DELETE /v1/session-exports/{export_name}` deletes an export now. It needs no passphrase.
+
+`user_sessions.py` still works as before. Its files go to `reports/sessions`, and TaskBot never deletes them.
+
+## Capture Rekap Penjualan
+
+The API and the GUI can start what [`scripts/rekap_capture.py`](how-to-use-taskbot.md#capture-rekap-penjualan-for-review)
+does, for one operator and one WIB day: sign in to the shop, open its report pages, and store how they are
+built, without customer data. After the login it only reads. Off by default, and only you start one.
+
+**A capture signs out every other session of that shop account**, also a manual sale in your own browser.
+Do not start one while somebody sells by hand as that operator.
+
+### Turn on the Rekap capture
+
+1. Set up the [owner's passphrase](#turn-on-the-owner-confirmation), with migrations 011 and 012.
+2. Set [`TASKBOT_REKAP_API_ORIGIN`](how-to-use-taskbot.md#run-the-rekap-shadow-check). The shop's address
+   must start with `https://`.
+3. Set `TASKBOT_API_REKAP_CAPTURE=1` for the API and the worker, then restart both. They also need the same
+   `TASKBOT_OWNER_ACTION_VERIFIER`.
+
+It uses the browser of the runs, so there is nothing to install. **To turn it off**, set the switch to 0 for
+both.
+
+### Start a capture
+
+The GUI does these steps in [Shop tools](gui-user-guide.md#shop-tools). With the API:
+
+1. Ask for a [confirmation](#how-a-confirmation-works) with the action `rekap_capture` and the day.
+2. `POST /v1/operators/{operator_id}/rekap-captures` with an `Idempotency-Key`, the same `day`, the
+   `challenge_id`, the text and the passphrase. It answers 202 with a job.
+3. Read `GET /v1/rekap-captures/jobs/{job_id}` until it has ended.
+
+The day is needed: a WIB day from 31 days ago to today. It stays the confirmed day, also when the capture
+starts after midnight.
+
+| Answer to the request | What to do |
+| --- | --- |
+| `409 operator_busy` | The operator has a running run. Wait until it ends |
+| `409 operator_inactive` or `operator_without_credentials` | Correct the operator first |
+| `409 shop_login_busy` | Another job that signs in to the shop is queued or running |
+| `404 operator_not_found` | Write the ID exactly, with the same upper and lower case |
+| `422 invalid_day` | Choose a day from 31 days ago to today |
+| `503 rekap_search_unavailable` | No worker takes the customer number. Start the worker with the same switch, or capture without a search |
+
+None of these signed in, and none used up a try of the passphrase.
+
+| `result_code` of the job | Meaning |
+| --- | --- |
+| `completed` | The files are there |
+| `incomplete` | The capture stopped early, and `counts.stopped_reason` says why. The files are there too |
+| `leak_refused` | The check found customer data in the files, so nothing was stored. `leak_hits` says how many values each check found, and never which |
+| `search_lost` | The worker no longer had the customer number. It did not sign in. Ask again with the number |
+| `target_refused` | Step 2 of [turning it on](#turn-on-the-rekap-capture) is not right |
+| `browser_missing` | Run `uv run --locked playwright install` |
+| `capture_failed`, `took_too_long` | The capture did not work, or it took more than ten minutes |
+| `operator_changed`, `operator_busy`, `journal_needs_check`, `previous_login_not_ended`, `expired`, `capability_disabled`, `login_not_ended`, `worker_stopped`, `interrupted` | The same as for a [session export](#start-an-export) |
+
+**No capture is ever repeated by itself.** After `leak_refused`, `capture_failed`, `took_too_long`,
+`login_not_ended`, `worker_stopped` and `interrupted`, TaskBot may have signed in, but it keeps no files.
+While a capture runs, no new run starts.
+
+### Search one customer number
+
+Add `search` with all 16 digits to the request. The capture then types the number into the shop's search
+field at the end, and `counts.search_rows` says how many rows the shop showed. **It does not open the
+customer that it finds.** The detail in the files is that of the first customer of the day.
+
+TaskBot sends the number to the worker once and keeps it only in memory: in the worker for five minutes at
+most while the capture waits, then until the capture has ended. It is not in the database, a log, a file, a
+command line or an answer, and no digest of it either. So when the number is lost, for example after a
+restart of the worker, the job ends as `search_lost`.
+**It never becomes a capture without the search.** Sending the same request again returns the first job and
+does not change its search.
+
+[How the number travels, and what this does not protect from](../activities/2026-12-24-rekap-capture.md)
+
+### Where the captures are
+
+`%LOCALAPPDATA%\TaskBot\rekap-capture\<WIB time>` on the PC of the worker, as from the command line:
+`capture.json` and `README.txt`. No API answer has a path or anything from the files. **Review both before you
+share them.** They stay until you delete them.
+
 ## Runs started outside the API
 
 This history is off unless `TASKBOT_API_STANDALONE_RUNS=1` is set in `.env` when the API starts (default `0`). With it off, `GET /v1/standalone-runs` and `GET /v1/standalone-runs/{report_run_id}` answer `404` and are not in Swagger. A value other than `0`, `1`, `TRUE` or `FALSE` stops the API at start with a message naming the variable.
@@ -354,12 +706,56 @@ Open `GET /v1/recovery/events/{event_id}` to see which details TaskBot can check
 
 Read the shop receipt down to the second. A receipt from before the attempt stays outside the window even if it is in the same minute. If an event has no valid start time, leave it open and review it with the owner. Never clear it with **Record no sale**.
 
-The API and worker should run under the same Windows account. If a journal shows a different identity, check which account started TaskBot before drawing a conclusion.
+The API and worker should run under the same Windows account. If a journal shows a different identity, check which account started TaskBot before drawing a conclusion. See [a journal that TaskBot cannot verify](#a-journal-that-taskbot-cannot-verify).
 
 - **Record verified sale** — the shop receipt matches the attempt and you have confirmed its time.
 - **Record no sale** — you verified that the customer did not buy in this attempt.
 - **Deliver recorded outcomes** — the journal already contains the outcomes and they are ready to be sent.
 - **Leave open** — the evidence is incomplete or uncertain.
+
+`hold_reason` in the inventory and the detail says why the Rekap check left the sale open. `decision_recorded` means Rekap already settled it and TaskBot finishes the last steps by itself. `detail_pagination_unverified` means the detail in Rekap shows more than one sale or page, which TaskBot does not read, so compare the whole list yourself. It is `null` when Rekap has not looked at the sale.
+
+### What the worker finishes by itself
+
+The worker gives recovery a turn before every claim, and beside running runs when `TASKBOT_REKAP_SETTLEMENT=1`. It never logs in to the shop for this.
+
+| What is open | Who acts | Queued run of that operator |
+| --- | --- | --- |
+| A sale with a known result, also after a crash | The worker writes it | Starts afterwards |
+| A Rekap decision with steps left | The worker finishes it | Starts afterwards |
+| An uncertain sale | The owner decides in Recovery | Waits until every such sale is decided |
+| A journal that TaskBot cannot verify | The owner [checks the journal](#a-journal-that-taskbot-cannot-verify) | Waits. Only an empty journal of the Administrators group does not hold it |
+
+`GET /v1/runs/{run_id}` of a queued run shows what it waits for in `counts.review.stop_cause`: `waiting_for_settlement` for the owner's decision, `waiting_for_delivery` for the worker, or `waiting_for_journal_check` for the owner's check of the journal. `hold_count` is the number of sales, or `null` when TaskBot cannot verify the journal. The runs of other operators do not wait for it. A new run starts only when the group of runs that sells now has ended.
+
+A decision is refused only while that operator has a **running** run. With settlement on, it is served while other operators sell. With settlement off, it waits for the running group, and no run starts while a decision is still being written, because the selling runs then do not check a customer again before the sale.
+
+With settlement on, each run also reads the quota journals of the other operators on this PC, before it chooses customers and again before each sale. If one of them stays unreadable for 5 seconds, or belongs to an unexpected account, the run stops before the sale. Check that journal first, as described below.
+
+### A journal that TaskBot cannot verify
+
+The inventory shows `identity_mismatch` (**Wrong Windows account for recovery** in the GUI) or `unreadable`. The worker does not open such a journal for writing, and also not one behind a link. It undoes a write that a crash cut short only when the files are your own.
+
+Never delete the folder or a file in it. It can hold the only record of a sale.
+
+1. Let the running runs end and stop the backend.
+2. See who owns the files:
+
+   ```powershell
+   Get-ChildItem "$env:LOCALAPPDATA\TaskBot" -Filter quota-recovery | Get-Acl | Format-Table Owner
+   Get-ChildItem "$env:LOCALAPPDATA\TaskBot\quota-recovery" -Recurse | Get-Acl | Format-Table Owner
+   ```
+
+3. Continue by the owner that you see:
+   - **`BUILTIN\Administrators`.** TaskBot was once started as administrator. Copy the `quota-recovery` folder to a private place first. Then give the files back to your account. If Windows refuses, repeat it in a PowerShell window that you open as administrator with the same Windows account.
+
+     ```powershell
+     icacls "$env:LOCALAPPDATA\TaskBot\quota-recovery" /setowner "$env:USERNAME" /T
+     ```
+
+   - **Another account.** Change nothing. Find out which account started TaskBot, and use that account.
+   - **Your own account, but still `unreadable`.** The file is damaged or a link. Keep it and have it reviewed. That operator's sales must be compared with Rekap Penjualan.
+4. Start the backend normally, not as administrator. The Recovery page then shows the journal, and the queued run goes on by itself.
 
 ### Enable recovery actions
 
@@ -380,7 +776,9 @@ Windows owners can follow the [backup, migration and activation walkthrough](rec
    delivery event and delivers all recorded outcomes for that operator.
 4. HTTP 202 queues a job. GET `/v1/recovery/jobs/{job_id}` using the key as the job ID.
    Exact replay returns 200. A changed request with the same key returns 409.
-   The worker refuses requests over ten minutes old, stale events and busy operators.
+   The worker refuses requests over ten minutes old, stale events and operators with a
+   running run. A queued run does not count: it waits for this decision.
+   After **no sale**, a queued run can start at once and sell to that customer again.
    After `check_required`, inspect current evidence and delivery status before deciding again.
    A crash can leave a decision recorded with delivery still pending. Never resubmit a sale to check it.
 5. To disable, let jobs settle before switching both processes off. Keep the job history.
@@ -426,10 +824,26 @@ For a new single-operator database run, the API checks `database_queue_disabled`
 }
 ```
 
+### Named batches
+
+`batch_ids` names one open batch per operator and works with the switch on or off. The runs are queued in one transaction, so the worker claims them together and runs them in parallel up to `max_concurrent_accounts`. Only `max_items` is allowed beside it, and `mode` in the answer is `input`.
+
+```json
+{
+  "batch_ids": {
+    "operator_01": "00000000-0000-4000-8000-000000000001",
+    "operator_02": "00000000-0000-4000-8000-000000000002"
+  },
+  "max_items": 1
+}
+```
+
+If one operator or batch cannot run, nothing is queued. The `409` names the operator with a reason such as `operator_busy`, `batch_not_found` (also when the batch belongs to another operator) or `batch_finished`. No other batch is used instead. Omit `batch_ids` when no batch is named: `null` or an empty map returns `422`, so it cannot become a run of all operators.
+
 ### Results and replays
 
 - `202` returns the mode, the queued runs and per-operator skips such as `operator_busy`, `no_open_batch` or `batch_ambiguous`. Use the exact registered operator IDs in filters and maps.
-- An empty `customer_numbers` or `outside_sales` map is equivalent to omitting the field for mode validation and idempotency.
+- An empty `customer_numbers` or `outside_sales` map is equivalent to omitting the field for mode validation and idempotency, also beside `batch_ids`. This does not apply to `batch_ids` itself.
 - Fields for the other mode return `409 field_not_allowed_in_mode` with the active mode. If an explicitly named operator cannot run, the whole request fails with `409`.
 - The same key and body return `200` with the same run IDs, their current status and the original mode. Skips are returned on the initial submission. Changing the body for an existing key returns `409 idempotency_key_reused`.
 - `409 nothing_to_run` creates zero children and does not reserve the key. The same request can queue work later if eligibility changes.

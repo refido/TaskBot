@@ -385,6 +385,7 @@ def test_reads_use_the_preview_login_with_a_timeout(
         captured.append(kwargs)
         cursor = Mock()
         cursor.fetchall.return_value = []
+        cursor.fetchone.return_value = (False, False)  # No monthly history installed.
         return nullcontext((cursor, DAY))
 
     monkeypatch.setattr(db2_preview_views, "preview_snapshot", snapshot)

@@ -49,6 +49,7 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mu
         show_settings(ui, settings);
         crate::edit::view::history_limit(ui, model, settings.history.len(), intents);
         crate::diagnostics::view::show(ui, &model.diagnostics);
+        crate::maintenance::view::settings(ui, &model.maintenance, intents);
     } else {
         waiting(ui, model);
     }

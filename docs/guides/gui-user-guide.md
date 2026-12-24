@@ -50,7 +50,7 @@ credential is scoped to the current user and exact origin.
 
 The sidebar and keyboard order are **Dashboard**, **Operators**, **Batches**,
 **Runs**, **Queue preview**, **Daily list**, **Customer search**, **Recovery**,
-**Deduplicate**, **Settings**, **Help**, and **Setup**, under the headings
+**Deduplicate**, **Settings**, **Shop tools**, **Help**, and **Setup**, under the headings
 **Operations**, **Customer data** and **Administration**. **Setup** is a
 read-only first-run checklist that opens the screen for each step; see
 [GUI first run](gui-first-run.md).
@@ -239,6 +239,15 @@ with both selected. Set the item cap if needed and continue at step 3.
 Opening the form does not submit a run. If a previous submission is
 unresolved, check **Runs** first.
 
+To run several operators at the same time, tick one batch per operator in
+**Batches** and choose **Run ticked batches…**. The form opens in
+**Multi-operator** with every ticked batch selected. The runs are queued
+together, and the worker runs them in parallel up to the account limit in
+**Settings**. Runs that you start one by one can wait for each other instead.
+If one batch cannot run, for example because its operator already has a queued
+or running run, nothing is queued and the message names that operator. Once
+the runs have started, a failed run does not stop the other operators.
+
 The run list shows an **Action** column only when the current page has
 queued runs. A dash means the run cannot be cancelled.
 
@@ -252,11 +261,17 @@ queued runs. A dash means the run cannot be cancelled.
    outside selection, supply confirmed inside and outside sales for the
    current WIB month and whether outside selection is closed. In input
    mode, select operators with existing open batches or paste inline
-   comma-separated customer numbers. For a specific batch, choose **Single
-   operator** → **Batch** and pick the batch. **Draft** beside or below the
+   comma-separated customer numbers. For specific batches, choose **Batch** and
+   pick one batch for each selected operator. It works for one or several
+   operators and with the database queue on or off. **Draft** beside or below the
    form repeats your choices. It is not checked yet and starts nothing.
 3. Click **Review live run**. The review shows the shop, the time of the check,
-   the settings and one card per operator. Operators to check first are marked.
+   the settings and one card per operator with its batch. **At the same time**
+   shows how many operators can run in parallel. Operators to check first are marked.
+   **Waits for your decision** means that run stays queued until you settle the
+   operator's open sales. **Open Recovery for** that operator closes the review and
+   shows them. **TaskBot records … first** needs nothing from you. The other
+   operators start without waiting.
    If the recovery inventory is incomplete, a count of zero does not mean there
    is nothing to check. The worker rereads the destination
    when preparing the run. Check outstanding sale receipts in Rekap
@@ -300,6 +315,11 @@ seconds, including after the run ends. Numbers are masked during the check.
 A settings version change clears reveal.
 Closing the list, leaving the run or locking the app clears the page.
 
+Open **Rekap check settings** in the summary to see whether the Rekap check was on for this run and
+which limits it had. The run recorded them itself, so a later change to the backend does not
+change them. **Not recorded** does not mean off: the run may be from an older version. Nothing can be
+changed here.
+
 Open **Why the run ended** on a finished run. It names one cause, for example
 customer outcomes or a preparation failure, the error name where there is one,
 the **Reasons** that kept the run from **Completed**, and the outcome counts.
@@ -316,6 +336,24 @@ to reload rows and check the current masking setting. The control is unavailable
 if masking is enabled, the setting cannot be checked, or the file has no full
 numbers. The next refresh, leaving the report or hiding the window masks them
 again. The table omits customer names and raw errors. [Run and report behavior](operator-api-guide.md)
+
+### Synchronize a run's report again
+
+Use this when an ended run is missing results in the database, for example after a database
+restore. The button appears only when the backend offers it.
+
+1. Open the run and choose **Re-sync report** in the **Run report** card.
+2. Check the report, operator and operator table in the review. **Keep as is** closes it without a
+   change.
+3. Choose **Re-sync report**. The worker does the work before the next run. You can cancel while
+   the request is queued.
+
+The result counts the sales added, statuses updated, rows already known and rows held back. TaskBot
+adds a sale to the quota only when the database has no trace of it, so repeating the request is
+safe. Check a held sale in Rekap Penjualan. If the answer is lost, choose **Check what happened**:
+it sends the same request again and never starts a second one. If maintenance was switched off
+meanwhile, TaskBot says that it cannot tell what happened, because the worker may still do the work.
+[What each result means](operator-api-guide.md#what-a-synchronization-does-with-each-row)
 
 ### Runs started outside the API
 
@@ -347,12 +385,54 @@ change a level, edit the configuration on this PC and restart the backend. The
 card appears only when the backend has `TASKBOT_API_DIAGNOSTICS=1`. If the
 read fails, the card says so until you lock and unlock again.
 
+The **Administration** card creates operator tables that are missing in the current database.
+Choose **Initialize tables** and confirm. Existing tables keep their rows and quotas. A new table
+needs the API login's rights once more; the card links to the steps. If maintenance is off, the card
+says what to set. [Turn it on](operator-api-guide.md#turn-on-database-maintenance)
+
 If the API reports **412** or a settings version conflict, compare the server
 state and your draft. Use **Reapply changed fields** when those changes are
 still intended, then preview and save again. Validation issues appear beside
 their fields. A timeout leaves the result uncertain. Refresh and verify the
 saved version and values before taking another action.
 [Settings API behavior](operator-api-guide.md)
+
+## Shop tools
+
+**Session export** signs in to the shop as one operator and keeps the cookies and storage of that session
+as files on this PC. If it is off, the card says what to set.
+[Turn it on](operator-api-guide.md#turn-on-the-session-export)
+
+1. Choose the operator and select **Export session**. When that operator is selling, nothing starts.
+2. Read what will happen. The export signs out every other session of the account, also a manual sale in
+   your own browser.
+3. Type the text that is shown and your owner passphrase, then select **Export session**.
+
+The card shows how the export ended. TaskBot never repeats one by itself. If the answer is lost, use
+**Check what happened** in the dialog; it starts nothing.
+
+**Exports on this PC** lists what is stored. **Open folder** shows the files, and appears only when the
+GUI uses the backend on this PC. **Delete now** asks once more. TaskBot keeps one export per operator and
+deletes it after 24 hours, but **only while the worker runs**. A file that another program has open stays
+until that program closes it. **Whoever has these files can use the shop account.**
+[What else to know about the files](operator-api-guide.md#where-the-files-are)
+
+**Rekap capture** reads the shop's report pages of one operator and one day, and keeps how they are built as
+files on this PC, without customer data. [Turn it on](operator-api-guide.md#turn-on-the-rekap-capture)
+
+1. Choose the operator and the WIB day, from 31 days ago to today.
+2. Only if you need it, tick **Search one customer number** and type all 16 digits.
+3. Select **Start Rekap capture** and read what will happen. It signs out every other session of the account
+   too. When that operator is selling, nothing starts.
+4. Type the text that is shown and your owner passphrase, then select **Start capture**.
+
+The card shows the pages, the requests and, after a search, how many rows the shop showed. **Open capture
+folder** appears only when the GUI uses the backend on this PC. Review both files before you share them. They
+stay until you delete them.
+
+**The customer number is never shown again.** Another page, **Lock** or a hidden window wipes it, also from an
+open dialog. Then type it again. TaskBot sends it once and never captures without the search instead.
+[What a search does and does not show](operator-api-guide.md#search-one-customer-number)
 
 ## Customer search
 
@@ -418,6 +498,9 @@ Open **Recovery** to see each operator's outstanding journal events. A busy
 journal, unreadable journal, missing directory or wrong Windows account leaves
 the inventory incomplete. A warning counts unattributed folders. Interrupted
 runs appear separately. A clear journal can coexist with interrupted runs.
+For an unreadable journal or a wrong Windows account, TaskBot writes nothing to
+that journal, and the operator's next run may wait for
+[your check](operator-api-guide.md#a-journal-that-taskbot-cannot-verify).
 Check the reason and choose **Open run** to inspect the report. This action
 only opens details. Use **Refresh recovery**
 to read again. The GUI also checks every 30 seconds while the page is visible.
@@ -435,14 +518,23 @@ choose **Hide number**. If a refresh fails, refresh successfully before
 showing the number again.
 
 For manual recovery, first enable the [worker queue](operator-api-guide.md#enable-recovery-actions).
-Without it, the page still shows evidence. Wait until the operator is idle.
-After a failed refresh, refresh successfully before making a decision.
+Without it, the page still shows evidence. Only a running run of the same
+operator blocks a decision. A queued run waits for the decision and starts by
+itself after the operator's last open sale. With Rekap settlement on, you can decide
+while other operators sell. After a failed refresh, refresh successfully before
+making a decision.
+
+The details may say why Rekap left the sale open. When Rekap already settled the
+sale, there is nothing to decide and TaskBot records it without you. When Rekap
+shows more than one sale or page, TaskBot does not read it, so check the whole
+list in Rekap Penjualan.
 
 1. Select one event and check the operator, attempt and customer in Rekap.
 2. For a matching sale, enter the receipt time in WIB as
    `YYYY-MM-DD HH:MM:SS` within the displayed window. Choose **Record verified sale**.
    If you verified that no sale occurred, choose **Record no sale**.
-   This can make the customer eligible again. A timeout or missing search
+   This can make the customer eligible again, and a queued run can then sell to
+   the customer at once. A timeout or missing search
    result alone is insufficient. If unsure, choose **Leave open**.
 3. Review the proposed decision. Choose **Confirm decision** or **Cancel decision**.
    For **Pending delivery** or **Confirmed**, choose **Deliver recorded outcomes**
@@ -452,6 +544,19 @@ After a failed refresh, refresh successfully before making a decision.
    result, refresh and verify the journal and Rekap before acting again.
    A completed recovery clears the event and updates the applicable hold.
    It does not resume the stopped run or rewrite its original status.
+
+Decide each event separately, also when one run left several. You can decide a sale
+that the automatic Rekap check left unverified. **Recovery refused** means nothing
+was changed. Refresh first, then check that the operator has no running run, that the
+backend runs, and that the receipt time is inside the window. A decision that waited over
+10 minutes is also refused. If an automatic decision is stored but unfinished, the
+worker finishes it before the operator's next run. If it stays unfinished, use
+[Rekap reconciliation](how-to-use-taskbot.md#reconcile-a-stopped-run-with-rekap).
+
+**TaskBot no longer lists this event as open** can appear after you confirm. The event
+may already have a decision, from another window or an automatic check, or its journal
+cannot be read now. TaskBot does not send your decision again. Check the refreshed events
+and the run's report before you decide again.
 
 [Recovery evidence and decisions](operator-api-guide.md#review-an-interrupted-quota-event)
 
@@ -485,7 +590,15 @@ screen while full numbers are visible. The GUI drops customer rows when you
 leave the screen or Lock and keeps them off disk. The owner still needs to
 confirm the reveal behavior before live use.
 
-**DB2 preview** is a second tab on Queue preview. It appears only after the
+**Owner review** is a tab on Queue preview. It lists the customers that the
+three-month rule keeps out of the database queue, and says whether the rule
+works for the selected operator. **Review** opens one customer. **Return to
+queue** puts that customer back from the next run, and the three-month count
+starts again with the next full month. **Keep waiting** changes nothing. If
+the customer changed since you opened the list, nothing is stored and the list
+loads again. [Install, use and stop the rule](three-month-rule.md)
+
+**DB2 preview** is another tab on Queue preview. It appears only after the
 backend has answered that it has the DB2 preview (`TASKBOT_API_DB2_PREVIEW=1`
 on the backend). With the switch off, one line on Queue preview names the
 switch, and the desktop does not ask again until you lock and unlock. If that

@@ -60,10 +60,11 @@ def config_for(
     )
 
 
-def initialize(page: Page, config: Config) -> None:
+def initialize(page: Page, config: Config) -> PlaywrightSession:
     session = PlaywrightSession(config)
     session.page = page
     session.initialize_session()
+    return session
 
 
 def test_delayed_profile_is_real_before_stability_check(
@@ -77,7 +78,8 @@ def test_delayed_profile_is_real_before_stability_check(
         assert_profile(dashboard, expected)
 
     monkeypatch.setattr(Dashboard, "assert_profile_name_is", wait_for_arrival)
-    initialize(synthetic_page, config_for("-", delay=1500))
+    session = initialize(synthetic_page, config_for("-", delay=1500))
+    assert session.profile_name == FIRST_VALUE
 
 
 @pytest.mark.parametrize("initial", ["-", "–", " \t– — - − ", ""])

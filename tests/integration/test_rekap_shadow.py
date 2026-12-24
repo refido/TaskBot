@@ -31,12 +31,15 @@ from src.database.operator_quota_store.operator_targets import (
 from src.database.quota_delivery import report_syncer
 from src.puzzle_solving.puzzle_solving_service import PuzzleSolveOutcome
 from src.reporting.transaction_report_coordinator import TransactionReporter
+from src.shared.rekap_policy import read_run_policy
 from src.web_automation.browser_session.playwright_session import PlaywrightSession
 from src.web_automation.pages.sales_check_page import CekPenjualan
 
 # TASKBOT_REKAP_SECONDS below is 35 and two 6-second re-reads fit inside it. The
 # sale itself takes a few seconds, so a run well past this deadline is a hang.
 RUN_DEADLINE_SECONDS = 150
+
+pytestmark = pytest.mark.usefixtures("away_from_midnight")
 
 
 @pytest.mark.parametrize(
@@ -213,10 +216,27 @@ def test_shadow_uses_same_session_without_changing_outcome(
     artifacts = list(tmp_path.rglob("rekap-shadow.json"))
     if case == "switch_off":
         assert not artifacts and not ledger.requests
+        assert not list(tmp_path.rglob("rekap-policy.json"))
         return
     (artifact,) = artifacts
     raw = artifact.read_text(encoding="utf-8")
     payload = json.loads(raw)
+    noted = json.loads(artifact.with_name("rekap-policy.json").read_text("utf-8"))
+    assert read_run_policy(
+        artifact.parent, run_id=noted["run_id"], operator_id=operator
+    ) == {
+        "status": "on",
+        "limits": {
+            "seconds": 35,
+            "requests": 40,
+            "interval_ms": 500,
+            "rereads": 2,
+            "reread_seconds": 6,
+            "skew": 5,
+            "window_seconds": 300,
+        },
+        "limits_used": case != "stopped_by_owner",
+    }
     if case == "stopped_by_owner":
         assert payload["reasons"] == ["stopped_by_owner"]
         assert payload["attempts"] == [] and payload["days"] == []
@@ -317,6 +337,8 @@ def run_pilot(
         quota_syncer: report_syncer.DatabaseReportSyncer | None = None,
         follow_up: bool = False,
         legacy_reuse: bool = False,
+        rotating_ids: bool = False,
+        sign_out: str | None = None,
     ) -> SimpleNamespace:
         if legacy_reuse:
             # Preserve the RS3 error probes by explicitly restoring their original
@@ -343,6 +365,8 @@ def run_pilot(
             receipt_route=receipt_route,
             busy_sale_page=stock_out,
             dashboard_goto=dashboard_goto,
+            rotating_ids=rotating_ids,
+            sign_out=sign_out,
         )
         operator = OPERATORS[0]
         outcome: dict = {}

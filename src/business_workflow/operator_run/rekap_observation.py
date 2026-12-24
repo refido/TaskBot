@@ -92,6 +92,7 @@ def gather_observation(
     detail = p1.Detail.NONE
     shop_row: RekapRow | None = None
     canonical: str | None = None
+    detail_reason: str | None = None
     if search is p1.Search.UNAVAILABLE:
         detail = p1.Detail.UNAVAILABLE
     elif (
@@ -106,8 +107,10 @@ def gather_observation(
         payload = reader.detail(row.day, row)
         try:
             matched = matches(payload, row)
-        except RekapError:
+        except RekapError as exc:
             detail = p1.Detail.UNAVAILABLE
+            if str(exc) == "detail_pagination_unverified":
+                detail_reason = str(exc)
         else:
             canonical = canonical_id(payload) if matched else None
             detail = p1.Detail.MATCH if canonical else p1.Detail.CONFLICT
@@ -144,5 +147,6 @@ def gather_observation(
         negative=negative,
         shop_row=shop_row,
         canonical_id=canonical,
+        detail_reason=detail_reason,
         **evidence,
     )

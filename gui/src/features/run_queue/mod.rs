@@ -36,12 +36,31 @@ pub struct Draft {
     pub server_all: bool,
     pub single: bool,
     pub batch_source: bool,
-    pub batch_id: Option<Uuid>,
+    /// The one batch chosen for each operator. Only the batch source reads it.
+    pub batches: BTreeMap<String, Uuid>,
     pub cap: String,
     pub outside: bool,
     pub first_day: bool,
     pub sales: BTreeMap<String, SalesDraft>,
     pub numbers: BTreeMap<String, Zeroizing<String>>,
+}
+
+impl Draft {
+    /// The form for these batches, one per operator. More than one makes them run together.
+    pub fn for_batches(batches: BTreeMap<String, Uuid>) -> Self {
+        Self {
+            single: batches.len() == 1,
+            batch_source: true,
+            selected: batches.keys().cloned().collect(),
+            batches,
+            ..Default::default()
+        }
+    }
+
+    /// Whether the API picks the operators. Named batches always name their operators.
+    pub fn everyone(&self) -> bool {
+        self.server_all && !self.single && !self.batch_source
+    }
 }
 
 #[derive(Default)]
@@ -64,9 +83,22 @@ pub struct Preview {
     pub shop: String,
     pub operators: Vec<(String, String)>,
     pub batches: Vec<(String, Uuid, u64)>,
+    /// How many operators the worker runs at the same time. None is no limit.
+    pub parallel: Option<u64>,
     pub attention: BTreeSet<String>,
+    /// The operators whose run stays queued at first, with what it waits for.
+    pub waiting: BTreeMap<String, Waiting>,
     pub recovery_complete: bool,
     pub mode: Mode,
+}
+
+/// The sales that keep one operator's next run in the queue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// The owner must answer these in Recovery.
+    pub undecided: usize,
+    /// Their result is known. TaskBot records them without the owner.
+    pub known: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,7 +121,7 @@ impl Mode {
 pub struct Request {
     pub operator: Option<String>,
     pub ids: Option<BTreeSet<String>>,
-    pub batch: Option<Uuid>,
+    pub batches: BTreeMap<String, Uuid>,
     pub inline: BTreeSet<String>,
     pub mode: Mode,
     pub outside: bool,
@@ -141,22 +173,38 @@ pub enum Action {
 
 impl Setup {
     pub fn mode(&self, draft: &Draft) -> Mode {
-        if draft.single {
-            if draft.batch_source {
-                Mode::Batch
-            } else {
-                Mode::Database
-            }
-        } else if self.settings.database_queue_enabled {
+        if draft.batch_source {
+            Mode::Batch
+        } else {
+            self.queue_mode(draft.single)
+        }
+    }
+
+    /// The source besides a named batch.
+    pub fn queue_mode(&self, single: bool) -> Mode {
+        if single || self.settings.database_queue_enabled {
             Mode::Database
         } else {
             Mode::Input
         }
     }
 
+    /// The open batches with pending items of one operator.
+    pub fn runnable<'a>(&'a self, operator: &'a str) -> impl Iterator<Item = &'a Batch> {
+        self.batches
+            .iter()
+            .filter(move |batch| batch.operator_id == operator && batch.pending_count > 0)
+    }
+
+    /// The batch chosen for this operator, only while it is this operator's and can run.
+    pub fn chosen<'a>(&'a self, draft: &Draft, operator: &'a str) -> Option<&'a Batch> {
+        let id = draft.batches.get(operator)?;
+        self.runnable(operator).find(|batch| batch.batch_id == *id)
+    }
+
     pub fn target<'a>(&'a self, draft: &'a Draft) -> impl Iterator<Item = &'a Operator> {
         self.operators.iter().filter(move |operator| {
-            (!draft.single && draft.server_all) || draft.selected.contains(&operator.operator_id)
+            draft.everyone() || draft.selected.contains(&operator.operator_id)
         })
     }
 
@@ -166,7 +214,7 @@ impl Setup {
         let mode = self.mode(draft);
         let mut rows = vec![(
             "Operators",
-            if !draft.single && draft.server_all {
+            if draft.everyone() {
                 "Chosen by the API at start".into()
             } else {
                 match self.target(draft).count() {
@@ -196,16 +244,22 @@ impl Setup {
                 rows.push(("First processing day", first.into()));
             }
             Mode::Batch => {
-                let batch = self.batches.iter().find(|batch| {
-                    Some(batch.batch_id) == draft.batch_id
-                        && draft.selected.contains(&batch.operator_id)
-                });
+                let targets = self.target(draft).count();
+                let pending: Vec<_> = self
+                    .target(draft)
+                    .filter_map(|row| self.chosen(draft, &row.operator_id))
+                    .map(|batch| batch.pending_count)
+                    .collect();
+                let total: u64 = pending.iter().sum();
                 rows.push((
                     "Batch",
-                    batch.map_or_else(
-                        || "None selected".into(),
-                        |batch| format!("{} pending when the form was read", batch.pending_count),
-                    ),
+                    match pending.len() {
+                        0 => "None selected".into(),
+                        1 if targets == 1 => format!("{total} pending when the form was read"),
+                        chosen => format!(
+                            "{chosen} of {targets} selected, {total} pending when the form was read"
+                        ),
+                    },
                 ));
             }
             Mode::Input => {
@@ -246,7 +300,15 @@ impl Setup {
         if let Some(cap) = cap {
             body.insert("max_items", json!(cap));
         }
-        let mut batch = None;
+        let mut batches = BTreeMap::new();
+        if mode == Mode::Batch {
+            for row in &targets {
+                let batch = self
+                    .chosen(draft, &row.operator_id)
+                    .ok_or("Select an open batch with pending items for each selected operator.")?;
+                batches.insert(row.operator_id.clone(), batch.batch_id);
+            }
+        }
         if let Some(operator) = &operator {
             body.insert(
                 "source",
@@ -256,23 +318,14 @@ impl Setup {
                     "database_queue"
                 }),
             );
-            if mode == Mode::Batch {
-                let id = draft
-                    .batch_id
-                    .filter(|id| {
-                        self.batches.iter().any(|batch| {
-                            batch.batch_id == *id
-                                && batch.operator_id == *operator
-                                && batch.pending_count > 0
-                        })
-                    })
-                    .ok_or("Select an open batch with pending items for this operator.")?;
-                batch = Some(id);
+            if let Some(id) = batches.get(operator) {
                 body.insert("batch_id", json!(id));
             }
+        } else if mode == Mode::Batch {
+            body.insert("batch_ids", json!(batches));
         }
-        let ids = (!draft.single && !draft.server_all).then(|| draft.selected.clone());
-        if let Some(ids) = &ids {
+        let ids = (!draft.single && !draft.everyone()).then(|| draft.selected.clone());
+        if let Some(ids) = ids.as_ref().filter(|_| mode != Mode::Batch) {
             body.insert("operator_ids", json!(ids));
         }
         if mode == Mode::Database {
@@ -284,8 +337,7 @@ impl Setup {
             for row in &targets {
                 let sale = draft.sales.get(&row.operator_id);
                 // In server-wide scope an omitted outside-sales row is skipped by the API.
-                if draft.server_all
-                    && !draft.single
+                if draft.everyone()
                     && sale.is_none_or(|value| {
                         value.inside.is_empty() && value.outside.is_empty() && !value.closed
                     })
@@ -351,7 +403,7 @@ impl Setup {
         Ok(Request {
             operator,
             ids,
-            batch,
+            batches,
             inline,
             mode,
             outside,

@@ -315,7 +315,7 @@ def test_run_detail_worker_and_evidence_over_http(
     )
     runs = {RUN.run_id: RUN, refused.run_id: refused}
     monkeypatch.setattr(run_cases, "get_run", lambda _context, run_id: runs[run_id])
-    monkeypatch.setattr(recovery_review, "queued_review_count", lambda *_: 0)
+    monkeypatch.setattr(recovery_review, "queued_wait", lambda *_: None)
     between = Mock(return_value=[RUN, refused])
     monkeypatch.setattr(run_store, "runs_submitted_between", between)
     context = _cursor_context([(True,)], [("running", 1)])

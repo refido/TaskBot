@@ -20,11 +20,13 @@ Only the worker imports this module; the HTTP process never does.
 from __future__ import annotations
 
 import re
+import sqlite3
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from src.controllers.worker_ownership import run_receipts
@@ -39,9 +41,11 @@ from src.database.app_store.connection import AppDatabase
 from src.database.app_store.run_store import RunRecord
 from src.database.app_store.settings_store import RuntimeSettings
 from src.database.operator_quota_store.operator_targets import DatabaseConfig
+from src.database.quota_delivery.journal_fence import JournalFence
 from src.database.quota_delivery.quota_journal import QuotaJournal, recovery_directory
 from src.database.quota_delivery.recovery_reader import (
     JournalLocation,
+    needs_owner_check,
     read_operator_review,
     review_report_reference,
 )
@@ -76,9 +80,23 @@ class PreparedRun:
 
 
 def journal_lease_free(
-    config: DatabaseConfig, legacy_table: str, operator_id: str
+    config: DatabaseConfig,
+    legacy_table: str,
+    operator_id: str,
+    held: ExitStack | None = None,
 ) -> bool:
-    """True when no writer or deferred quota event fences this operator."""
+    """True when no writer and no open or undelivered quota event fences this operator.
+
+    With `held` the free lease is not given back at once: it stays taken until `held`
+    ends, so nothing can take it between this answer and the caller's commit.
+
+    Opening the journal already writes to it, so an unverified one is only looked at.
+    """
+    location = JournalLocation(
+        recovery_directory(), config.host, config.port, config.name
+    )
+    if needs_owner_check(location, operator_id, legacy_table):
+        return False
     destination = (
         config.host.casefold(),
         config.port,
@@ -87,11 +105,17 @@ def journal_lease_free(
         operator_id,
     )
     try:
-        with closing(
-            QuotaJournal(recovery_directory(), destination, operator_id)
-        ) as journal:
-            return not journal.review_event_ids()
-    except RuntimeError:
+        with ExitStack() as opened:
+            journal = opened.enter_context(
+                closing(QuotaJournal(recovery_directory(), destination, operator_id))
+            )
+            if journal.review_event_ids() or journal.has_undelivered():
+                return False
+            if held is not None:
+                held.push(opened.pop_all())
+            return True
+    except RuntimeError, sqlite3.Error, OSError:
+        # A damaged journal keeps its own operator waiting, not the whole worker.
         return False
 
 
@@ -99,10 +123,14 @@ def claim_runs(database: AppDatabase, config: DatabaseConfig) -> list[RunRecord]
     """Claim the oldest queued runs that can share one worker process.
 
     At most `max_concurrent_accounts` runs, one per operator, all with the same input mode.
-    An operator with a held quota journal or a deferred quota event is skipped.
+    An operator with a held quota journal or an open quota event is skipped.
     Its run stays queued (API Q9).
+
+    The journal leases stay taken until the claim is committed. A recovery that takes a
+    lease and then looks for a running run therefore either keeps the run queued or sees
+    it running; the two never work on one operator together. No lease is waited for.
     """
-    with database.transaction() as cursor:
+    with ExitStack() as leases, database.transaction() as cursor:
         if not maintenance_lock.try_join(cursor):
             return []
         settings = settings_store.read_settings(cursor, for_update=True)
@@ -113,7 +141,7 @@ def claim_runs(database: AppDatabase, config: DatabaseConfig) -> list[RunRecord]
         for operator_id in run_store.queued_operator_ids(cursor):
             record = operator_registry.get_operator(cursor, operator_id)
             if record is None or not journal_lease_free(
-                config, record.legacy_table, operator_id
+                config, record.legacy_table, operator_id, leases
             ):
                 busy.add(operator_id)
         claimed: list[RunRecord] = []
@@ -474,6 +502,53 @@ def held_customer_numbers(
                 sold_since=sold_since,
             )
         return fenced
+
+
+def watch_journals(
+    database: AppDatabase, config: DatabaseConfig
+) -> JournalFence | None:
+    """Start watching every operator's journal; only with Rekap settlement on.
+
+    The run process calls it before it loads or chooses customers (`JournalFence`).
+    """
+    if not settlement_enabled():
+        return None
+    with database.transaction(readonly=True) as cursor:
+        tables = {
+            operator.operator_id: operator.legacy_table
+            for operator in operator_registry.list_operators(cursor)
+        }
+    location = JournalLocation(
+        recovery_directory(), config.host, config.port, config.name
+    )
+    return JournalFence(location, tables)
+
+
+def sale_fence(
+    database: AppDatabase, run: RunRecord, journals: JournalFence | None
+) -> Callable[[Sequence[str]], set[str]]:
+    """The customers this run must not sell to, asked again just before each sale.
+
+    The database queue leaves a final decision to its own rules (`queue_rules`). A sale
+    written to an operator table since the run was claimed fences too, so a customer
+    chosen before another run sold it is not sold again (`sold_since`).
+
+    The journals are read before the database. A sale leaves its journal only after its
+    row is committed, so it is always visible in one of the two.
+    """
+    stored = partial(
+        held_customer_numbers,
+        database,
+        queue_rules=run.source == "database_queue",
+        sold_since=run.started_at,
+    )
+    if journals is None:
+        return stored
+
+    def fenced(numbers: Sequence[str]) -> set[str]:
+        return journals.held(run.operator_id, numbers) | stored(numbers)
+
+    return fenced
 
 
 def apply_settlement_effect(

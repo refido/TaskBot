@@ -212,6 +212,9 @@ class FakeSessionRecoveryService:
     def handle_session_recovery(self) -> None:
         self.recovery_calls += 1
 
+    def recover_dashboard_without_login(self) -> None:
+        self.recovery_calls += 1
+
     def restore_logged_out_session(self) -> None:
         self.restore_calls += 1
 
@@ -2432,10 +2435,8 @@ def test_reported_timeout_remains_active_when_deferral_cannot_complete(
 @pytest.mark.parametrize(
     ("signal", "recovery_error", "cause"),
     [
-        ("shop_signed_out", None, "shop_signed_out"),
         ("shop_error_page", None, "shop_error_page"),
         (None, DashboardRecoveryError, "dashboard_unusable"),
-        (None, SessionExpiredError, "shop_signed_out"),
         ("unavailable", None, "shop_health_unavailable"),
     ],
 )
@@ -2458,6 +2459,8 @@ def test_actual_timeout_health_veto_stops_and_counts_the_stopping_event(
             "synthetic"
         )
     monkeypatch.setattr(processor, "_get_session_recovery_service", lambda: recovery)
+    log = Mock()
+    monkeypatch.setattr(transaction_processor, "logger", log)
     run = _run_review_flag_account(
         confirmed_sale_processor,
         tmp_path,
@@ -2465,6 +2468,13 @@ def test_actual_timeout_health_veto_stops_and_counts_the_stopping_event(
         [TransactionOutcome("unknown", "confirmation_timeout"), ON_RECEIPT],
         deferrals=True,
     )
+    stops = [
+        call.kwargs
+        for call in log.bind.call_args_list
+        if call.kwargs.get("event") == "transaction.review_stop"
+    ]
+    assert [stop["stop_cause"] for stop in stops] == [cause]
+    assert set(stops[0]) == {"event", "operator_id", "stop_cause"}
     assert run.sale_page.proses_penjualan.call_count == 1
     assert not run.deferred
     assert run.runner.outcome["status"] == "needs_review"
@@ -2476,6 +2486,374 @@ def test_actual_timeout_health_veto_stops_and_counts_the_stopping_event(
     )
     recovery.handle_session_recovery.assert_not_called()
     recovery.restore_logged_out_session.assert_not_called()
+
+
+# DEC-094: after a stored hold whose shop session is gone, one login per run.
+
+TIMEOUT = TransactionOutcome("unknown", "confirmation_timeout")
+SIGNED_OUT = SessionExpiredError("synthetic sign-out")
+SHOP_ACCOUNT = "Synthetic Shop"
+
+
+def _sign_out_run(
+    confirmed_sale_processor,
+    tmp_path,
+    monkeypatch,
+    outcomes,
+    *,
+    signed_out=(1,),
+    interrupted=(),
+    problem=None,
+    login=True,
+    names=(SHOP_ACCOUNT,),
+    first_name: str | None = SHOP_ACCOUNT,
+    after_login=None,
+    customers=None,
+    should_stop=None,
+    deferrals=True,
+):
+    """Run the account; the sales in `signed_out` (from 1) lose the shop session.
+
+    A sale in `interrupted` loses it at the click, before any result can be read.
+    `login` is the result of the login after a hold: True, False (stopped) or an error.
+    """
+    processor, sale_page = confirmed_sale_processor
+    monkeypatch.setattr(
+        processor.config, "url_application", "http://127.0.0.1:9", raising=False
+    )
+    order: list[str] = []
+    gone: list[bool] = []
+    syncers: list[report_syncer.DatabaseReportSyncer] = []
+    signed_in: list[bool] = []
+    prepare = report_syncer.DatabaseReportSyncer.prepare_delivery
+
+    def prepared(syncer, reporter):
+        syncers.append(syncer)
+        return prepare(syncer, reporter)
+
+    monkeypatch.setattr(
+        report_syncer.DatabaseReportSyncer, "prepare_delivery", prepared
+    )
+
+    def click() -> None:
+        order.append("sale")
+        number = order.count("sale")
+        if number in signed_out:
+            gone.append(True)
+        if number in interrupted:
+            raise SIGNED_OUT
+
+    sale_page.proses_penjualan.side_effect = click
+
+    def recover_without_login() -> None:
+        order.append("recover")
+        if gone:
+            raise SIGNED_OUT
+
+    def log_in(stop) -> bool:
+        journal = syncers[-1]._require_journal()
+        order.append(f"login held={len(journal.deferred_event_ids())}")
+        assert processor.reporter.rows[-1].error_label == "sale_unconfirmed"
+        if isinstance(login, Exception):
+            raise login
+        if login:
+            gone.clear()
+            signed_in.append(True)
+        return login
+
+    recovery = Mock()
+    recovery.recover_dashboard_without_login.side_effect = recover_without_login
+    recovery.login_after_hold.side_effect = log_in
+    monkeypatch.setattr(processor, "_get_session_recovery_service", lambda: recovery)
+    sale_health = Mock()
+    sale_health.inspect.return_value = None
+    sale_health.problem_besides_sign_out.return_value = problem
+
+    def health(*_):
+        # After a login the processor reads the page once with a fresh observer.
+        if signed_in:
+            signed_in.clear()
+            return Mock(inspect=Mock(return_value=after_login))
+        return sale_health
+
+    monkeypatch.setattr(transaction_processor, "SaleSessionHealth", health)
+    monkeypatch.setattr(
+        processor.dashboard,
+        "get_profile_name",
+        Mock(side_effect=list(names)),
+        raising=False,
+    )
+    log = Mock()
+    monkeypatch.setattr(transaction_processor, "logger", log)
+    raised: list[BaseException] = []
+    process = processor.process_all_niks
+
+    def observed(**kwargs):
+        processor.shop_profile_name = first_name
+        try:
+            return process(**kwargs)
+        except BaseException as exc:
+            raised.append(exc)
+            raise
+
+    monkeypatch.setattr(processor, "process_all_niks", observed)
+    run = _run_review_flag_account(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        outcomes,
+        deferrals=deferrals,
+        customers=customers,
+        should_stop=should_stop,
+    )
+    run.order = order
+    run.logins = recovery.login_after_hold.call_count
+    run.recovery = recovery
+    run.session_lost = bool(raised) and isinstance(
+        raised[0].__cause__, SessionExpiredError
+    )
+    run.results = [
+        call.kwargs["result"]
+        for call in log.bind.call_args_list
+        if call.kwargs.get("event") == "transaction.hold_login"
+    ]
+    run.stops = [
+        call.kwargs["stop_cause"]
+        for call in log.bind.call_args_list
+        if call.kwargs.get("event") == "transaction.review_stop"
+    ]
+    return run
+
+
+@pytest.mark.parametrize(
+    ("outcome", "interrupted"),
+    [(TIMEOUT, ()), (OFF_RECEIPT, ()), (None, (1,))],
+    ids=["timeout", "off_receipt", "interrupted"],
+)
+def test_a_signed_out_hold_is_stored_then_one_login_serves_the_next_customer(
+    confirmed_sale_processor, tmp_path, monkeypatch, outcome, interrupted
+):
+    first, second, third, _ = REVIEW_CUSTOMERS
+    outcomes = [item for item in (outcome, ON_RECEIPT, ON_RECEIPT) if item]
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        outcomes,
+        interrupted=interrupted,
+        customers=[first, second, third],
+    )
+    assert [step for step in run.order if step != "recover"] == [
+        "sale",
+        "login held=1",
+        "sale",
+        "sale",
+    ]
+    # The held customer is looked up and sold once, never again.
+    assert run.processor.dashboard.catat_penjualan_calls == [first, second, third]
+    assert [row["status"] for row in run.rows] == ["error", "completed", "completed"]
+    assert run.events == [(first, 0)] and len(run.deferred) == 1
+    assert run.results == ["started", "succeeded"] and run.stops == []
+    assert run.runner.outcome["status"] == "needs_review"
+    assert run.runner.outcome["review"]["stop_cause"] == "queue_completed"
+    run.recovery.handle_session_recovery.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("changes", "result", "cause"),
+    [
+        ({"login": RuntimeError("synthetic")}, "failed", "shop_signed_out"),
+        ({"names": ("Other Shop",)}, "account_unverified", "shop_health_unavailable"),
+        ({"names": (None,)}, "account_unverified", "shop_health_unavailable"),
+        ({"first_name": None}, "account_unverified", "shop_health_unavailable"),
+        ({"after_login": "shop_throttled"}, "shop_unfit", "shop_throttled"),
+        ({"after_login": "out_of_stock"}, "shop_unfit", "out_of_stock"),
+    ],
+)
+def test_a_login_that_proves_too_little_stops_before_the_next_customer(
+    confirmed_sale_processor, tmp_path, monkeypatch, changes, result, cause
+):
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TIMEOUT, ON_RECEIPT],
+        **changes,
+    )
+    assert run.logins == 1 and run.order.count("sale") == 1
+    assert run.results == ["started", result] and run.stops == [cause]
+    assert run.session_lost
+    assert len(run.deferred) == 1
+    assert run.runner.outcome["status"] == "needs_review"
+    assert run.runner.outcome["review"] == {
+        "hold_count": 1,
+        "stop_cause": cause,
+        "recovery_path": "/v1/recovery",
+    }
+
+
+def test_a_second_sign_out_in_the_run_never_logs_in_again(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TIMEOUT, ON_RECEIPT, OFF_RECEIPT, ON_RECEIPT],
+        signed_out=(1, 3),
+    )
+    assert run.logins == 1 and run.order.count("sale") == 3
+    assert len(run.deferred) == 2 and run.session_lost
+    assert run.stops == ["shop_signed_out"]
+    assert run.runner.outcome["review"]["stop_cause"] == "shop_signed_out"
+
+
+def test_another_unconfirmed_result_after_the_login_never_logs_in_again(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TIMEOUT, TransactionOutcome("unknown", "synthetic_unknown"), ON_RECEIPT],
+        signed_out=(1, 2),
+    )
+    assert run.logins == 1 and run.order.count("sale") == 2
+    run.recovery.handle_session_recovery.assert_not_called()
+    assert len(run.deferred) == 1 and len(run.events) == 2 and run.session_lost
+
+
+@pytest.mark.parametrize("problem", ["shop_throttled", "shop_error_page"])
+@pytest.mark.parametrize("interrupted", [(), (1,)])
+def test_a_problem_besides_the_sign_out_stops_without_a_login(
+    confirmed_sale_processor, tmp_path, monkeypatch, problem, interrupted
+):
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TIMEOUT, ON_RECEIPT],
+        interrupted=interrupted,
+        problem=problem,
+    )
+    assert run.logins == 0 and run.order.count("sale") == 1
+    assert run.stops == [problem] and run.session_lost and not run.deferred
+    assert run.runner.outcome["review"]["stop_cause"] == problem
+
+
+def test_a_hold_that_cannot_be_stored_never_logs_in(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        TransactionReporter,
+        "defer_review_hold",
+        Mock(side_effect=RuntimeError("synthetic journal failure")),
+    )
+    run = _sign_out_run(
+        confirmed_sale_processor, tmp_path, monkeypatch, [TIMEOUT, ON_RECEIPT]
+    )
+    assert run.logins == 0 and run.order.count("sale") == 1
+    assert not run.deferred and len(run.events) == 1
+    assert run.runner.outcome["review"]["stop_cause"] == "hold_persistence_failed"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "interrupted", "logins"),
+    [(TIMEOUT, (), 0), (OFF_RECEIPT, (), 1), (None, (1,), 1)],
+    ids=["timeout", "off_receipt", "interrupted"],
+)
+def test_without_a_next_customer_only_the_earlier_logins_remain(
+    confirmed_sale_processor, tmp_path, monkeypatch, outcome, interrupted, logins
+):
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [outcome] if outcome else [],
+        interrupted=interrupted,
+        customers=[REVIEW_CUSTOMERS[0]] * 2,
+    )
+    assert run.logins == logins and run.order.count("sale") == 1
+    assert run.session_lost is (logins == 0) and len(run.deferred) == 1
+    assert run.runner.outcome["review"]["stop_cause"] == (
+        "queue_completed" if logins else "shop_signed_out"
+    )
+
+
+def test_two_holds_in_a_row_still_stop_after_a_login(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TIMEOUT, TIMEOUT, ON_RECEIPT],
+        signed_out=(1, 2),
+    )
+    assert run.logins == 1 and run.order.count("sale") == 2
+    assert len(run.deferred) == 2 and run.session_lost
+    assert run.runner.outcome["review"]["stop_cause"] == "consecutive_holds_limit"
+
+
+def test_three_holds_in_total_still_stop_after_a_login(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    customers = [str(int(REVIEW_CUSTOMERS[0]) + n).zfill(16) for n in range(6)]
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TIMEOUT, ON_RECEIPT, TIMEOUT, ON_RECEIPT, TIMEOUT, ON_RECEIPT],
+        customers=customers,
+    )
+    assert run.logins == 1 and run.order.count("sale") == 5
+    assert len(run.deferred) == 3
+    assert run.runner.outcome["review"]["stop_cause"] == "total_holds_limit"
+
+
+@pytest.mark.parametrize("moment", ["before_login", "during_login", "after_login"])
+def test_an_owner_stop_wins_over_the_login(
+    confirmed_sale_processor, tmp_path, monkeypatch, moment
+):
+    processor, _ = confirmed_sale_processor
+    asked: list[int] = []
+
+    def should_stop() -> bool:
+        if not processor.review_holds:
+            return False
+        asked.append(1)
+        return moment == "before_login" or (moment == "after_login" and len(asked) > 1)
+
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [TIMEOUT, ON_RECEIPT],
+        login=moment != "during_login",
+        should_stop=should_stop,
+    )
+    assert run.logins == int(moment != "before_login")
+    assert run.order.count("sale") == 1 and len(run.deferred) == 1
+    assert run.runner.outcome["status"] == "needs_review"
+    assert run.runner.outcome["review"]["stop_cause"] == "stopped_by_owner"
+
+
+def test_mode_0_still_stops_at_a_sign_out_without_this_login(
+    confirmed_sale_processor, tmp_path, monkeypatch
+):
+    run = _sign_out_run(
+        confirmed_sale_processor,
+        tmp_path,
+        monkeypatch,
+        [ON_RECEIPT],
+        interrupted=(1,),
+        deferrals=False,
+        customers=REVIEW_CUSTOMERS[:2],
+    )
+    assert run.logins == 0 and run.order == ["sale"]
+    # The recovery that this path always had is unchanged.
+    run.recovery.handle_session_recovery.assert_called_once()
+    assert not run.deferred and len(run.events) == 1
 
 
 def test_technical_failure_preserves_hold_streak(

@@ -64,6 +64,10 @@ impl Controller {
                 }
                 LocalAction::Handled
             }
+            Intent::Anomaly(crate::anomaly::Action::Guide) => {
+                let guide = Intent::OpenDoc("guides/operator-api-guide.md");
+                self.local_action(guide, vault, docs, clock)
+            }
             intent => LocalAction::Dispatch(intent),
         }
     }
@@ -148,6 +152,7 @@ impl Controller {
                 Query::StandaloneRuns(self.standalone_runs_query())
             }
             Page::Setup => Query::Setup,
+            Page::ShopTools => Query::Operators,
             Page::Settings => self
                 .model
                 .editor

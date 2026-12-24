@@ -24,12 +24,13 @@
 - **R9 · Prepare the read-only API boundary:** merged into `forge` on 2026-11-27 (`1bd9fb6`) with its contract test (Structure Q36) and the removed debug print. The usage guide also merged into `forge` (`0781fbd`). Owner review is pending. The owner requested R10 on 2026-12-08 (DEC-069). [Usage guide](../guides/how-to-use-taskbot.md) · [R9 activity doc](../activities/2026-11-27-structure-r9-read-only-api.md)
 - **R10 · Local cleanup completed on 2026-12-12.** All 15 obsolete directories under `src/` were removed after checking their contents (11 empty leaves and 4 empty parents). Zero targets remained. No files were deleted and `reports/` was untouched. [Verification](../activities/2026-12-12-audit-status-plan.md#cleanup-lokal-r10)
 - **R10 · Remove old import paths:** done on 2026-12-08 on branch `refido/structure-r10-cleanup`, at the owner's request, which stands as the Q15 confirmation; Q5 found no caller outside the repository. Every old import path, the old quota recovery command and the unused code found are removed. The owner approved the test mapping in DEC-069. Merge `7ff7a25` brought R10 into `forge`. [R10 activity doc](../activities/2026-12-08-structure-r10-cleanup.md)
+- **R11–R16 · Not built.** Proposed on 2026-12-17 and reviewed again on 2026-12-22. The review changes their scope and order. A recheck on 2026-12-24 reduces R14a to the deduplication step. Structure Q38 waits for the owner. [Revised R11–R16](#r11r16--revised-after-the-december-22-review)
 - The earlier S1–S6 phases are replaced by R0–R10 ([mapping](#how-the-earlier-s1s6-phases-map-to-the-new-phases)).
 - The Q13 test exception is in `AGENTS.md` and `CLAUDE.md` (`bfb6b9e`).
 
 ### Questions
 
-Every question for this plan, with its suggested and owner answers, is in [Owner questions and answers](2026-11-26-plan-owner-questions-and-answers.md#project-structure-plan-questions). Structure Q1–Q36 have recorded answers. Q32 accepts test failures caused only by moved patch targets. Q31 keeps the precheck observer unchanged until the test plan. Q29 puts the shared result types in `src/shared/`; Q30 renames `Helpers` to `PuzzleImageCapture`. Q23 keeps browser-facing slider actions in `puzzle_solving`. Q28 records final acceptance of the reporting move. Q14 supersedes the earlier tool choice in Q8.
+Every question for this plan, with its suggested and owner answers, is in [Owner questions and answers](2026-11-26-plan-owner-questions-and-answers.md#project-structure-plan-questions). Structure Q1–Q36 have recorded answers. Structure Q38 replaces Q37 and is open. Q32 accepts test failures caused only by moved patch targets. Q31 keeps the precheck observer unchanged until the test plan. Q29 puts the shared result types in `src/shared/`; Q30 renames `Helpers` to `PuzzleImageCapture`. Q23 keeps browser-facing slider actions in `puzzle_solving`. Q28 records final acceptance of the reporting move. Q14 supersedes the earlier tool choice in Q8.
 
 ### Confirmations
 
@@ -91,6 +92,14 @@ The arrow means “may import”. Every service may import `shared`. No other im
 | `controllers` | `database`, `reporting`, `shared` | `api`, `web_automation`, `business_workflow`. The worker (`api_worker.py`, the `command_line` row) imports the sale code. |
 | `session_export` | `web_automation` (it uses the login and dashboard pages; Q16) | `business_workflow`, `database`, `reporting`, `api` |
 
+**Status 2026-12-22.** The code has 12 import lines that this table forbids. They came with later approved features, and the reason for the rule still holds: importing `src.api.http` loads no sale code, browser, OpenCV or `rekap_recovery`. Read the table with these exceptions until a phase changes them. [Import check](../activities/2026-12-22-plan-audit.md#aturan-import)
+
+| Exception | Lines | Where | Why it is accepted |
+| --- | --- | --- | --- |
+| `api` → `database` | 8 | `db2_preview_routes.py`, `models.py`, `routes.py`, `run_diagnosis.py`, `run_evidence.py`, `run_summary.py` | Page limits, shared types, and read-only lookups of runs and settings |
+| `api` → `reporting` | 1 | `run_summary.py` | Uses the shared classification of skip reasons |
+| `controllers` → `business_workflow` | 3 | `rekap_recovery.py` | Settlement engine. The worker and the owner's command load it, the API does not |
+
 ### Where today’s modules go
 
 | Today | Target service | Note |
@@ -104,6 +113,33 @@ The arrow means “may import”. Every service may import `shared`. No other im
 | `src/orchestration/`, `src/application/services/` (rest), `src/application/use_cases/process_account.py`, `src/application/models/`, `src/web/rate_limiter.py` | `business_workflow` | Moved last, because it imports everything else. Done in R7 ([R7 doc](../activities/2026-11-27-structure-r7-business-workflow.md)); the models went to `shared` in R6 (Q29). |
 | `src/application/use_cases/export_session.py`, `src/infrastructure/sessions/`, `user_sessions.py` (command stays) | `session_export` | A separate tool with its own command. |
 | — | `api` | New, in Phase R9. |
+
+## R11–R16 · Revised after the December 22 review
+
+**Recheck 2026-12-24**, on `f69da58`. Still a proposal, and Structure Q38 has no owner answer.
+
+| Phase | What changed since December 22 | Order now |
+| --- | --- | --- |
+| **R12** with **R11** | Nothing. `src/session_export` does not exist, and `inspect_env.py` still has no caller. The session export (P10) was built on the old paths, so "before P10" no longer applies | First, as one small package |
+| **R13** | Its condition is met: the packages that change `api_worker.py` are merged. `_run_accounts` still imports `main` | Second |
+| **R14a** | Mostly done by other work. Recovery is in `RecoveryLane`, and the maintenance jobs share one turn with a handler for each kind. Only deduplication is still inside `supervise()`, so a module for the whole turn would hide little | Only move deduplication, when that code is changed anyway |
+| **R14b, R15, R16** | Nothing | Still dropped |
+
+The table below is the review of December 22.
+
+The [root review of 2026-12-17](../handoff/2026-12-17-handoff.md#6-review-root-rekomendasi-dan-usulan) proposed R11 to R16. This section is the result of a second review with the `codebase-design` vocabulary: a module is worth moving or adding when its interface becomes smaller or its callers gain leverage. Nothing here is approved, and no other plan has to wait for it: the packages that would profit can use the modules as they are. The last column is the cheapest order, not a condition. [Full review](../activities/2026-12-22-plan-audit.md#4-review-r11-sampai-r16-codebase-design) · [Structure Q38](2026-11-26-plan-owner-questions-and-answers.md#structure-q38--revised-scope-of-r11-to-r16)
+
+| Phase | Scope now | Done when | Best moment |
+| --- | --- | --- | --- |
+| **R14a · Supervisor turn module** (new) | Take the loop body of `api_worker.supervise()` into one module that runs one turn over an ordered list of jobs. Recovery and deduplication are its first two adapters. No behavior change | The order, stop checks, messages and per-job failure rule are the same. New tests drive the module with fake jobs, and the three existing supervisor tests pass unchanged. Harness worker cases and the golden master pass | Before recovery stage 1a and before the shared job table (I1) |
+| **R12 · Session export** | Move `export_session.py`, `export_service.py` and `xhr_tracker.py` to `src/session_export`. `user_sessions.py` keeps its command. Remove the empty `src/application` and `src/infrastructure` | No old import path is left. Each moved patch target still intercepts, proven by one mutation per target | Before parity P10 |
+| **R11 · Root files** | Delete `inspect_env.py`. It opens the real `.env`, has no caller, and deleting it moves no complexity elsewhere. Agents never run it. The other root files stay | No reference is left in code or docs | With R12 |
+| **R13 · Run composition module** | One module that prepares and runs the accounts of one run. `main.main()` and the worker's `_run_accounts` both call it. A file move to `src/command_line` alone would leave the interface as wide as it is | The worker no longer imports `main`. The golden master and every remapped patch pass | After the packages that change `api_worker.py` |
+| **R14b · Launcher** | Dropped. `taskbot_serve.py` is already deep: standard library only, copied alone by its tests and found at the root by the GUI | — | — |
+| **R15 · Region mapping file** | Dropped. One reader, and three harness copy lists that would have to change | — | — |
+| **R16 · Console entry points** | Dropped unless [Packaging Q1](2026-11-26-plan-owner-questions-and-answers.md#packaging-q1--which-packaging-path) chooses a path that needs them. The recommended package starts scripts by absolute path | — | — |
+
+**Limits for R13.** The external golden master copies `main.py`, `nik_region_mapping.json` and `src`. Many tests patch names on `main`, and two replace `sys.modules["main"]`. Map each of them before moving code.
 
 ## F123 · VERIFIED · The CLI already connects the pieces
 

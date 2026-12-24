@@ -13,7 +13,8 @@ from typing import Any
 
 from api_http import request
 from api_parity import compare_pair
-from api_roles import grant_preview, install_schema, test_role
+from api_roles import grant_preview, install_month_rule, install_schema, test_role
+from batch_cases import BATCH_CASES, parallel_batches
 from database_cases import (
     DATABASE_CASES,
     OUTSIDE_CASES,
@@ -23,6 +24,15 @@ from database_cases import (
     seed_for,
 )
 from evidence import database_snapshot, dump, journal_snapshot, read_json, read_lines
+from hold_cases import (
+    HOLD_CASES,
+    HOLD_SWITCHES,
+    PLANNED,
+    Rehearsal,
+    hold_case,
+    install_holds,
+)
+from hold_shop import HoldShop
 from isolation import (
     HOST,
     PORT,
@@ -33,6 +43,7 @@ from isolation import (
     system_environment,
 )
 from loopback import isolated_port
+from month_rule_case import HELD, MONTH_RULE, SEED, month_rule_case
 from process_job import JobProcess, launch
 from recovery_runner import read_ledger
 from settlement_cases import (
@@ -45,6 +56,7 @@ from settlement_cases import (
 from settlement_cases import seed_for as settlement_seed
 from shop import CUSTOMERS, EMAIL, OPERATOR, PIN, DummyShop
 from switch_cases import switch_case
+from worker_shop import WorkerShop
 
 HARNESS = Path(__file__).resolve().parent
 
@@ -85,9 +97,13 @@ def process(
 
 
 def wait_for[T](
-    fetch: Callable[[], T], predicate: Callable[[T], bool], label: str
+    fetch: Callable[[], T],
+    predicate: Callable[[T], bool],
+    label: str,
+    *,
+    seconds: float = 90,
 ) -> T:
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         value = fetch()
         if predicate(value):
@@ -245,12 +261,21 @@ def exercise(cluster: Path, scratch: Path, admin: str, case: str) -> None:
     from src.shared.credential_cipher import generate_key
 
     settlement = case in SETTLEMENT_CASES
-    database_queue = case in DATABASE_CASES or case == "db_settlement"
-    with (
-        DummyShop(
+    hold = case in HOLD_CASES
+    month_rule = case == MONTH_RULE
+    database_queue = case in DATABASE_CASES or case == "db_settlement" or month_rule
+    served: DummyShop | WorkerShop = (
+        HoldShop(0, PLANNED[case])
+        if hold
+        else WorkerShop(0)
+        if case in BATCH_CASES or month_rule
+        else DummyShop(
             0,
             customers={**CUSTOMERS, **OUTSIDE_CUSTOMERS, **SETTLEMENT_CUSTOMERS},
-        ) as shop,
+        )
+    )
+    with (
+        served as shop,
         test_role(cluster, admin, "api") as (login, password),
         (
             test_role(cluster, admin, "preview")
@@ -261,8 +286,16 @@ def exercise(cluster: Path, scratch: Path, admin: str, case: str) -> None:
             cluster,
             admin,
             "direct",
-            accounts=(settlement_seed(case) if settlement else seed_for(case),),
-            clear_operator_tables=case in OUTSIDE_CASES,
+            accounts=(
+                ()
+                if hold
+                else settlement_seed(case)
+                if settlement
+                else SEED
+                if month_rule
+                else seed_for(case),
+            ),
+            clear_operator_tables=hold or case in OUTSIDE_CASES,
         ) as name,
         ExitStack() as files,
     ):
@@ -270,6 +303,8 @@ def exercise(cluster: Path, scratch: Path, admin: str, case: str) -> None:
         install_schema(cluster, name, admin, login)
         if settlement:
             install_settlement(cluster, name, admin, login)
+        if hold:
+            install_holds(cluster, name, admin, login)
         env = child_environment(scratch, cluster, shop.origin, name, "direct", admin)
         env.update(
             HARNESS_SHOP_ORIGIN=shop.origin,
@@ -296,6 +331,10 @@ def exercise(cluster: Path, scratch: Path, admin: str, case: str) -> None:
                     case, reader
                 ),
             )
+        if month_rule:
+            install_month_rule(cluster, name, admin, login, reader, HELD)
+            with passfile.open("a", encoding="ascii") as entries:
+                entries.write(f"{HOST}:{PORT}:{name}:{reader}:{reader_password}\n")
         server_env = {
             **{
                 key: env[key]
@@ -317,7 +356,9 @@ def exercise(cluster: Path, scratch: Path, admin: str, case: str) -> None:
             "PGPASSFILE": str(passfile),
             "TASKBOT_API_TOKEN": token_urlsafe(32),
             # The API's batch intake applies Rekap holds only with the switch on.
-            **(SWITCHES if settlement else {}),
+            **(SWITCHES if settlement else HOLD_SWITCHES if hold else {}),
+            # The owner's review list reads through the preview login.
+            **({"DB_PREVIEW_USER": reader} if month_rule else {}),
         }
         thread = Thread(target=shop.serve_forever, daemon=True)
         thread.start()
@@ -386,7 +427,51 @@ def exercise(cluster: Path, scratch: Path, admin: str, case: str) -> None:
                     },
                 )
                 group = f"/operators/{OPERATOR}"
-                if case in SWITCH_CASES:
+                if isinstance(shop, HoldShop):
+                    hold_case(
+                        case,
+                        Rehearsal(
+                            cluster,
+                            scratch,
+                            env,
+                            admin,
+                            name,
+                            shop,
+                            http,
+                            process,
+                            wait_for,
+                        ),
+                    )
+                elif isinstance(shop, WorkerShop) and month_rule:
+                    month_rule_case(
+                        cluster,
+                        scratch,
+                        env,
+                        admin,
+                        name,
+                        reader,
+                        reader_password,
+                        shop,
+                        http,
+                        process,
+                        wait_for,
+                        wait_exit,
+                    )
+                elif isinstance(shop, WorkerShop):
+                    parallel_batches(
+                        cluster,
+                        scratch,
+                        env,
+                        admin,
+                        name,
+                        case,
+                        shop,
+                        http,
+                        process,
+                        wait_for,
+                        wait_exit,
+                    )
+                elif case in SWITCH_CASES:
                     switch_case(
                         case,
                         cluster,
@@ -612,12 +697,20 @@ def single_run(
         ):
             recovered = terminal(retry)
             dump(scratch / "recovered-run.json", recovered)
-            wait_exit(scratch / "restarted-worker.log", 1)
-        if (recovered["status"], recovered["status_reason"]) != (
-            "needs_review",
-            "previous_quota_recovered",
-        ):
-            raise AssertionError("Restart failed to surface recovered delivery")
+            wait_exit(scratch / "restarted-worker.log", 0)
+        # The supervisor writes the known sale before it claims the run, so the run finds
+        # no customer to sell to. It never logs in and has no report. check_delivery()
+        # proves the rest: one sale, one login, the receipt of the crashed event.
+        if (
+            recovered["status"],
+            recovered["status_reason"],
+            recovered["report_run_id"],
+        ) != ("completed", "nothing_to_process", None):
+            raise AssertionError("Restart did not deliver the sale before its claim")
+        final_batch = http("GET", "/batches/" + batch_id)
+        dump(scratch / "batch.json", final_batch)
+        if (final_batch["status"], final_batch["pending_count"]) != ("finished", 0):
+            raise AssertionError("The sold customer remains in the batch")
     else:
         if (
             result["status"],
@@ -724,8 +817,11 @@ def main() -> None:
             "sequence",
             "parity",
             "run_all_input",
+            *BATCH_CASES,
+            MONTH_RULE,
             *DATABASE_CASES,
             *SETTLEMENT_CASES,
+            *HOLD_CASES,
         ),
     )
     parser.add_argument("artifact", type=Path)

@@ -493,7 +493,7 @@ pub(crate) fn dashboard(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
     if let Some(snapshot) = &model.snapshot {
         current(ui, snapshot, model.stale, intents);
     }
-    crate::hold::status::show(ui, model.holds.as_ref());
+    crate::hold::status::show(ui, model.holds.as_ref(), intents);
     overview(ui, model);
     let Some(s) = &model.snapshot else { return };
     ui.add_space(8.);

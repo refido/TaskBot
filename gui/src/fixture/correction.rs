@@ -24,11 +24,18 @@ pub enum CorrectionEdge {
     LostReply,
     /// The submit is refused with `too_recent` (409).
     Refused,
+    /// The event is settled before the first submit arrives (404 `recovery_event_not_found`).
+    Gone,
+    /// The first submit finds changed evidence (412); the event is settled before the new preview.
+    StaleThenGone,
+    /// The switch goes off before the submit arrives (404 `not_found`).
+    SwitchedOff,
 }
 
 #[derive(Default)]
 pub(super) struct Ledger {
     changed: bool,
+    gone: bool,
     lost: bool,
     jobs: HashMap<Uuid, (String, Vec<String>)>,
     job_reads: usize,
@@ -40,6 +47,14 @@ fn edge(scenario: Scenario) -> Option<CorrectionEdge> {
         Scenario::RecoveryCorrection(edge) => Some(edge),
         _ => None,
     }
+}
+
+fn event_not_found() -> ErrorResponse {
+    fixture_error(
+        StatusCode::NOT_FOUND,
+        "recovery_event_not_found",
+        "No outstanding event has this ID.",
+    )
 }
 
 fn candidate(id: Uuid) -> serde_json::Value {
@@ -79,7 +94,12 @@ pub(super) async fn list(
     State(state): State<Fixture>,
 ) -> Result<Json<serde_json::Value>, ErrorResponse> {
     edge(state.scenario).ok_or_else(not_found)?;
-    let items = [FIRST, LATER, AUDIT].map(candidate);
+    let gone = state.store.lock().unwrap().correction.gone;
+    let items: Vec<_> = [FIRST, LATER, AUDIT]
+        .into_iter()
+        .filter(|id| !gone || *id != FIRST)
+        .map(candidate)
+        .collect();
     Ok(Json(json!({
         "enabled": true, "checked_at": state.now, "total": items.len(), "limit": 100,
         "offset": 0, "items": items
@@ -91,10 +111,13 @@ pub(super) async fn preview(
     Path(id): Path<Uuid>,
 ) -> Result<Response, ErrorResponse> {
     edge(state.scenario).ok_or_else(not_found)?;
-    if ![FIRST, LATER].contains(&id) {
-        return Err(not_found());
+    let (changed, gone) = {
+        let ledger = &state.store.lock().unwrap().correction;
+        (ledger.changed, ledger.gone)
+    };
+    if ![FIRST, LATER].contains(&id) || (gone && id == FIRST) {
+        return Err(event_not_found());
     }
-    let changed = state.store.lock().unwrap().correction.changed;
     let fingerprint = if changed { CHANGED } else { FINGERPRINT };
     let mut warnings = vec![];
     if changed {
@@ -173,6 +196,13 @@ pub(super) async fn submit(
     let mut store = state.store.lock().unwrap();
     let ledger = &mut store.correction;
     ledger.submits.push((key, fingerprint.clone()));
+    if edge == CorrectionEdge::Gone {
+        ledger.gone = true;
+        return Err(event_not_found());
+    }
+    if edge == CorrectionEdge::SwitchedOff {
+        return Err(not_found());
+    }
     if body.decision != "no_sale" || body.source != "gui" || id != FIRST {
         return Err(fixture_error(
             StatusCode::CONFLICT,
@@ -200,8 +230,10 @@ pub(super) async fn submit(
         ));
     }
     let current = if ledger.changed { CHANGED } else { FINGERPRINT };
-    if edge == CorrectionEdge::Stale && !ledger.changed {
+    let settled = edge == CorrectionEdge::StaleThenGone;
+    if (edge == CorrectionEdge::Stale || settled) && !ledger.changed {
         ledger.changed = true;
+        ledger.gone = settled;
         return Err(fixture_error(
             StatusCode::PRECONDITION_FAILED,
             "evidence_changed",

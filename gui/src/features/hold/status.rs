@@ -4,7 +4,11 @@
 //! day (a hold made on day D is overdue from 00:00 WIB on D+1) and the oldest age. The GUI shows them as a needing-action status on the
 //! Dashboard and the Runs page. A hold shows its run ID, hold time (WIB) and the masked
 //! customer number only; a number that arrives unmasked is hidden here too.
-use crate::{model::wib, read, status, theme};
+use crate::{
+    controller::Intent,
+    model::{Page, wib},
+    read, status, theme,
+};
 use chrono::{DateTime, Utc};
 use eframe::egui;
 use uuid::Uuid;
@@ -129,7 +133,7 @@ fn safe_number(value: &str) -> String {
 }
 
 /// The needing-action status. Nothing is drawn when there is no open hold.
-pub fn show(ui: &mut egui::Ui, status: Option<&HoldStatus>) {
+pub fn show(ui: &mut egui::Ui, status: Option<&HoldStatus>, intents: &mut Vec<Intent>) {
     let Some(status) = status.filter(|status| !status.is_empty()) else {
         return;
     };
@@ -152,7 +156,10 @@ pub fn show(ui: &mut egui::Ui, status: Option<&HoldStatus>) {
                 format!("{} open, none from an earlier day", status.open()),
             );
         }
-        ui.weak("A hold never expires on its own. Settle it or ask the owner to decide.");
+        ui.weak("A hold never expires on its own. Its operator starts no new run until you settle it in Recovery. The other operators go on.");
+        if ui.button("Open Recovery").clicked() {
+            intents.push(Intent::Navigate(Page::Recovery));
+        }
         for operator in &status.operators {
             ui.horizontal_wrapped(|ui| {
                 ui.monospace(&operator.operator);

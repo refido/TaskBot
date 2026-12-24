@@ -2,8 +2,8 @@ use super::{Clock, Controller};
 use crate::{
     model::{Page, Problem},
     recovery::{
-        Action, Correction, CorrectionAction, Flow, POLL_INTERVAL, Query, REVEAL_DURATION, Reply,
-        Step,
+        Action, Correction, CorrectionAction, EVENT_GONE, Flow, POLL_INTERVAL, Query,
+        REVEAL_DURATION, Reply, Step,
     },
 };
 
@@ -85,6 +85,10 @@ impl Controller {
                 state.selection = Some(id);
                 state.detail = None;
                 state.detail_problem = None;
+                // It names the event decided before, not the one opened now.
+                if state.notice == Some(EVENT_GONE) {
+                    state.notice = None;
+                }
             }
             Action::Back | Action::ClearFocus => {
                 if matches!(action, Action::ClearFocus) {
@@ -127,7 +131,7 @@ impl Controller {
 
     pub(super) fn complete_recovery(&mut self, reply: Reply, clock: &Clock) {
         let state = &mut self.model.recovery;
-        state.loading = None;
+        let request = state.loading.take();
         match reply {
             Reply::Job(job) => {
                 let waiting = matches!(job.status.as_str(), "queued" | "running");
@@ -198,6 +202,25 @@ impl Controller {
                     flow.request = None;
                 }
             }
+            Reply::Gone(event) => {
+                if matches!(request, Some(Query::Submit(..))) {
+                    // The API knows no job for this key either, so there is none to follow.
+                    state.pending = None;
+                    state.selection = None;
+                    state.detail = None;
+                    state.notice = Some(EVENT_GONE);
+                } else if let Some(flow) = &mut state.correction
+                    && matches!(flow.step, Step::Loading | Step::Sending)
+                    && flow.event_id == event
+                {
+                    // Nothing of the old review is worth keeping, and nothing is sent again.
+                    *flow = Flow::new(event);
+                    flow.step = Step::Gone;
+                }
+                self.succeeded(clock);
+                self.due = clock.elapsed;
+                return;
+            }
             Reply::Refused(code) => {
                 if let Some(flow) = &mut state.correction
                     && flow.step == Step::Sending
@@ -253,7 +276,10 @@ impl Controller {
         {
             match state.loading.take() {
                 // The request may have arrived. Never make a new key: offer the same one.
-                Some(Query::Correct(_)) => flow.step = Step::Unsure,
+                Some(Query::Correct(_)) => {
+                    flow.step = Step::Unsure;
+                    flow.problem = Some(problem);
+                }
                 Some(Query::Preview(_)) => {
                     flow.step = Step::Review;
                     flow.problem = Some(problem);
@@ -383,6 +409,7 @@ fn correction_action(state: &mut crate::recovery::State, action: CorrectionActio
                 return false;
             }
             flow.step = Step::Sending;
+            flow.problem = None;
             true
         }
         CorrectionAction::Close => {

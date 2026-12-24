@@ -16,7 +16,8 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Iterator
+import uuid
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, date, datetime
@@ -83,7 +84,11 @@ def _run_script(database: str, path: Path) -> None:
 
 class _Server:
     def __init__(
-        self, context: ControllerContext | None, *, log_level: str = "warning"
+        self,
+        context: ControllerContext | None,
+        *,
+        log_level: str = "warning",
+        environ: Mapping[str, str] | None = None,
     ) -> None:
         def no_database() -> Any:
             raise AssertionError("This test must not reach the database.")
@@ -92,7 +97,7 @@ class _Server:
             return context or ControllerContext(database=AppDatabase(no_database))
 
         config = uvicorn.Config(
-            create_app(factory, token=TOKEN),
+            create_app(factory, token=TOKEN, environ=environ),
             host="127.0.0.1",
             port=0,
             log_level=log_level,
@@ -163,6 +168,14 @@ def database_url(tmp_path: Path) -> Iterator[str]:
             yield url
     finally:
         _run_script(database, UNDO)
+        with (
+            closing(_connect(database)) as connection,
+            connection,
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                'DROP TABLE IF EXISTS public."OPERATOR_1", public."OPERATOR_2"'
+            )
 
 
 @contextmanager
@@ -241,6 +254,11 @@ def test_every_data_route_needs_the_token(
                 ("get", "/v1/operators"),
                 ("get", "/v1/operators/operator_01/queue-preview"),
                 ("get", "/v1/operators/operator_01/daily"),
+                ("get", "/v1/operators/operator_01/anomalies"),
+                (
+                    "post",
+                    f"/v1/operators/operator_01/anomalies/{uuid.UUID(int=1)}/return",
+                ),
                 ("post", "/v1/customers/search"),
                 ("get", "/v1/customers/status-counts"),
                 ("get", "/v1/deduplication/preview"),
@@ -270,6 +288,8 @@ def test_every_data_route_needs_the_token(
     [
         "queue-preview?limit=0",
         "queue-preview?limit=101",
+        "anomalies?limit=201",
+        "anomalies?offset=-1",
         "daily?limit=501",
         "daily?offset=-1",
         "daily?day=2026-02-29",
@@ -1114,6 +1134,180 @@ def test_run_all_database_outside_and_single_run_area(
     )
     idle = _queue_all(client, {}, "input-idle")
     assert idle.status == 409 and _error(idle)["code"] == "nothing_to_run"
+
+
+def _open_batch(client: APIRequestContext, operator_id: str, index: int) -> str:
+    response = client.post(
+        f"/v1/operators/{operator_id}/batches",
+        headers={"Idempotency-Key": f"named-batch-{index}"},
+        data={"customer_numbers": number(index)},
+    )
+    assert response.status == 201, response.text()
+    return str(response.json()["batch_id"])
+
+
+@pytest.mark.parametrize("database_mode", [False, True], ids=["input", "database"])
+def test_run_all_queues_the_named_batch_of_each_operator(
+    client: APIRequestContext, database_mode: bool
+) -> None:
+    _add_operators(client, "operator_01", "operator_02", "operator_03")
+    # operator_01 has two open batches, which the unnamed form refuses as ambiguous.
+    other = _open_batch(client, "operator_01", 1)
+    first = _open_batch(client, "operator_01", 2)
+    second = _open_batch(client, "operator_02", 3)
+    _open_batch(client, "operator_03", 4)
+    _set_database_switch(client, database_mode)
+
+    payload = {
+        "batch_ids": {"operator_02": second, "operator_01": first},
+        "max_items": 1,
+    }
+    queued = _queue_all(client, payload, "named-batches")
+    assert queued.status == 202, queued.text()
+    result = queued.json()
+    assert (result["mode"], result["skipped"]) == ("input", [])
+    assert [
+        (
+            run["operator_id"],
+            run["source"],
+            run["batch_id"],
+            run["max_items"],
+            run["status"],
+        )
+        for run in result["runs"]
+    ] == [
+        ("operator_01", "batch", first, 1, "queued"),
+        ("operator_02", "batch", second, 1, "queued"),
+    ]
+
+    replay = _queue_all(client, payload, "named-batches")
+    assert replay.status == 200 and replay.json() == result
+    swapped = _queue_all(
+        client,
+        {**payload, "batch_ids": {"operator_01": other, "operator_02": second}},
+        "named-batches",
+    )
+    assert swapped.status == 409
+    assert _error(swapped)["code"] == "idempotency_key_reused"
+
+    # Cancelling one run leaves the other operator's run queued.
+    one, two = result["runs"]
+    assert client.post(f"/v1/runs/{one['run_id']}/cancel").status == 200
+    assert client.get(f"/v1/runs/{two['run_id']}").json()["status"] == "queued"
+    assert len(client.get("/v1/runs").json()) == 2
+
+
+def test_run_all_named_batches_queue_nothing_when_one_cannot_run(
+    client: APIRequestContext,
+) -> None:
+    operator_ids = ("operator_01", "operator_02", "operator_03")
+    _add_operators(client, *operator_ids)
+    first = _open_batch(client, "operator_01", 1)
+    second = _open_batch(client, "operator_02", 2)
+    spare = _open_batch(client, "operator_02", 3)
+    inactive = _open_batch(client, "operator_03", 4)
+    assert (
+        client.patch("/v1/operators/operator_03", data={"active": False}).status == 200
+    )
+    busy = client.post(
+        "/v1/operators/operator_02/runs",
+        headers={"Idempotency-Key": "named-busy"},
+        data={"source": "batch", "batch_id": spare},
+    )
+    assert busy.status == 202, busy.text()
+    before = client.get("/v1/runs").json()
+
+    def refused(batch_ids: dict[str, str], operator_id: str, code: str) -> None:
+        answer = _queue_all(client, {"batch_ids": batch_ids}, "named-refused")
+        assert answer.status == 409, answer.text()
+        error = _error(answer)
+        assert (error["code"], error["items"]) == (
+            code,
+            [{"field": operator_id, "position": None, "reason": code}],
+        )
+        assert client.get("/v1/runs").json() == before
+
+    refused(
+        {"operator_01": first, "operator_02": second}, "operator_02", "operator_busy"
+    )
+    refused(
+        {"operator_01": first, "operator_03": inactive},
+        "operator_03",
+        "operator_inactive",
+    )
+    refused(
+        {"operator_01": first, "operator_09": second},
+        "operator_09",
+        "operator_not_found",
+    )
+    assert client.post(f"/v1/runs/{busy.json()['run_id']}/cancel").status == 200
+    before = client.get("/v1/runs").json()
+    # Another operator's batch, and one batch for both operators.
+    refused(
+        {"operator_01": second, "operator_02": spare}, "operator_01", "batch_not_found"
+    )
+    refused(
+        {"operator_01": first, "operator_02": first}, "operator_02", "batch_not_found"
+    )
+    refused(
+        {"operator_01": first, "operator_02": str(uuid.uuid4())},
+        "operator_02",
+        "batch_not_found",
+    )
+
+    named = {"operator_01": first}
+    for extra, field in (
+        ({"operator_ids": ["operator_01", "operator_02"]}, "operator_ids"),
+        ({"customer_numbers": {"operator_02": number(9)}}, "customer_numbers"),
+        ({"area": "inside"}, "area"),
+        ({"first_processing_day": False}, "first_processing_day"),
+    ):
+        mixed = _queue_all(client, {"batch_ids": named, **extra}, "named-refused")
+        assert mixed.status == 409, mixed.text()
+        assert _error(mixed)["code"] == "field_not_allowed_in_mode"
+        assert _error(mixed)["items"] == [
+            {"field": field, "position": None, "reason": "batch"}
+        ]
+    invalid = _queue_all(
+        client, {"batch_ids": {"operator_01": number(9)}}, "named-refused"
+    )
+    assert invalid.status == 422 and "operator_01" not in invalid.text()
+    assert client.get("/v1/runs").json() == before
+    # The refusals reserved neither the key nor the batches.
+    accepted = _queue_all(
+        client,
+        # An empty map of the other fields counts as omitted, also beside named batches.
+        {
+            "batch_ids": {"operator_01": first, "operator_02": second},
+            "customer_numbers": {},
+            "outside_sales": {},
+        },
+        "named-refused",
+    )
+    assert accepted.status == 202, accepted.text()
+
+
+@pytest.mark.parametrize("database_mode", [False, True], ids=["input", "database"])
+@pytest.mark.parametrize("batch_ids", [None, {}], ids=["null", "empty"])
+def test_run_all_refuses_named_batches_that_name_none(
+    client: APIRequestContext, database_mode: bool, batch_ids: dict[str, str] | None
+) -> None:
+    operator_ids = ("operator_01", "operator_02")
+    _add_operators(client, *operator_ids)
+    for index, operator_id in enumerate(operator_ids, 1):
+        _open_batch(client, operator_id, index)
+    _set_database_switch(client, database_mode)
+
+    refused = _queue_all(client, {"batch_ids": batch_ids}, "names-none")
+    assert refused.status == 422, refused.text()
+    assert _error(refused)["items"][0]["field"] == "batch_ids"
+    assert client.get("/v1/runs").json() == []
+
+    # Both operators were eligible, so a fallback would have queued them. Omitting the
+    # field still does, and the refusal did not take the key.
+    omitted = _queue_all(client, {}, "names-none")
+    assert omitted.status == 202, omitted.text()
+    assert [run["operator_id"] for run in omitted.json()["runs"]] == list(operator_ids)
 
 
 @pytest.mark.parametrize("database_mode", [False, True], ids=["input", "database"])

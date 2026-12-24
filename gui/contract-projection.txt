@@ -21,6 +21,14 @@ DELETE /v1/operators/{operator_id} response 404 {"application/json":{"$ref":"#/c
 DELETE /v1/operators/{operator_id} response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 DELETE /v1/operators/{operator_id} response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 DELETE /v1/operators/{operator_id} security [{"BearerToken":[]}]
+DELETE /v1/session-exports/{export_name} parameter path export_name required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}\\.[0-9]{8}-[0-9]{6}$","type":"string"}
+DELETE /v1/session-exports/{export_name} response 204 {}
+DELETE /v1/session-exports/{export_name} response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+DELETE /v1/session-exports/{export_name} response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+DELETE /v1/session-exports/{export_name} response 409 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+DELETE /v1/session-exports/{export_name} response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+DELETE /v1/session-exports/{export_name} response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+DELETE /v1/session-exports/{export_name} security [{"BearerToken":[]}]
 GET /v1/batches parameter query limit required=false {"default":100,"maximum":1000,"minimum":1,"type":"integer"}
 GET /v1/batches parameter query offset required=false {"default":0,"minimum":0,"type":"integer"}
 GET /v1/batches parameter query operator_id required=false {"anyOf":[{"type":"null"},{"type":"string"}]}
@@ -77,6 +85,13 @@ GET /v1/diagnostics/logging security [{"BearerToken":[]}]
 GET /v1/health response 200 {"application/json":{"$ref":"#/components/schemas/Health"}}
 GET /v1/health response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/health security []
+GET /v1/maintenance/jobs/{job_id} parameter path job_id required=true {"format":"uuid","type":"string"}
+GET /v1/maintenance/jobs/{job_id} response 200 {"application/json":{"$ref":"#/components/schemas/MaintenanceJobOut"}}
+GET /v1/maintenance/jobs/{job_id} response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/maintenance/jobs/{job_id} response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/maintenance/jobs/{job_id} response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/maintenance/jobs/{job_id} response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/maintenance/jobs/{job_id} security [{"BearerToken":[]}]
 GET /v1/operators response 200 {"application/json":{"items":{"$ref":"#/components/schemas/OperatorOut"},"type":"array"}}
 GET /v1/operators response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/operators response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
@@ -89,6 +104,15 @@ GET /v1/operators/{operator_id} response 404 {"application/json":{"$ref":"#/comp
 GET /v1/operators/{operator_id} response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/operators/{operator_id} response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/operators/{operator_id} security [{"BearerToken":[]}]
+GET /v1/operators/{operator_id}/anomalies parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
+GET /v1/operators/{operator_id}/anomalies parameter query limit required=false {"default":100,"maximum":200,"minimum":1,"type":"integer"}
+GET /v1/operators/{operator_id}/anomalies parameter query offset required=false {"default":0,"maximum":100000,"minimum":0,"type":"integer"}
+GET /v1/operators/{operator_id}/anomalies response 200 {"application/json":{"$ref":"#/components/schemas/AnomalyListOut"}}
+GET /v1/operators/{operator_id}/anomalies response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/operators/{operator_id}/anomalies response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/operators/{operator_id}/anomalies response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/operators/{operator_id}/anomalies response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/operators/{operator_id}/anomalies security [{"BearerToken":[]}]
 GET /v1/operators/{operator_id}/daily parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
 GET /v1/operators/{operator_id}/daily parameter query day required=false {"anyOf":[{"format":"date","type":"string"},{"type":"null"}]}
 GET /v1/operators/{operator_id}/daily parameter query limit required=false {"default":100,"maximum":500,"minimum":1,"type":"integer"}
@@ -186,6 +210,13 @@ GET /v1/recovery/jobs/{job_id} response 401 {"application/json":{"$ref":"#/compo
 GET /v1/recovery/jobs/{job_id} response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/recovery/jobs/{job_id} response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/recovery/jobs/{job_id} security [{"BearerToken":[]}]
+GET /v1/rekap-captures/jobs/{job_id} parameter path job_id required=true {"format":"uuid","type":"string"}
+GET /v1/rekap-captures/jobs/{job_id} response 200 {"application/json":{"$ref":"#/components/schemas/RekapCaptureJobOut"}}
+GET /v1/rekap-captures/jobs/{job_id} response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/rekap-captures/jobs/{job_id} response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/rekap-captures/jobs/{job_id} response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/rekap-captures/jobs/{job_id} response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/rekap-captures/jobs/{job_id} security [{"BearerToken":[]}]
 GET /v1/rekap-holds parameter query limit required=false {"default":200,"maximum":1000,"minimum":1,"type":"integer"}
 GET /v1/rekap-holds response 200 {"application/json":{"$ref":"#/components/schemas/RekapHoldsOut"}}
 GET /v1/rekap-holds response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
@@ -257,6 +288,18 @@ GET /v1/runs/{run_id}/totals response 409 {"application/json":{"$ref":"#/compone
 GET /v1/runs/{run_id}/totals response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/runs/{run_id}/totals response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/runs/{run_id}/totals security [{"BearerToken":[]}]
+GET /v1/session-exports response 200 {"application/json":{"$ref":"#/components/schemas/SessionExportsOut"}}
+GET /v1/session-exports response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/session-exports response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/session-exports response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/session-exports security [{"BearerToken":[]}]
+GET /v1/session-exports/jobs/{job_id} parameter path job_id required=true {"format":"uuid","type":"string"}
+GET /v1/session-exports/jobs/{job_id} response 200 {"application/json":{"$ref":"#/components/schemas/SessionExportJobOut"}}
+GET /v1/session-exports/jobs/{job_id} response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/session-exports/jobs/{job_id} response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/session-exports/jobs/{job_id} response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/session-exports/jobs/{job_id} response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+GET /v1/session-exports/jobs/{job_id} security [{"BearerToken":[]}]
 GET /v1/settings response 200 {"application/json":{"$ref":"#/components/schemas/SettingsOut"}}
 GET /v1/settings response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 GET /v1/settings response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
@@ -316,6 +359,15 @@ POST /v1/customers/search response 404 {"application/json":{"$ref":"#/components
 POST /v1/customers/search response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/customers/search response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/customers/search security [{"BearerToken":[]}]
+POST /v1/database/init parameter header Idempotency-Key required=true {"maxLength":128,"minLength":8,"type":"string"}
+POST /v1/database/init request application/json required=true {"$ref":"#/components/schemas/MaintenanceConfirmIn"}
+POST /v1/database/init response 200 {"application/json":{"$ref":"#/components/schemas/MaintenanceJobOut"}}
+POST /v1/database/init response 202 {"application/json":{"$ref":"#/components/schemas/MaintenanceJobOut"}}
+POST /v1/database/init response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/database/init response 409 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/database/init response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/database/init response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/database/init security [{"BearerToken":[]}]
 POST /v1/db2-preview/day-comparisons/{comparison_id}/close parameter path comparison_id required=true {"format":"uuid","type":"string"}
 POST /v1/db2-preview/day-comparisons/{comparison_id}/close request application/json required=false {"anyOf":[{"$ref":"#/components/schemas/Db2DayComparisonCloseIn"},{"type":"null"}]}
 POST /v1/db2-preview/day-comparisons/{comparison_id}/close response 200 header Cache-Control {"type":"string"}
@@ -354,6 +406,14 @@ POST /v1/deduplication/plans/{plan_id}/confirm response 409 {"application/json":
 POST /v1/deduplication/plans/{plan_id}/confirm response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/deduplication/plans/{plan_id}/confirm response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/deduplication/plans/{plan_id}/confirm security [{"BearerToken":[]}]
+POST /v1/maintenance/jobs/{job_id}/cancel parameter path job_id required=true {"format":"uuid","type":"string"}
+POST /v1/maintenance/jobs/{job_id}/cancel response 200 {"application/json":{"$ref":"#/components/schemas/MaintenanceJobOut"}}
+POST /v1/maintenance/jobs/{job_id}/cancel response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/maintenance/jobs/{job_id}/cancel response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/maintenance/jobs/{job_id}/cancel response 409 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/maintenance/jobs/{job_id}/cancel response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/maintenance/jobs/{job_id}/cancel response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/maintenance/jobs/{job_id}/cancel security [{"BearerToken":[]}]
 POST /v1/operators request application/json required=true {"$ref":"#/components/schemas/OperatorCreate"}
 POST /v1/operators response 201 {"application/json":{"$ref":"#/components/schemas/OperatorOut"}}
 POST /v1/operators response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
@@ -361,6 +421,18 @@ POST /v1/operators response 409 {"application/json":{"$ref":"#/components/schema
 POST /v1/operators response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/operators response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/operators security [{"BearerToken":[]}]
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return parameter header If-Match required=false {"anyOf":[{"pattern":"^\"?[0-9a-f]{64}\"?$","type":"string"},{"type":"null"}]}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return parameter path review_id required=true {"format":"uuid","type":"string"}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return request application/json required=true {"$ref":"#/components/schemas/AnomalyReturnIn"}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return response 200 {"application/json":{"$ref":"#/components/schemas/AnomalyReturnOut"}}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return response 412 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return response 428 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/anomalies/{review_id}/return security [{"BearerToken":[]}]
 POST /v1/operators/{operator_id}/batches parameter header Idempotency-Key required=true {"maxLength":128,"minLength":8,"type":"string"}
 POST /v1/operators/{operator_id}/batches parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
 POST /v1/operators/{operator_id}/batches request application/json required=true {"$ref":"#/components/schemas/BatchCreate"}
@@ -391,6 +463,21 @@ POST /v1/operators/{operator_id}/db2-preview/manual-comparison response 404 {"ap
 POST /v1/operators/{operator_id}/db2-preview/manual-comparison response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/operators/{operator_id}/db2-preview/manual-comparison response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/operators/{operator_id}/db2-preview/manual-comparison security [{"BearerToken":[]}]
+POST /v1/operators/{operator_id}/rekap-captures parameter header Idempotency-Key required=true {"maxLength":128,"minLength":8,"type":"string"}
+POST /v1/operators/{operator_id}/rekap-captures parameter header x-taskbot-client required=false {"anyOf":[{"type":"null"},{"type":"string"}]}
+POST /v1/operators/{operator_id}/rekap-captures parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
+POST /v1/operators/{operator_id}/rekap-captures request application/json required=true {"$ref":"#/components/schemas/RekapCaptureIn"}
+POST /v1/operators/{operator_id}/rekap-captures response 200 {"application/json":{"$ref":"#/components/schemas/RekapCaptureJobOut"}}
+POST /v1/operators/{operator_id}/rekap-captures response 202 {"application/json":{"$ref":"#/components/schemas/RekapCaptureJobOut"}}
+POST /v1/operators/{operator_id}/rekap-captures response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/rekap-captures response 403 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/rekap-captures response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/rekap-captures response 409 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/rekap-captures response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/rekap-captures response 429 header Retry-After {"minimum":1,"type":"integer"}
+POST /v1/operators/{operator_id}/rekap-captures response 429 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/rekap-captures response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/rekap-captures security [{"BearerToken":[]}]
 POST /v1/operators/{operator_id}/runs parameter header Idempotency-Key required=true {"maxLength":128,"minLength":8,"type":"string"}
 POST /v1/operators/{operator_id}/runs parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
 POST /v1/operators/{operator_id}/runs request application/json required=true {"$ref":"#/components/schemas/RunCreate"}
@@ -402,6 +489,38 @@ POST /v1/operators/{operator_id}/runs response 409 {"application/json":{"$ref":"
 POST /v1/operators/{operator_id}/runs response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/operators/{operator_id}/runs response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/operators/{operator_id}/runs security [{"BearerToken":[]}]
+POST /v1/operators/{operator_id}/session-exports parameter header Idempotency-Key required=true {"maxLength":128,"minLength":8,"type":"string"}
+POST /v1/operators/{operator_id}/session-exports parameter header x-taskbot-client required=false {"anyOf":[{"type":"null"},{"type":"string"}]}
+POST /v1/operators/{operator_id}/session-exports parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
+POST /v1/operators/{operator_id}/session-exports request application/json required=true {"$ref":"#/components/schemas/OwnerConfirmationIn"}
+POST /v1/operators/{operator_id}/session-exports response 200 {"application/json":{"$ref":"#/components/schemas/SessionExportJobOut"}}
+POST /v1/operators/{operator_id}/session-exports response 202 {"application/json":{"$ref":"#/components/schemas/SessionExportJobOut"}}
+POST /v1/operators/{operator_id}/session-exports response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/session-exports response 403 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/session-exports response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/session-exports response 409 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/session-exports response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/session-exports response 429 header Retry-After {"minimum":1,"type":"integer"}
+POST /v1/operators/{operator_id}/session-exports response 429 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/session-exports response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/operators/{operator_id}/session-exports security [{"BearerToken":[]}]
+POST /v1/owner-actions/challenges request application/json required=true {"$ref":"#/components/schemas/OwnerChallengeIn"}
+POST /v1/owner-actions/challenges response 201 {"application/json":{"$ref":"#/components/schemas/OwnerChallengeOut"}}
+POST /v1/owner-actions/challenges response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges response 429 header Retry-After {"minimum":1.0,"type":"integer"}
+POST /v1/owner-actions/challenges response 429 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges security [{"BearerToken":[]}]
+POST /v1/owner-actions/challenges/{challenge_id}/close parameter header Idempotency-Key required=true {"maxLength":128,"minLength":8,"type":"string"}
+POST /v1/owner-actions/challenges/{challenge_id}/close parameter path challenge_id required=true {"format":"uuid","type":"string"}
+POST /v1/owner-actions/challenges/{challenge_id}/close request application/json required=true {"$ref":"#/components/schemas/OwnerCloseIn"}
+POST /v1/owner-actions/challenges/{challenge_id}/close response 200 {"application/json":{"$ref":"#/components/schemas/OwnerCloseOut"}}
+POST /v1/owner-actions/challenges/{challenge_id}/close response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges/{challenge_id}/close response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges/{challenge_id}/close response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/owner-actions/challenges/{challenge_id}/close security [{"BearerToken":[]}]
 POST /v1/recovery/corrections/jobs/{job_id}/cancel parameter path job_id required=true {"format":"uuid","type":"string"}
 POST /v1/recovery/corrections/jobs/{job_id}/cancel response 200 {"application/json":{"$ref":"#/components/schemas/CorrectionJob"}}
 POST /v1/recovery/corrections/jobs/{job_id}/cancel response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
@@ -467,6 +586,17 @@ POST /v1/runs/{run_id}/cancel response 409 {"application/json":{"$ref":"#/compon
 POST /v1/runs/{run_id}/cancel response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/runs/{run_id}/cancel response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 POST /v1/runs/{run_id}/cancel security [{"BearerToken":[]}]
+POST /v1/runs/{run_id}/sync-report parameter header Idempotency-Key required=true {"maxLength":128,"minLength":8,"type":"string"}
+POST /v1/runs/{run_id}/sync-report parameter path run_id required=true {"format":"uuid","type":"string"}
+POST /v1/runs/{run_id}/sync-report request application/json required=true {"$ref":"#/components/schemas/MaintenanceConfirmIn"}
+POST /v1/runs/{run_id}/sync-report response 200 {"application/json":{"$ref":"#/components/schemas/MaintenanceJobOut"}}
+POST /v1/runs/{run_id}/sync-report response 202 {"application/json":{"$ref":"#/components/schemas/MaintenanceJobOut"}}
+POST /v1/runs/{run_id}/sync-report response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/runs/{run_id}/sync-report response 404 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/runs/{run_id}/sync-report response 409 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/runs/{run_id}/sync-report response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/runs/{run_id}/sync-report response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+POST /v1/runs/{run_id}/sync-report security [{"BearerToken":[]}]
 PUT /v1/operators/{operator_id}/credentials parameter path operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
 PUT /v1/operators/{operator_id}/credentials request application/json required=true {"$ref":"#/components/schemas/CredentialsIn"}
 PUT /v1/operators/{operator_id}/credentials response 204 {}
@@ -480,6 +610,35 @@ phase 3 supplemental wire contract GET /v1/settings 200: quoted ETag
 phase 3 supplemental wire contract PATCH /v1/settings 200: quoted ETag
 phase 3 supplemental wire contract POST /v1/operators/{operator_id}/batches 200 and 201: relative Location matching batch_id
 phase 3 supplemental wire contract POST /v1/operators/{operator_id}/batches 413: body limit error
+schema AnomalyListOut {"type":"object"}
+schema AnomalyListOut.business_day required=true {"format":"date","type":"string"}
+schema AnomalyListOut.first_review_day required=true {"anyOf":[{"format":"date","type":"string"},{"type":"null"}]}
+schema AnomalyListOut.limit required=true {"type":"integer"}
+schema AnomalyListOut.offset required=true {"type":"integer"}
+schema AnomalyListOut.recording required=true {"enum":["active","collecting","not_installed","stopped","unreadable"],"type":"string"}
+schema AnomalyListOut.recording_since required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema AnomalyListOut.rows required=true {"items":{"$ref":"#/components/schemas/AnomalyRowOut"},"type":"array"}
+schema AnomalyListOut.total required=true {"type":"integer"}
+schema AnomalyReturnIn {"additionalProperties":false,"type":"object"}
+schema AnomalyReturnIn.decision required=true {"const":"return_to_queue","type":"string"}
+schema AnomalyReturnIn.source required=false {"default":"api","enum":["api","cli","gui"],"type":"string"}
+schema AnomalyReturnOut {"type":"object"}
+schema AnomalyReturnOut.counts_again_from required=true {"format":"date","type":"string"}
+schema AnomalyReturnOut.returned_at required=true {"format":"date-time","type":"string"}
+schema AnomalyReturnOut.review_id required=true {"format":"uuid","type":"string"}
+schema AnomalyRowOut {"type":"object"}
+schema AnomalyRowOut.fingerprint required=true {"type":"string"}
+schema AnomalyRowOut.first_month required=true {"format":"date","type":"string"}
+schema AnomalyRowOut.last_month required=true {"format":"date","type":"string"}
+schema AnomalyRowOut.last_transaction_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema AnomalyRowOut.month_count required=true {"type":"integer"}
+schema AnomalyRowOut.name required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema AnomalyRowOut.nik required=true {"type":"string"}
+schema AnomalyRowOut.quota required=true {"anyOf":[{"type":"integer"},{"type":"null"}]}
+schema AnomalyRowOut.review_id required=true {"format":"uuid","type":"string"}
+schema AnomalyRowOut.status_code required=true {"anyOf":[{"type":"integer"},{"type":"null"}]}
+schema AnomalyRowOut.status_description required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema AnomalyRowOut.updated_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
 schema Area {"enum":["inside","outside"],"type":"string"}
 schema AttemptWindow {"type":"object"}
 schema AttemptWindow.finished_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
@@ -512,6 +671,7 @@ schema BatchOut.status required=true {"enum":["expired","finished","open"],"type
 schema BatchOut.submitted_at required=true {"format":"date-time","type":"string"}
 schema BatchOut.total_count required=true {"type":"integer"}
 schema CandidateState {"enum":["audit_hold","confirmed","needs_receipt_check","pending_delivery"],"type":"string"}
+schema ClickFailure {"enum":["click_error","click_error_after_route_change","forbidden_name","not_allowed","not_visible"],"type":"string"}
 schema CorrectionActionState {"type":"object"}
 schema CorrectionActionState.allowed required=true {"type":"boolean"}
 schema CorrectionActionState.not_before required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
@@ -789,6 +949,7 @@ schema EventSummary.attempt_finished_at required=true {"anyOf":[{"format":"date-
 schema EventSummary.attempt_started_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
 schema EventSummary.customer_type required=true {"$ref":"#/components/schemas/Evidence_str_"}
 schema EventSummary.event_id required=true {"format":"uuid","type":"string"}
+schema EventSummary.hold_reason required=false {"anyOf":[{"type":"null"},{"type":"string"}]}
 schema EventSummary.last_four_digits required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
 schema EventSummary.name required=true {"$ref":"#/components/schemas/Evidence_str_"}
 schema EventSummary.run_reference required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
@@ -856,6 +1017,24 @@ schema LoggingLevels.api_server required=true {"$ref":"#/components/schemas/Leve
 schema LoggingLevels.launcher_output required=true {"$ref":"#/components/schemas/LevelView"}
 schema LoggingLevels.run_logs required=true {"$ref":"#/components/schemas/RunLogLevels"}
 schema LoggingLevels.source required=true {"const":"api_process_configuration","type":"string"}
+schema MaintenanceConfirmIn {"additionalProperties":false,"type":"object"}
+schema MaintenanceConfirmIn.owner_confirmed required=true {"const":true,"type":"boolean"}
+schema MaintenanceJobOut {"type":"object"}
+schema MaintenanceJobOut.expires_at required=true {"format":"date-time","type":"string"}
+schema MaintenanceJobOut.finished_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema MaintenanceJobOut.job_id required=true {"format":"uuid","type":"string"}
+schema MaintenanceJobOut.kind required=true {"enum":["database_init","report_sync"],"type":"string"}
+schema MaintenanceJobOut.operator_id required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema MaintenanceJobOut.operator_table required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema MaintenanceJobOut.queued_at required=true {"format":"date-time","type":"string"}
+schema MaintenanceJobOut.report required=true {"anyOf":[{"$ref":"#/components/schemas/SyncCountsOut"},{"type":"null"}]}
+schema MaintenanceJobOut.report_run_id required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema MaintenanceJobOut.result_code required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema MaintenanceJobOut.run_id required=true {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}]}
+schema MaintenanceJobOut.started_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema MaintenanceJobOut.status required=true {"enum":["cancelled","expired","failed","interrupted","queued","refused","running","succeeded"],"type":"string"}
+schema MaintenanceJobOut.tables required=true {"anyOf":[{"$ref":"#/components/schemas/TableCountsOut"},{"type":"null"}]}
+schema MaintenanceJobOut.waits required=true {"type":"integer"}
 schema NoSale {"additionalProperties":false,"type":"object"}
 schema NoSale.decision required=true {"const":"no_sale","type":"string"}
 schema NoSale.expected_state required=true {"const":"needs_receipt_check","type":"string"}
@@ -902,6 +1081,22 @@ schema OutsideSalesIn.closed required=true {"type":"boolean"}
 schema OutsideSalesIn.inside required=true {"minimum":0.0,"type":"integer"}
 schema OutsideSalesIn.outside required=true {"minimum":0.0,"type":"integer"}
 schema OutsideState {"enum":["closed","open"],"type":"string"}
+schema OwnerChallengeIn {"additionalProperties":false,"type":"object"}
+schema OwnerChallengeIn.action required=true {"enum":["rekap_capture","session_export"],"type":"string"}
+schema OwnerChallengeIn.day required=false {"$ref":"#/components/schemas/WibDay"}
+schema OwnerChallengeIn.operator_id required=true {"pattern":"^[A-Za-z][A-Za-z0-9_-]{0,63}$","type":"string"}
+schema OwnerChallengeOut {"type":"object"}
+schema OwnerChallengeOut.challenge_id required=true {"format":"uuid","type":"string"}
+schema OwnerChallengeOut.confirmation_text required=true {"type":"string"}
+schema OwnerChallengeOut.expires_at required=true {"format":"date-time","type":"string"}
+schema OwnerCloseIn {"additionalProperties":false,"type":"object"}
+schema OwnerCloseIn.action required=true {"enum":["rekap_capture","session_export"],"type":"string"}
+schema OwnerCloseOut {"type":"object"}
+schema OwnerCloseOut.job_id required=true {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}]}
+schema OwnerConfirmationIn {"additionalProperties":false,"type":"object"}
+schema OwnerConfirmationIn.challenge_id required=true {"format":"uuid","type":"string"}
+schema OwnerConfirmationIn.confirmation_text required=true {"maxLength":200,"type":"string"}
+schema OwnerConfirmationIn.owner_passphrase required=true {"format":"password","maxLength":1024,"type":"string","writeOnly":true}
 schema QueuePreviewOut {"type":"object"}
 schema QueuePreviewOut.business_day required=true {"format":"date","type":"string"}
 schema QueuePreviewOut.eligible_count required=true {"type":"integer"}
@@ -955,6 +1150,35 @@ schema RecoveryInventory.has_outstanding required=true {"anyOf":[{"type":"boolea
 schema RecoveryInventory.interrupted_runs required=true {"items":{"$ref":"#/components/schemas/InterruptedRun"},"type":"array"}
 schema RecoveryInventory.operators required=true {"items":{"$ref":"#/components/schemas/OperatorRecovery"},"type":"array"}
 schema RecoveryInventory.other_journal_count required=true {"anyOf":[{"type":"integer"},{"type":"null"}]}
+schema RekapCaptureCountsOut {"type":"object"}
+schema RekapCaptureCountsOut.blocked_non_get required=true {"type":"integer"}
+schema RekapCaptureCountsOut.click_failure_detail required=true {"anyOf":[{"$ref":"#/components/schemas/ClickFailure"},{"type":"null"}]}
+schema RekapCaptureCountsOut.incomplete required=true {"type":"boolean"}
+schema RekapCaptureCountsOut.pages required=true {"type":"integer"}
+schema RekapCaptureCountsOut.requests required=true {"type":"integer"}
+schema RekapCaptureCountsOut.search_rows required=true {"anyOf":[{"type":"integer"},{"type":"null"}]}
+schema RekapCaptureCountsOut.stopped_reason required=true {"$ref":"#/components/schemas/StoppedReason"}
+schema RekapCaptureIn {"additionalProperties":false,"type":"object"}
+schema RekapCaptureIn.challenge_id required=true {"format":"uuid","type":"string"}
+schema RekapCaptureIn.confirmation_text required=true {"maxLength":200,"type":"string"}
+schema RekapCaptureIn.day required=false {"$ref":"#/components/schemas/WibDay"}
+schema RekapCaptureIn.owner_passphrase required=true {"format":"password","maxLength":1024,"type":"string","writeOnly":true}
+schema RekapCaptureIn.search required=false {"anyOf":[{"$ref":"#/components/schemas/SearchedNumber"},{"type":"null"}]}
+schema RekapCaptureJobOut {"type":"object"}
+schema RekapCaptureJobOut.capture_name required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema RekapCaptureJobOut.counts required=true {"anyOf":[{"$ref":"#/components/schemas/RekapCaptureCountsOut"},{"type":"null"}]}
+schema RekapCaptureJobOut.day required=true {"format":"date","type":"string"}
+schema RekapCaptureJobOut.expires_at required=true {"format":"date-time","type":"string"}
+schema RekapCaptureJobOut.finished_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema RekapCaptureJobOut.job_id required=true {"format":"uuid","type":"string"}
+schema RekapCaptureJobOut.leak_hits required=true {"anyOf":[{"additionalProperties":{"type":"integer"},"type":"object"},{"type":"null"}]}
+schema RekapCaptureJobOut.operator_id required=true {"type":"string"}
+schema RekapCaptureJobOut.queued_at required=true {"format":"date-time","type":"string"}
+schema RekapCaptureJobOut.result_code required=true {"anyOf":[{"$ref":"#/components/schemas/RekapCaptureResult"},{"type":"null"}]}
+schema RekapCaptureJobOut.search required=true {"type":"boolean"}
+schema RekapCaptureJobOut.started_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema RekapCaptureJobOut.state required=true {"enum":["expired","failed","interrupted","queued","refused","running","succeeded"],"type":"string"}
+schema RekapCaptureResult {"enum":["browser_missing","capability_disabled","capture_failed","completed","credentials_unreadable","database_connection_lost","database_error","database_timeout","expired","files_unavailable","incomplete","internal_error","interrupted","journal_needs_check","leak_refused","login_not_ended","operator_busy","operator_changed","operator_without_credentials","previous_login_not_ended","search_lost","target_refused","took_too_long","worker_stopped","writer_permissions"],"type":"string"}
 schema RekapFenceOut {"type":"object"}
 schema RekapFenceOut.fence_failed required=true {"anyOf":[{"type":"boolean"},{"type":"null"}]}
 schema RekapFenceOut.sale_step_held required=true {"anyOf":[{"type":"integer"},{"type":"null"}]}
@@ -970,12 +1194,24 @@ schema RekapHoldsOut {"type":"object"}
 schema RekapHoldsOut.checked_at required=true {"format":"date-time","type":"string"}
 schema RekapHoldsOut.enabled required=true {"type":"boolean"}
 schema RekapHoldsOut.operators required=true {"items":{"$ref":"#/components/schemas/RekapOperatorHoldsOut"},"type":"array"}
+schema RekapLimitsOut {"type":"object"}
+schema RekapLimitsOut.interval_ms required=true {"type":"integer"}
+schema RekapLimitsOut.requests required=true {"type":"integer"}
+schema RekapLimitsOut.reread_seconds required=true {"type":"integer"}
+schema RekapLimitsOut.rereads required=true {"type":"integer"}
+schema RekapLimitsOut.seconds required=true {"type":"integer"}
+schema RekapLimitsOut.skew required=true {"type":"integer"}
+schema RekapLimitsOut.window_seconds required=true {"type":"integer"}
 schema RekapOperatorHoldsOut {"type":"object"}
 schema RekapOperatorHoldsOut.holds required=true {"items":{"$ref":"#/components/schemas/RekapHoldOut"},"type":"array"}
 schema RekapOperatorHoldsOut.oldest_age_seconds required=true {"anyOf":[{"type":"integer"},{"type":"null"}]}
 schema RekapOperatorHoldsOut.open_count required=true {"type":"integer"}
 schema RekapOperatorHoldsOut.operator_id required=true {"type":"string"}
 schema RekapOperatorHoldsOut.overdue_count required=true {"type":"integer"}
+schema RekapPolicyOut {"type":"object"}
+schema RekapPolicyOut.limits required=true {"anyOf":[{"$ref":"#/components/schemas/RekapLimitsOut"},{"type":"null"}]}
+schema RekapPolicyOut.limits_used required=true {"anyOf":[{"type":"boolean"},{"type":"null"}]}
+schema RekapPolicyOut.status required=true {"enum":["invalid_limits","not_started","off","on"],"type":"string"}
 schema RekapSettlementOut {"type":"object"}
 schema RekapSettlementOut.audit_holds required=true {"type":"integer"}
 schema RekapSettlementOut.effective_counts required=true {"additionalProperties":{"type":"integer"},"type":"object"}
@@ -996,6 +1232,7 @@ schema ReportEvidence.status required=true {"type":"string"}
 schema ReportRowState {"enum":["already_corrected","ambiguous","found","missing","not_unconfirmed"],"type":"string"}
 schema RunAllCreate {"additionalProperties":false,"type":"object"}
 schema RunAllCreate.area required=false {"default":"inside","enum":["inside","outside"],"type":"string"}
+schema RunAllCreate.batch_ids required=false {"minProperties":1,"patternProperties":{"^[A-Za-z][A-Za-z0-9_-]{0,63}$":{"format":"uuid","type":"string"}},"propertyNames":{},"type":"object"}
 schema RunAllCreate.customer_numbers required=false {"patternProperties":{"^[A-Za-z][A-Za-z0-9_-]{0,63}$":{"maxLength":900000,"type":"string"}},"propertyNames":{},"type":"object"}
 schema RunAllCreate.first_processing_day required=false {"default":false,"type":"boolean"}
 schema RunAllCreate.max_items required=false {"anyOf":[{"maximum":50000.0,"minimum":1.0,"type":"integer"},{"type":"null"}]}
@@ -1104,6 +1341,7 @@ schema RunSummaryOut.parsing_failures required=true {"additionalProperties":{"an
 schema RunSummaryOut.performance required=true {"additionalProperties":{"anyOf":[{"type":"integer"},{"type":"number"}]},"type":"object"}
 schema RunSummaryOut.progress required=true {"additionalProperties":{"anyOf":[{"type":"integer"},{"type":"number"}]},"type":"object"}
 schema RunSummaryOut.puzzle_metrics required=true {"additionalProperties":{"anyOf":[{"type":"integer"},{"type":"number"}]},"type":"object"}
+schema RunSummaryOut.rekap_policy required=false {"anyOf":[{"$ref":"#/components/schemas/RekapPolicyOut"},{"type":"null"}]}
 schema RunSummaryOut.rekap_settlement required=false {"anyOf":[{"$ref":"#/components/schemas/RekapSettlementOut"},{"type":"null"}]}
 schema RunSummaryOut.rekap_shadow required=false {"anyOf":[{"$ref":"#/components/schemas/RekapShadowOut"},{"type":"null"}]}
 schema RunSummaryOut.retry_by_process required=true {"additionalProperties":{"type":"integer"},"type":"object"}
@@ -1129,6 +1367,34 @@ schema RunTotalsOut.started_at required=true {"anyOf":[{"type":"null"},{"type":"
 schema RunTotalsOut.status required=true {"type":"string"}
 schema SearchArea {"enum":["all","inside","outside"],"type":"string"}
 schema SearchSort {"enum":["max_quota_asc","updated_newest","updated_oldest"],"type":"string"}
+schema SearchedNumber {"format":"password","pattern":"^[0-9]{16}$","type":"string","writeOnly":true}
+schema SessionExportCountsOut {"type":"object"}
+schema SessionExportCountsOut.cookie_count required=true {"type":"integer"}
+schema SessionExportCountsOut.local_storage_items required=true {"type":"integer"}
+schema SessionExportCountsOut.session_storage_items required=true {"type":"integer"}
+schema SessionExportCountsOut.storage_origins required=true {"type":"integer"}
+schema SessionExportCountsOut.xhr_count required=true {"type":"integer"}
+schema SessionExportFile {"enum":["cookies_cdp.json","cookies_enriched.json","cookies_playwright.json","cookies_sqlite.json","network_xhr.json","session_summary.json","storage_state.json","web_storage.json"],"type":"string"}
+schema SessionExportJobOut {"type":"object"}
+schema SessionExportJobOut.expires_at required=true {"format":"date-time","type":"string"}
+schema SessionExportJobOut.export_name required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema SessionExportJobOut.finished_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema SessionExportJobOut.job_id required=true {"format":"uuid","type":"string"}
+schema SessionExportJobOut.operator_id required=true {"type":"string"}
+schema SessionExportJobOut.queued_at required=true {"format":"date-time","type":"string"}
+schema SessionExportJobOut.result_code required=true {"anyOf":[{"$ref":"#/components/schemas/SessionExportResult"},{"type":"null"}]}
+schema SessionExportJobOut.started_at required=true {"anyOf":[{"format":"date-time","type":"string"},{"type":"null"}]}
+schema SessionExportJobOut.state required=true {"enum":["expired","failed","interrupted","queued","refused","running","succeeded"],"type":"string"}
+schema SessionExportOut {"type":"object"}
+schema SessionExportOut.counts required=true {"$ref":"#/components/schemas/SessionExportCountsOut"}
+schema SessionExportOut.created_at required=true {"format":"date-time","type":"string"}
+schema SessionExportOut.expires_at required=true {"format":"date-time","type":"string"}
+schema SessionExportOut.export_name required=true {"type":"string"}
+schema SessionExportOut.files required=true {"items":{"$ref":"#/components/schemas/SessionExportFile"},"type":"array"}
+schema SessionExportOut.operator_id required=true {"type":"string"}
+schema SessionExportResult {"enum":["browser_missing","capability_disabled","credentials_unreadable","database_connection_lost","database_error","database_timeout","expired","export_failed","exported","files_unavailable","internal_error","interrupted","journal_needs_check","login_not_ended","operator_busy","operator_changed","operator_without_credentials","previous_login_not_ended","took_too_long","worker_stopped","writer_permissions"],"type":"string"}
+schema SessionExportsOut {"type":"object"}
+schema SessionExportsOut.exports required=true {"items":{"$ref":"#/components/schemas/SessionExportOut"},"type":"array"}
 schema SettingsChange {"type":"object"}
 schema SettingsChange.changed_at required=true {"format":"date-time","type":"string"}
 schema SettingsChange.changes required=true {"additionalProperties":{"additionalProperties":true,"type":"object"},"type":"object"}
@@ -1176,6 +1442,7 @@ schema StandaloneRunOut.report_run_id required=true {"type":"string"}
 schema StandaloneRunOut.skipped required=true {"anyOf":[{"type":"integer"},{"type":"null"}]}
 schema StandaloneRunOut.started_at required=true {"anyOf":[{"type":"null"},{"type":"string"}]}
 schema StandaloneRunOut.status required=true {"enum":["completed","completed_with_errors","failed","running","unknown","unreadable"],"type":"string"}
+schema StoppedReason {"enum":["browser_error","date_range_not_verified","expected_page_not_reached","invalid_search","none","selector_not_found","unexpected_route","unread_responses"],"type":"string"}
 schema SummaryCustomersOut {"type":"object"}
 schema SummaryCustomersOut.allows_reveal required=true {"type":"boolean"}
 schema SummaryCustomersOut.customers required=true {"items":{"type":"string"},"type":"array"}
@@ -1185,6 +1452,15 @@ schema SummaryCustomersOut.offset required=true {"type":"integer"}
 schema SummaryCustomersOut.run_id required=true {"format":"uuid","type":"string"}
 schema SummaryCustomersOut.settings_version required=true {"type":"integer"}
 schema SummaryCustomersOut.total required=true {"type":"integer"}
+schema SyncCountsOut {"type":"object"}
+schema SyncCountsOut.held required=true {"type":"integer"}
+schema SyncCountsOut.rows required=true {"type":"integer"}
+schema SyncCountsOut.sales_added required=true {"type":"integer"}
+schema SyncCountsOut.unchanged required=true {"type":"integer"}
+schema SyncCountsOut.updated required=true {"type":"integer"}
+schema TableCountsOut {"type":"object"}
+schema TableCountsOut.created required=true {"type":"integer"}
+schema TableCountsOut.existing required=true {"type":"integer"}
 schema VerifiedSale {"additionalProperties":false,"type":"object"}
 schema VerifiedSale.expected_state required=true {"const":"needs_receipt_check","type":"string"}
 schema VerifiedSale.operator_id required=true {"maxLength":128,"minLength":1,"type":"string"}

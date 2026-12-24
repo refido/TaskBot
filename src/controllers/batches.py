@@ -89,7 +89,8 @@ def create_batch_in_transaction(
     held: set[str] = set()
     if settlement_enabled():
         batch_store.require_settlement_schema(cursor)
-        held = batch_store.held_customer_numbers(cursor, candidates)
+        # A blocked status needs an operator row, and `in_database` has every such row.
+        held = batch_store.held_customer_numbers(cursor, candidates, read_status=False)
     classified = [
         _with_database_checks(entry, in_database, queued, held) for entry in entries
     ]

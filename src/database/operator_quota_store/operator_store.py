@@ -19,6 +19,7 @@ from typing import Any
 import psycopg2
 from psycopg2 import sql
 
+from src.database import customer_anomalies
 from src.database.operator_quota_store import _operator_sql
 from src.database.operator_quota_store._operator_sql import (
     normalize_table_name as _normalize_table_name,
@@ -386,6 +387,9 @@ class OperatorDatabaseManager(OperatorTableSetup):
                     ).format(sql.Identifier(target.table_name)),
                     (record.nik, month_start),
                 )
+        customer_anomalies.record_outcome(
+            cursor, target.table_name, record, has_receipt=delivery_id is not None
+        )
         if delivery_id is not None:
             self._record_delivered_outcome(
                 cursor, target.table_name, record, receipt_time

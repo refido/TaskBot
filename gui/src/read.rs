@@ -159,6 +159,13 @@ pub struct Batch {
     pub reasons: Vec<(&'static str, u64)>,
 }
 
+impl Batch {
+    /// Open with something left to run.
+    pub fn runnable(&self) -> bool {
+        self.status == "Open" && self.pending > 0
+    }
+}
+
 pub struct BatchDetail {
     pub batch: Batch,
     pub items: Vec<BatchItem>,

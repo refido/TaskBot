@@ -18,10 +18,10 @@ To check the database queue against the manual list during a normal run, follow 
 
 | Tool | Command | Use it to |
 | --- | --- | --- |
-| Database set-up and manual sync | `uv run --locked python -m scripts.db_management init`, `… sync-report <path-to-items.jsonl>` | Create the operator tables; load an unmasked report into the database by hand |
+| Database set-up and manual sync | `uv run --locked python -m scripts.db_management init`, `… sync-report <path-to-items.jsonl>` | Create the operator tables; load an unmasked report into the database by hand. A sale that the database may already know is held, so it is not counted twice. See [below](#synchronize-a-report-from-the-terminal) |
 | Quota recovery | `uv run --locked python -m src.database.quota_delivery.recover_quota <operator> list` (also `drain`, `confirmed <event_id> <receipt_time>`, `no-sale <event_id>`, `sales <customer_number>`, `void-sale <event_id>`) | Inspect and settle quota events that were left open, after checking the shop receipt; [void a delivered sale the shop never made](#void-a-sale-the-shop-never-made) |
 | Rekap reconcile (off by default) | `uv run --locked python -m scripts.rekap_reconcile --operator <operator> --run <run_id>` (add `--apply` to settle) | Check a stopped run's held sales against Rekap Penjualan. See [below](#reconcile-a-stopped-run-with-rekap) |
-| Session export | `uv run --locked user_sessions.py` | Export the configured operators' browser sessions |
+| Session export | `uv run --locked user_sessions.py` | Export the configured operators' browser sessions. The API and the GUI can do it for one operator, in a private folder that is emptied after 24 hours: [session export](operator-api-guide.md#export-a-shop-session) |
 
 ### Capture Rekap Penjualan for review
 
@@ -42,7 +42,11 @@ displayed range after selecting the day twice in the calendar. It selects the
 month and year through the calendar headers when needed. The calendar must
 show the requested year in its decade view. With the date omitted, the capture
 leaves the displayed range in place. Add `--search` to enter a full customer number at the
-hidden prompt after the capture reopens Rekap Penjualan from the dashboard.
+hidden prompt after the capture reopens Rekap Penjualan from the dashboard. The search
+counts the rows that the shop shows. It does not open the customer that it finds.
+
+The API and the GUI can start the same capture after your passphrase:
+[Capture Rekap Penjualan](operator-api-guide.md#capture-rekap-penjualan).
 
 The tool uses the existing login, opens Laporan Penjualan and Rekap Penjualan,
 and visits both recap tabs. It uses the full accessible name of the report tile
@@ -159,6 +163,10 @@ loopback shop used by the tests needs no value.
 
 With the default reports folder, find the file beside the operator's `items.jsonl` at
 `reports/<yyyy>/<mm>/<dd>/<run_id>/operators/<operator_id>/rekap-shadow.json`.
+Beside it, `rekap-policy.json` keeps whether the check was on for this run and the limits it had.
+The run page in the GUI shows it under **Rekap check settings**
+([meaning of each state](operator-api-guide.md#the-rekap-check-settings-of-a-run)).
+
 Keep the file private. After the pilot, share the verdict counts, reason codes
 and lag values, along with the `pilot_evidence` values listed below. Leave out
 customer data, URLs and receipt IDs.
@@ -248,8 +256,13 @@ settlement at the end (DEC-077).
 
 In mode 1, TaskBot can hold a first-attempt completion off the receipt route
 or a confirmation timeout when it can recover an actionable dashboard in the
-same authenticated session. Other unconfirmed results stop the operator for
-review. TaskBot records each hold before continuing. It stops after two
+same authenticated session. If the shop signed the operator out at such a
+sale, or at the click itself, TaskBot stores the hold, waits at least two
+minutes, logs in once and goes on with the next customer (DEC-094). It does
+this at most once per run and never repeats the sale. It stops for review
+instead when the login fails, the shop shows another profile name or another
+problem, or you ask it to stop. Other unconfirmed results stop the operator
+for review. TaskBot records each hold before continuing. It stops after two
 consecutive holds or three total holds per run. A confirmed sale, a definitive
 rejection, or a definitive failed puzzle breaks the streak. Duplicates and
 technical failures preserve it. The next run starts at zero once all events
@@ -387,6 +400,39 @@ If the command refuses with `is not the customer's most recent sale`, the
 customer had a later sale. Do not void that later sale to get there; report
 the refusal instead.
 
+### Synchronize a report from the terminal
+
+Use this for a run without the API, or for an older report. For a run that the API or the GUI
+started, [Re-sync report](gui-user-guide.md#synchronize-a-runs-report-again) does the same.
+
+```powershell
+uv run --locked python -m scripts.db_management sync-report <path-to-items.jsonl>
+```
+
+1. Let the operator's run end first, and settle its open sales in **Recovery**.
+2. Name the file in its own report folder. The `summary.json` beside it tells which sales were
+   corrected later.
+3. Begin with the oldest report. A newer status or sale holds the older sales.
+
+| The command prints | Meaning |
+| --- | --- |
+| `sales_added` | The database had no trace of these sales. Each one added 1 to the quota |
+| `unchanged` | The database already knows these rows |
+| `held` | TaskBot cannot tell, so it changed nothing. The quota can be too low: compare Rekap Penjualan |
+| *Without the monthly history (migration 010)…* | No missing sale was added. Statuses were stored. Install the [three-month rule](three-month-rule.md) first, then repeat the command |
+| *Without the summary.json…* | The same, because the file stands alone |
+| *A quota journal on this PC cannot be read…* | The same. Check the operators in **Recovery** first |
+| *A customer of this report has a sale without a final outcome in another quota journal…* | Only that customer's missing sale was held. Settle it with the operator and the database settings of its run, then repeat the command |
+| *Nothing was stored.* and a reason | The whole report was refused. Follow the reason, then repeat the command |
+
+- **You can repeat it safely.** The same report, another of its files or **Re-sync report** never adds
+  a sale twice.
+- **`--table OPERATOR_1`** replaces the operator of the report, for an old report whose operator has
+  another name now. A report whose results are already in another operator's table is refused.
+- **`items.csv` and `items_snapshot.json`** work as well.
+
+[What is checked and why](../activities/2026-12-23-sync-report-command.md)
+
 ### Reconcile a stopped run with Rekap
 
 You approved the matching limits on December 15 (DEC-088): 5 seconds of clock
@@ -415,9 +461,13 @@ While `TASKBOT_REKAP_SETTLEMENT=1`:
   next customer. A customer sold anywhere after the run started is left
   out the same way and stays in the queue for later days. The worker log
   marks each customer left out (`rekap_hold_skipped`), never its number.
-- If TaskBot cannot read the holds, the run stops before that customer's
-  sale and the log shows `rekap_fence_failed`. Check the database, then
-  start the run again.
+- If TaskBot cannot read the holds or another operator's quota journal, the
+  run stops before that customer's sale and the log shows
+  `rekap_fence_failed`. Check the database and Recovery, then start the run
+  again. For a journal, see
+  [a journal that TaskBot cannot verify](operator-api-guide.md#a-journal-that-taskbot-cannot-verify).
+- Recovery that needs no login runs beside the sales of other operators.
+  See [what the worker finishes by itself](operator-api-guide.md#what-the-worker-finishes-by-itself).
 - With the switch on, the worker refuses a run of any source other than
   batch or database queue before login.
 - A database-mode customer whose sale was settled as sold is offered again

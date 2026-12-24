@@ -52,7 +52,7 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mu
         }
         return;
     }
-    crate::hold::status::show(ui, model.holds.as_ref());
+    crate::hold::status::show(ui, model.holds.as_ref(), intents);
     if model.browse.submitted_runs.is_none() {
         card(ui, |ui| {
             crate::theme::bar(ui, |ui| {
@@ -192,7 +192,12 @@ fn run_detail(ui: &mut Ui, model: &Model, detail: &read::RunDetail, intents: &mu
                     .hold_count
                     .map_or_else(|| "Unavailable".into(), |count| count.to_string()),
             );
-            setting(ui, "Stop cause", review.stop_cause);
+            if matches!(run.status, RunStatus::Queued) {
+                setting(ui, "This run waits for", review.stop_cause);
+                ui.weak("It starts by itself afterwards. The other operators do not wait for it.");
+            } else {
+                setting(ui, "Stop cause", review.stop_cause);
+            }
             if ui.button("Open Recovery inventory").clicked() {
                 intents.push(Intent::RecoveryForRun(crate::recovery::Focus {
                     operator_id: run.operator.clone(),
@@ -253,6 +258,9 @@ fn run_detail(ui: &mut Ui, model: &Model, detail: &read::RunDetail, intents: &mu
                 ));
                 if ui.button("Load report rows").clicked() {
                     intents.push(Intent::Browse(Browse::LoadReport));
+                }
+                if !matches!(run.status, RunStatus::Running | RunStatus::Queued) {
+                    crate::maintenance::view::report(ui, &model.maintenance, run.id, intents);
                 }
             }
         }
@@ -448,6 +456,12 @@ fn run_summary(ui: &mut Ui, state: &crate::runs::summary::State, intents: &mut V
                         }
                     });
                 }
+                super::rekap_policy::show(
+                    ui,
+                    snapshot.rekap_policy.as_ref(),
+                    snapshot.running,
+                    snapshot.rekap_shadow.is_some(),
+                );
                 for (title, metrics) in [
                     ("Performance", &snapshot.performance),
                     ("Puzzles", &snapshot.puzzle_metrics),
@@ -602,7 +616,7 @@ fn summary_metrics(ui: &mut Ui, metrics: &crate::runs::summary::Metrics) {
     );
 }
 
-fn compact_metrics(ui: &mut Ui, values: Vec<(String, String)>) {
+pub(super) fn compact_metrics(ui: &mut Ui, values: Vec<(String, String)>) {
     let count = if ui.available_width() >= 550. { 2 } else { 1 };
     for group in values.chunks(count) {
         ui.columns(count, |cols| {

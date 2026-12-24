@@ -746,6 +746,9 @@ class Observation:
     negative: NegativeChecks | None = None
     shop_row: RekapRow | None = field(default=None, repr=False)
     customer_day: CustomerDay | None = None
+    # Why an available detail could not be used, when the owner can act on it. It only
+    # names the hold; the decision table does not read it.
+    detail_reason: str | None = None
     # The shop transaction UUID of a matching detail. Private: the store keeps only a
     # digest of it, so that one shop transaction settles one event.
     canonical_id: str | None = field(default=None, repr=False)
@@ -832,6 +835,8 @@ class Settlement:
             negative=observation.negative,
         )
         verdict, reason = ruling.verdict, ruling.reason
+        if reason == "insufficient_evidence" and observation.detail_reason is not None:
+            reason = observation.detail_reason
         hold = Verdict.AUDIT_HOLD if local is Local.CONFIRMED else Verdict.HOLD
         sold_at: datetime | None = None
         if verdict is Verdict.SOLD:
