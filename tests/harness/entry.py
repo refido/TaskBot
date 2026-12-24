@@ -1,5 +1,6 @@
 """Install the fixed fixtures in the isolated CLI process before main.main runs."""
 
+import json
 import os
 import subprocess
 import sys
@@ -411,7 +412,13 @@ def run(cluster: Path, reports: Path, role: str = "cli", *run_ids: str) -> None:
             recover_quota.main(["operator_01", "drain"])
             return
         if recovery_step == "seed":
-            seed()
+            if sales := os.environ.get("HARNESS_SEED_SALES"):
+                seed(json.loads(sales))
+            else:
+                seed()
+            return
+        if recovery_step == "sell":
+            main.main()
             return
         targets = {
             "after_confirm": (QuotaJournal, "confirm"),

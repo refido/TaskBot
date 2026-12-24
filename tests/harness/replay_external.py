@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from threading import Thread
 from types import ModuleType
@@ -402,7 +403,7 @@ def run_native_crashes(root: Path, verification: Path, case: str) -> None:
         """    local=stage/"local"; local.mkdir()
     temp=stage/"tmp"; temp.mkdir()
     env.update(LOCALAPPDATA=str(local),APPDATA=str(local),USERPROFILE=str(local),TEMP=str(temp),TMP=str(temp),PHASE1_CLUSTER=str(db.INSTANCE))
-    code=launch_crash_child(root,stage,env)""",
+    code=raw_run(stage,env)""",
     )
     replace(
         root,
@@ -437,7 +438,7 @@ def run_native_crashes(root: Path, verification: Path, case: str) -> None:
         root,
         script,
         "        assert snapshot(name)==[2,0]",
-        '        db.dump(folder/"initial-db.json",db.rows(name))\n        assert snapshot(name)==[2,0]',
+        '        db.dump(folder/"initial-db.json",db.rows(name))\n        raw_start(folder,name,shop,str(nik))\n        assert snapshot(name)==[2,0]',
     )
     replace(
         root,
@@ -468,6 +469,30 @@ def run_native_crashes(root: Path, verification: Path, case: str) -> None:
         )
         series.dump(stage / "exit.json", code)
 
+    # The two mapped cases also keep raw files for the independent checker.
+    from raw_witness import RawWitness, judge
+
+    witnesses: list[RawWitness] = []
+
+    def raw_start(folder: Path, name: str, shop: Any, customer: str) -> None:
+        if case not in MANUAL_RECOVERY_CASES:
+            witnesses.append(
+                RawWitness(
+                    folder / "raw",
+                    series.INSTANCE,
+                    name,
+                    series.SECRET,
+                    shop,
+                    folder / "recovery-journal",
+                    customers=[customer],
+                    sold_in="shop",
+                )
+            )
+
+    def raw_run(stage: Path, env: dict[str, str]) -> int:
+        child = partial(launch_crash_child, root, stage, env)
+        return witnesses[-1].step(stage.name, child) if witnesses else child()
+
     sys.path.insert(0, str(root))
     series = importlib.import_module("series")
     try:
@@ -477,10 +502,15 @@ def run_native_crashes(root: Path, verification: Path, case: str) -> None:
             init_globals={
                 "requested_case": case,
                 "capture_crash": capture_crash,
-                "launch_crash_child": launch_crash_child,
+                "raw_start": raw_start,
+                "raw_run": raw_run,
             },
         )
+        for witness in witnesses:
+            judge(witness.folder)
     finally:
+        for witness in witnesses:
+            witness.close()
         drop_owned(series)
 
 
