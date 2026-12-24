@@ -77,6 +77,7 @@ pub fn render(
                                 }
                             }
                         });
+                    crate::privacy::view::header(ui, &model.privacy, &mut intents);
                 });
             });
         });
@@ -111,7 +112,12 @@ pub fn render(
                         egui::ScrollArea::vertical()
                             .id_salt("owner-review")
                             .show(ui, |ui| {
-                                crate::anomaly::view::show(ui, &drafts.anomaly, &mut actions);
+                                crate::anomaly::view::show(
+                                    ui,
+                                    &drafts.anomaly,
+                                    &model.privacy,
+                                    &mut actions,
+                                );
                             });
                         intents.extend(actions.into_iter().map(Intent::Anomaly));
                     } else if drafts.db2.active {
@@ -122,6 +128,7 @@ pub fn render(
                                 crate::db2_preview::view::show(
                                     ui,
                                     &mut drafts.db2,
+                                    &model.privacy,
                                     chrono::Utc::now(),
                                     &mut actions,
                                 );
@@ -133,7 +140,9 @@ pub fn render(
                 }
                 Page::DailyList => crate::customer::view::show(ui, model, drafts, &mut intents),
                 Page::CustomerSearch => crate::search::view::show(ui, model, drafts, &mut intents),
-                Page::Recovery => crate::recovery::view::show(ui, &model.recovery, &mut intents),
+                Page::Recovery => {
+                    crate::recovery::view::show(ui, &model.recovery, &model.privacy, &mut intents);
+                }
                 Page::Deduplication => crate::dedupe::view::show(ui, model, &mut intents),
                 Page::Setup => {
                     let facts = match &model.read {
@@ -167,6 +176,7 @@ pub fn render(
                                         crate::batches::paste(
                                             ui,
                                             &model.paste,
+                                            model.privacy.allows(),
                                             model.batch_limit,
                                             drafts,
                                             &mut intents,

@@ -24,6 +24,7 @@ mod transport;
 mod ui;
 #[cfg(test)]
 mod usability_tests;
+mod window;
 mod wire;
 #[cfg(test)]
 mod write_tests;
@@ -32,8 +33,8 @@ mod write_transport;
 // Screens and shared pieces keep short paths: `crate::search` is `features::search`.
 use features::{
     anomaly, batches, customer, dashboard, db2_preview, dedupe, diagnostics, edit, help, hold,
-    maintenance, operators, owner_action, recovery, rekap_capture, run_queue, runs, search,
-    session_export, settings, setup, standalone_runs,
+    maintenance, operators, owner_action, privacy, recovery, rekap_capture, run_queue, runs,
+    search, session_export, settings, setup, standalone_runs,
 };
 use ui::{
     brand,

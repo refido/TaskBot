@@ -66,6 +66,7 @@ fn batch_model(label: HoldLabel) -> Model {
                 reason: Some("Already queued"),
             },
         ],
+        numbers: None,
     }));
     model
 }

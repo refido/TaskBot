@@ -12,6 +12,7 @@ pub(crate) mod hold;
 pub(crate) mod maintenance;
 pub(crate) mod operators;
 pub(crate) mod owner_action;
+pub(crate) mod privacy;
 pub(crate) mod recovery;
 pub(crate) mod rekap_capture;
 pub(crate) mod run_queue;

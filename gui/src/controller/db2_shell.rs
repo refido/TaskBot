@@ -99,6 +99,9 @@ impl Controller {
             Some(reply) => self.drafts.db2.complete(*reply),
             None => self.drafts.db2.abandon(),
         }
+        if let Some(version) = self.drafts.db2.settings_version {
+            self.model.privacy.saw(version);
+        }
     }
 }
 

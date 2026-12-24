@@ -493,7 +493,7 @@ fn harness(screen: Screen) -> Harness<'static, Screen> {
             |ctx, screen: &mut Screen| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let mut intents = Vec::new();
-                    super::view::show(ui, screen, Utc::now(), &mut intents);
+                    super::view::show(ui, screen, &Default::default(), Utc::now(), &mut intents);
                     for action in intents {
                         screen.dispatch(action);
                     }

@@ -8,6 +8,7 @@ mod dedupe;
 mod diagnostics;
 mod maintenance_shell;
 mod owner_action_shell;
+mod privacy;
 mod recovery;
 mod rekap_capture_shell;
 mod run_queue;
@@ -44,6 +45,8 @@ pub enum Intent {
     Lock,
     Navigate(Page),
     Theme(Theme),
+    /// Privacy mode for every page: true hides customer numbers.
+    Privacy(bool),
     HoldLabel(crate::hold::label::HoldLabel),
     Backdrop(crate::doodle::Backdrop),
     AcceptPaste,
@@ -76,6 +79,9 @@ pub enum Intent {
 pub struct Poll {
     pub query: crate::read::Query,
     pub summary: crate::runs::summary::Request,
+    /// Privacy mode is off: read the customer numbers that the API allows, and under which
+    /// settings, also on pages that otherwise never read them.
+    pub numbers: bool,
     pub finished_totals: Arc<HashMap<uuid::Uuid, Counts>>,
     pub generation: u64,
     pub session: u64,
@@ -173,6 +179,11 @@ impl Controller {
     }
 
     pub fn dispatch(&mut self, intent: Intent, clock: &Clock) {
+        // Hiding numbers never waits for a write.
+        if let Intent::Privacy(on) = intent {
+            self.set_privacy(on);
+            return;
+        }
         if self.model.dedupe.writing && matches!(intent, Intent::Navigate(_)) {
             return;
         }
@@ -294,7 +305,8 @@ impl Controller {
             | Intent::ForgetToken
             | Intent::ApplyOrigin
             | Intent::OpenDoc(_)
-            | Intent::CheckApiDocs => {}
+            | Intent::CheckApiDocs
+            | Intent::Privacy(_) => {}
             Intent::Theme(theme) => self.model.theme = theme,
             Intent::HoldLabel(label) => self.model.hold_label = label,
             Intent::Backdrop(level) => self.model.backdrop = level,
@@ -333,6 +345,7 @@ impl Controller {
     }
 
     fn lock(&mut self) {
+        self.model.privacy.turn_on();
         // Kept until the DB2 screen's open comparisons are queued for discard below.
         let discard_token = self.token.clone();
         self.interrupted_write |= self.model.editor.busy;
@@ -407,27 +420,24 @@ impl Controller {
         self.session_export_tick(clock, visible);
         self.rekap_capture_tick(clock, visible);
         self.owner_action_tick(clock, visible);
-        if !visible {
-            self.drafts.db2.reveal = false;
-            self.drafts.anomaly.reveal = false;
-            self.model.customers.reveal = false;
-            self.reveal_void |= self.model.search.busy || self.model.dedupe.busy;
+        if visible {
+            self.model.privacy.tick(clock.elapsed);
+        } else {
+            self.conceal();
         }
-        if !visible
-            || self
-                .model
-                .recovery
-                .reveal_until
-                .is_some_and(|end| clock.elapsed >= end)
+        if self
+            .model
+            .recovery
+            .reveal_until
+            .is_some_and(|end| clock.elapsed >= end)
         {
             self.model.recovery.clear_number();
         }
-        if !visible
-            || self
-                .model
-                .search
-                .reveal_until
-                .is_some_and(|deadline| clock.elapsed >= deadline)
+        if self
+            .model
+            .search
+            .reveal_until
+            .is_some_and(|deadline| clock.elapsed >= deadline)
         {
             self.model.search.reveal = false;
             self.model.search.reveal_until = None;
@@ -436,7 +446,7 @@ impl Controller {
             && self.last_success_at.is_some_and(|last| {
                 self.model.problem.is_some() || clock.elapsed >= last + self.interval() * 2
             });
-        if self.model.stale || !visible {
+        if self.model.stale {
             self.model.run_summary.reveal = false;
             self.hide_report();
         }
@@ -480,6 +490,7 @@ impl Controller {
         Some(Poll {
             query,
             summary: self.model.run_summary.request(),
+            numbers: !self.model.privacy.is_on(),
             finished_totals: Arc::clone(&self.finished_totals),
             token,
             session: self.session,
@@ -510,6 +521,7 @@ impl Controller {
             .chain(self.rekap_capture_wake())
             .chain(self.drafts.owner_action.wake())
             .chain(self.model.recovery.reveal_until)
+            .chain(self.model.privacy.wake())
             .min()
             .map(|due| due.saturating_sub(clock.elapsed))
     }
@@ -612,6 +624,9 @@ impl Controller {
                 self.succeeded(clock);
             }
             Ok(Payload::Read(mut data)) => {
+                if let Some(version) = data.settings_version() {
+                    self.model.privacy.saw(version);
+                }
                 if let crate::read::Data::Customers(customers) = *data {
                     self.complete_customers(customers, clock);
                     return;

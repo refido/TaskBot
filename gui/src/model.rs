@@ -269,6 +269,8 @@ pub struct Model {
     pub session_export: crate::session_export::Screen,
     pub read: Option<crate::read::Data>,
     pub unlocked: bool,
+    /// Whether customer numbers show without a reveal on each page. Never saved.
+    pub privacy: crate::privacy::Privacy,
     pub page: Page,
     pub theme: Theme,
     /// How the GUI names the `rekap_hold` skip reason (Settings, Test migration Q14).

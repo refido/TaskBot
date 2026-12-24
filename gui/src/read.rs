@@ -125,6 +125,29 @@ pub enum Data {
     Run(Box<RunDetail>),
 }
 
+impl Data {
+    /// The settings that the customer numbers in this answer were read under.
+    pub fn settings_version(&self) -> Option<u64> {
+        match self {
+            Self::Customers(page) => Some(page.settings_version),
+            Self::Settings(settings) => Some(settings.version),
+            Self::Batch(detail) => detail.numbers.as_ref().map(|n| n.settings_version),
+            Self::Run(detail) => detail
+                .numbers_version
+                .max(detail.summary.settings_version()),
+            Self::Search(reply) => match &**reply {
+                crate::search::Reply::Rows(page) => Some(page.settings_version),
+                _ => None,
+            },
+            Self::Dedupe(reply) => match &**reply {
+                crate::dedupe::Reply::Preview(page) => page.reveal_version,
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 pub struct Settings {
     pub etag: String,
     pub retention_days: u64,
@@ -232,6 +255,14 @@ impl Batch {
 pub struct BatchDetail {
     pub batch: Batch,
     pub items: Vec<BatchItem>,
+    /// Read only while privacy mode is off.
+    pub numbers: Option<ItemNumbers>,
+}
+
+/// The customer numbers of a page of items, in the same order.
+pub struct ItemNumbers {
+    pub settings_version: u64,
+    pub values: Vec<Option<zeroize::Zeroizing<String>>>,
 }
 
 pub struct BatchItem {
@@ -268,6 +299,8 @@ pub struct RunDetail {
     pub report: Report,
     pub totals_final: bool,
     pub items: Option<ReportItems>,
+    /// The settings under which the API allowed the numbers of `items`.
+    pub numbers_version: Option<u64>,
     pub report_hint: Option<&'static str>,
     pub summary: crate::runs::summary::Update,
 }
@@ -287,6 +320,7 @@ pub enum ReportItems {
 
 impl RunDetail {
     pub fn hide_numbers(&mut self) {
+        self.numbers_version = None;
         if let Some(ReportItems::Rows(rows)) = &mut self.items {
             for row in rows {
                 row.revealed = None;

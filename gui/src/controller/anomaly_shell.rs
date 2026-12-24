@@ -55,6 +55,9 @@ impl Controller {
             Some(reply) => self.drafts.anomaly.complete(*reply),
             None => self.drafts.anomaly.abandon(),
         };
+        if let Some(version) = self.drafts.anomaly.settings_version {
+            self.model.privacy.saw(version);
+        }
         if follow_up.is_some() {
             self.anomaly_request = follow_up;
         }

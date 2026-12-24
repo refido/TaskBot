@@ -25,6 +25,7 @@ impl Screen {
         self.list_changed = false;
         self.reveal = false;
         self.allows_reveal = false;
+        self.settings_version = None;
         self.manual = Manual::default();
     }
 
@@ -293,6 +294,7 @@ impl Screen {
                     self.operator = result.operator;
                 }
                 self.numbers = result.numbers;
+                self.settings_version = Some(result.settings_version);
                 self.allows_reveal = result.allows_reveal && result.page.is_some();
                 self.reveal = false;
                 if let Some(page) = &result.page {

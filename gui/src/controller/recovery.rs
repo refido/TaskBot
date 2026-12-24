@@ -35,8 +35,20 @@ impl Controller {
         if !self.model.unlocked || self.model.page != Page::Recovery {
             return;
         }
+        // With privacy mode off, the number belongs to the open event and not to one reveal.
+        let follows = self.model.privacy.allows()
+            && !matches!(
+                action,
+                Action::Open(_)
+                    | Action::Back
+                    | Action::ClearFocus
+                    | Action::ShowNumber
+                    | Action::HideNumber
+            );
         let state = &mut self.model.recovery;
-        state.clear_number();
+        if !follows {
+            state.clear_number();
+        }
         if state.pending.is_some() && !matches!(action, Action::Refresh) {
             return;
         }
@@ -83,6 +95,7 @@ impl Controller {
                     return;
                 }
                 state.selection = Some(id);
+                state.followed = None;
                 state.detail = None;
                 state.detail_problem = None;
                 // It names the event decided before, not the one opened now.
@@ -99,6 +112,9 @@ impl Controller {
                 state.detail_problem = None;
             }
             Action::ShowNumber => {
+                if !self.model.privacy.allows_manual() {
+                    return;
+                }
                 if state.selection.is_some() && state.inventory_problem.is_some() {
                     state.number_notice =
                         Some("Refresh recovery successfully before showing the number.");
@@ -111,6 +127,7 @@ impl Controller {
                     return;
                 }
                 state.number_requested = true;
+                state.number_by_owner = true;
             }
             Action::HideNumber => return,
             Action::Refresh => {}
@@ -125,11 +142,39 @@ impl Controller {
             state.receipt.clear();
         }
         state.loading = None;
+        if follows && state.number_requested {
+            // This request goes first. The number is asked for again after it.
+            state.number_requested = false;
+            state.followed = None;
+        }
         self.query_changed(false, clock);
         self.due = clock.elapsed;
     }
 
+    /// With privacy mode off and an API that does not mask, the open event shows its number
+    /// without a reveal.
+    pub(super) fn recovery_follow(&mut self, clock: &Clock) {
+        if self.model.page != Page::Recovery || !self.model.privacy.allows() {
+            return;
+        }
+        let state = &mut self.model.recovery;
+        if state.number.is_some() {
+            state.reveal_until = None;
+            return;
+        }
+        let ready =
+            state.detail.is_some() && state.pending.is_none() && state.inventory_problem.is_none();
+        if ready && state.followed != state.selection {
+            state.followed = state.selection;
+            state.number_requested = true;
+        }
+        if state.number_requested {
+            self.due = clock.elapsed;
+        }
+    }
+
     pub(super) fn complete_recovery(&mut self, reply: Reply, clock: &Clock) {
+        let shows = self.model.privacy.allows();
         let state = &mut self.model.recovery;
         let request = state.loading.take();
         match reply {
@@ -150,6 +195,7 @@ impl Controller {
                     state.pending = None;
                     state.selection = None;
                     state.detail = None;
+                    state.clear_number();
                 }
                 self.succeeded(clock);
                 self.due =
@@ -177,7 +223,11 @@ impl Controller {
                 };
                 if state.detail.is_none() {
                     state.clear_number();
+                    state.followed = None;
                 }
+                self.succeeded(clock);
+                self.recovery_follow(clock);
+                return;
             }
             Reply::Preview(preview) => {
                 if let Some(flow) = &mut state.correction
@@ -208,6 +258,7 @@ impl Controller {
                     state.pending = None;
                     state.selection = None;
                     state.detail = None;
+                    state.clear_number();
                     state.notice = Some(EVENT_GONE);
                 } else if let Some(flow) = &mut state.correction
                     && matches!(flow.step, Step::Loading | Step::Sending)
@@ -252,11 +303,16 @@ impl Controller {
             }
             Reply::Number(id, number) => {
                 let expected = state.number_requested && state.selection == Some(id);
+                let by_owner = state.number_by_owner;
                 state.clear_number();
-                if expected {
+                if !by_owner && !shows {
+                    // The mode asked, and it no longer knows that the API allows it.
+                    state.followed = None;
+                } else if expected {
                     if let Some(number) = number {
                         state.number = Some(number);
-                        state.reveal_until = Some(clock.elapsed + REVEAL_DURATION);
+                        state.reveal_until =
+                            (by_owner && !shows).then(|| clock.elapsed + REVEAL_DURATION);
                     } else {
                         state.number_notice = Some("Customer number unavailable.");
                     }
@@ -320,6 +376,7 @@ impl Controller {
         } else {
             state.inventory_problem = Some(problem);
             state.detail = None;
+            state.followed = None;
         }
         self.due = clock.elapsed + POLL_INTERVAL;
     }

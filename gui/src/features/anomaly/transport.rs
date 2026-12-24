@@ -140,6 +140,7 @@ async fn page(
         return Ok(PageResult {
             operators,
             operator,
+            settings_version: settings.version,
             allows_reveal: false,
             numbers: Default::default(),
             page: None,
@@ -188,6 +189,7 @@ async fn page(
     Ok(PageResult {
         operators,
         operator,
+        settings_version: settings.version,
         allows_reveal,
         numbers,
         page: Some(Page {

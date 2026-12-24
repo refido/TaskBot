@@ -72,7 +72,7 @@ fn sized(screen: Screen, size: egui::Vec2) -> Harness<'static, Screen> {
 fn draw(ctx: &egui::Context, screen: &mut Screen) {
     egui::CentralPanel::default().show(ctx, |ui| {
         let mut intents = Vec::new();
-        super::view::show(ui, screen, &mut intents);
+        super::view::show(ui, screen, &Default::default(), &mut intents);
         for action in intents {
             // The test applies the decision itself, so nothing is sent here.
             screen.dispatch(action);

@@ -18,12 +18,21 @@ pub(crate) fn tone_color(ui: &Ui, tone: Tone) -> Color32 {
     }
 }
 
+/// The dot stands left of its words, also in a layout that runs from right to left.
 pub(crate) fn dot(ui: &mut Ui, tone: Tone, label: impl Into<egui::WidgetText>) {
     let color = tone_color(ui, tone);
-    ui.horizontal(|ui| {
+    let marker = |ui: &mut Ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 14.0), egui::Sense::hover());
         ui.painter().circle_filled(rect.center(), 3.5, color);
-        ui.label(label);
+    };
+    ui.horizontal(|ui| {
+        if ui.layout().prefer_right_to_left() {
+            ui.label(label);
+            marker(ui);
+        } else {
+            marker(ui);
+            ui.label(label);
+        }
     });
 }
 

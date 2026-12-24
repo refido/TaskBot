@@ -5,6 +5,7 @@ use crate::{
     controller::Intent,
     customer::{Action, PAGE_SIZE, Row, Rows},
     model::{Drafts, Model, Page, Problem, wib},
+    privacy::Gate,
     read::Data,
     table::Key,
 };
@@ -106,9 +107,12 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
         return;
     };
     crate::theme::card(ui, |ui| {
+        let gate = model
+            .privacy
+            .gate(Some(data.settings_version), !model.stale);
         let mut reveal = browse.reveal && !model.stale;
         crate::theme::bar(ui, |ui| {
-            if data.allows_reveal {
+            if data.allows_reveal && gate == Gate::Manual {
                 if ui
                     .add_enabled(
                         !model.stale,
@@ -149,8 +153,8 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
                 }
             }
         });
-        if !model.stale {
-            data.numbers.explain(ui);
+        if gate != Gate::Manual || !model.stale {
+            crate::privacy::view::line(ui, gate, data.numbers);
         }
         if rows.rows.is_empty() {
             ui.label("No customer rows");
@@ -159,7 +163,7 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
                 ui,
                 rows,
                 queue,
-                browse.reveal && data.allows_reveal && !model.stale,
+                data.allows_reveal && gate.reveals(browse.reveal && !model.stale),
             );
         }
     });
