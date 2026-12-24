@@ -213,6 +213,50 @@ Run-all holds the settings-row lock for the full transaction. A switch-off PATCH
 
 **Before enabling database mode**, choose a separate SELECT-only PostgreSQL login, add its passfile entry, set `DB_PREVIEW_USER` in `.env`, and restart `taskbot_serve.py`. If `DB_PREVIEW_USER` is unset or equals `DB_USER`, the worker immediately fails each database run with `ValueError: Set DB_PREVIEW_USER to a separate SELECT-only PostgreSQL login.` [Required login privileges](db2-db6-operator-guide.md#1-prepare-before-the-first-transaction) · [DB6 approval](../plans/2026-11-26-plan-owner-questions-and-answers.md#db6-daily-cutover-approval)
 
+## Wait times
+
+Four waits can be made longer when the internet connection or the shop is slow. Each keeps today's value until you
+change it, and none can be shorter than that.
+
+| Setting | Waits for | Default | Slow connection or shop | At most |
+| --- | --- | --- | --- | --- |
+| `wait_puzzle_result_seconds` | The puzzle to disappear after the slider is released, on every attempt | 3.5 | 6 to 8 | 10 |
+| `wait_puzzle_image_seconds` | Each of the first two puzzle pictures after the sale click | 5 | 10 to 15 | 20 |
+| `wait_sale_result_seconds` | The return-home button after the puzzle | 10 | 15 to 20 | 30 |
+| `wait_login_stock_seconds` | The stock figure after the first login of a run | 5 | 10 to 20 | 30 |
+
+**Which value to choose.** Start with the lower suggestion. Take the higher one when the step still fails, or when both
+the connection and the shop are slow. Go back to the default afterwards: a wait ends as soon as the page is ready, but with every wait at its
+maximum one customer can take up to 82.5 s longer, so a stop is more likely to be forced.
+[How the ranges were measured](../activities/2026-12-24-configurable-waits.md#why-these-suggested-ranges)
+
+> **A longer wait never proves that no sale happened.** Check Rekap Penjualan before you sell again to a customer whose
+> puzzle failed.
+
+**Change a wait.** Send it with `PATCH /v1/settings` like any other setting, or use **Edit settings** in the GUI. Runs that
+start afterwards use it. `GET /v1/settings` lists the default, suggestion and maximum of each wait in `wait_ranges`.
+Runs from the terminal (`main.py`) do not read these settings. They use the `TASKBOT_WAIT_…_SECONDS` lines in `.env`,
+described in [`.env.example`](../../.env.example).
+
+**An invalid wait** (not a number, too low or too high) does not stop anything. TaskBot saves the default instead, and
+`warnings` in the answer names the field, the reason and the value used. It never repeats what was sent. Any other invalid
+setting in the same request still refuses the whole change with `422`.
+
+### Install the wait settings
+
+Until then every run keeps the default waits, `GET /v1/settings` shows `null` for them, and changing one answers
+`409 wait_settings_not_installed` without saving anything.
+
+1. Back up the database. Let the runs finish, then stop the API and the worker.
+2. Run [013-wait-times.sql](../../db_query/migrations/013-wait-times.sql) as the owner of `taskbot_app`. No grant follows.
+3. Start the API and the worker. Rebuild the GUI if it is older than this page.
+
+[Importing `.env`](#one-time-setup) after that also copies the `TASKBOT_WAIT_…_SECONDS` lines it finds, over what was
+chosen in the GUI. A wait without a line is kept.
+
+**To remove them**, stop both again and run the [undo script](../../db_query/migrations/013-wait-times.undo.sql). The chosen
+waits are lost; the other settings and the history stay.
+
 ## Preview the queue and list daily updates
 
 Both views use the bearer token and the same separate, SELECT-only PostgreSQL login as DB2. Configure `DB_PREVIEW_USER` and its PostgreSQL passfile entry for the same host, port and database as the API, then restart the API. The preview login must differ from `DB_API_USER` and `DB_USER`, have SELECT on both operator tables, and pass the read-only privilege check. The API login keeps its existing grants. The views work with either setting of `database_queue_enabled` and require no worker or idempotency key. [Preview login setup](db2-db6-operator-guide.md#1-prepare-before-the-first-transaction)

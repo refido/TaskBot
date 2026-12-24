@@ -16,7 +16,7 @@ uv run --locked python -m scripts.taskbot_api runs --help
 - **Masked output.** Every 16-digit number in the output is masked (`999900****000042`), even when the API returns it in full because `mask_nik` is off. `--show-numbers` prints the API's values. `recovery reveal` prints the one number the rate-limited reveal route returns and nothing else.
 - **Reviewed writes.** Every write prints a review on stderr and asks for confirmation. `--yes` skips the question. When an input comes from stdin, `--yes` is required.
 - **Replay.** Batch, run and deduplication writes send a new `Idempotency-Key` and print it. If no reply arrives (exit 5), resend the same command with `--replay-key KEY`. The client resends only if a local record holds that key with the same SHA-256 of method, path and body; a different body, operator or unknown key is refused without sending. The record keeps the key and the digest only, never the body, in `%LOCALAPPDATA%\TaskBot\api-client\replay-keys.json` (last 500 keys).
-- **Settings.** `settings set FIELD=VALUE ...` reads the current settings and `ETag`, shows each change as `old -> new`, and sends only the changed fields with `If-Match`. If the settings changed meanwhile (412), it prints the server state and stops; run the command again after checking it. Values are JSON (`true`, `null`, `3`); anything else is sent as text.
+- **Settings.** `settings set FIELD=VALUE ...` reads the current settings and `ETag`, shows each change as `old -> new`, and sends only the changed fields with `If-Match`. If the settings changed meanwhile (412), it prints the server state and stops; run the command again after checking it. Values are JSON (`true`, `null`, `3`); anything else is sent as text. An invalid [wait time](operator-api-guide.md#wait-times) is saved as its default: the review says so before you confirm, and `warnings` in the output names it.
 
 ## Global options
 
@@ -105,6 +105,7 @@ All values are synthetic.
 uv run --locked python -m scripts.taskbot_api health
 uv run --locked python -m scripts.taskbot_api --format table operators list
 uv run --locked python -m scripts.taskbot_api settings set max_concurrent_accounts=null
+uv run --locked python -m scripts.taskbot_api settings set wait_sale_result_seconds=15
 Get-Content .\numbers.txt | uv run --locked python -m scripts.taskbot_api --yes batches create operator_01 --input -
 uv run --locked python -m scripts.taskbot_api runs start operator_01 --batch-id 3fa85f64-5717-4562-b3fc-2c963f66afa6
 uv run --locked python -m scripts.taskbot_api runs summary 3fa85f64-5717-4562-b3fc-2c963f66afa6 --watch 12 --interval 10

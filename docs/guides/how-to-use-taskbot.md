@@ -8,6 +8,7 @@
 
 1. **Install once.** Run `uv sync --locked`, then `uv run --locked playwright install`, then copy `.env.example` to `.env`. [Install](../../README.md#install)
 2. **Configure.** In `.env`, set the shop address, and for each operator `EMAIL_n`, `PIN_n` and its customer number list, in order ([`.env.example`](../../.env.example) shows the keys). Set the database settings if quota sync is used. [Configuration](../../README.md#configuration) · [PostgreSQL](../../README.md#postgresql)
+   **Slow internet or a slow shop?** Four `TASKBOT_WAIT_…_SECONDS` lines in `.env.example` make this command wait longer, each with a suggested range. An invalid value is replaced by the default, with a warning in the log. Runs from the API or the GUI use the [Settings page](operator-api-guide.md#wait-times) instead.
 3. **Run.** `uv run --locked main.py`. Each operator runs in its own browser. At the end the console prints `RUN SUMMARY` and one line per operator, for example `operator_01: completed=5 skipped=1 failed=0 status=completed_with_errors remaining=0`. [Run](../../README.md#run)
 4. **Read the results.** Each run writes a folder `reports/<yyyy>/<mm>/<dd>/<run_id>/`. `run_meta.json` holds the run's status; `operators/<operator_id>/items.jsonl` holds one line per customer. [Reports](../../README.md#reports) · [Find an operator's input, result and quota](../../README.md#find-an-operators-input-result-and-quota)
 5. **Read the totals from a program.** Use the API described [below](#the-read-only-api-5w1h) instead of parsing the report files.

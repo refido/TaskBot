@@ -36,7 +36,7 @@
 - **Dijawab 2026-12-23.** Database Q27 tidak (DEC-101): riwayat bulanan tidak diisi mundur. Database Q29 ya (DEC-102): perintah `sync-report` ikut diamankan. [Database Q27](#database-q27--pengisian-mundur-riwayat-bulanan-sebelum-arsip-1-januari) · [Database Q29](#database-q29--mengamankan-perintah-sync-report-yang-lama) · [Perubahan](../activities/2026-12-23-sync-report-command.md)
 - **Ditambahkan 2026-12-24.** Parity Q23 (nomor kustomer di profil browser saat penjualan). Tidak menahan apa pun. [Parity Q23](#parity-q23--nomor-kustomer-di-profil-browser-saat-penjualan) · [Rekap pilot Q11](#rekap-pilot-q11--bukti-detail-rekap-lebih-dari-satu-halaman) mendapat koreksi: capture dengan pencarian belum bisa menjadi buktinya.
 - **Dijawab 2026-12-24.** Rekap pilot Q7: recovery tetap tanpa login otomatis, dengan fallback manual (DEC-105). Q5, Q6, Q9 dan Q10 tetap belum dijawab. [Rekap pilot Q7](#rekap-pilot-q7--login-otomatis-khusus-untuk-recovery) · [Prioritas berikutnya](../handoff/2026-12-24-handoff.md#prioritas-berikutnya)
-- **Ditambahkan 2026-12-24, waktu tunggu.** Waits Q1–Q3 (empat waktu tunggu yang bisa diatur, #25). Belum dijawab, dan tidak ada yang dibangun sebelum dijawab. [Waits Q1–Q3](#wait-time-questions) · [Usulan](../activities/2026-12-24-configurable-waits.md)
+- **Ditambahkan dan dijawab 2026-12-24, waktu tunggu.** Waits Q1–Q3 (empat waktu tunggu yang bisa diatur, #25): ya untuk keempatnya, diatur dari API, GUI dan `.env`, dan nilai yang salah diganti bawaan dengan peringatan (DEC-107). [Waits Q1–Q3](#wait-time-questions) · [Perubahan](../activities/2026-12-24-configurable-waits.md)
 - **Ditambahkan 2026-12-24, adopsi skema.** Database Q30 (adopsi skema dan penulis ternormalisasi, #20). Owner meminta gladinya lebih dulu (DEC-106), dan gladi itu selesai. Ya atau tidaknya belum dijawab dan tidak menahan apa pun. [Database Q30](#database-q30--adopsi-skema-dan-penulis-ternormalisasi) · [Gladi](../activities/2026-12-24-queue-adoption-rehearsal.md)
 
 ### Confirmations
@@ -1446,7 +1446,7 @@ None appeared in the runs of December 14 and 15.\
 
 ### Wait time questions
 
-Dari [inventaris waktu tunggu](../activities/2026-12-24-configurable-waits.md) 2026-12-24 untuk [#25](https://github.com/refido/TaskBot/issues/25). Koordinator sudah menyampaikan ketiganya kepada owner. Belum ada setelan yang dibangun.
+Dari [inventaris waktu tunggu](../activities/2026-12-24-configurable-waits.md) 2026-12-24 untuk [#25](https://github.com/refido/TaskBot/issues/25). Owner menjawab ketiganya pada hari yang sama, lewat koordinator (DEC-107). [Yang dibangun](../activities/2026-12-24-configurable-waits.md#what-was-built)
 
 #### Waits Q1 · Empat waktu tunggu yang bisa diatur
 
@@ -1460,19 +1460,19 @@ Dari [inventaris waktu tunggu](../activities/2026-12-24-configurable-waits.md) 2
 | Angka stok setelah login pertama | 5 detik | 30 detik |
 
 **S:** Ya, keempatnya. Risikonya: satu kustomer bisa 82,5 detik lebih lama, sehingga stop lebih mungkin dipaksa. Seberapa sering, belum diukur. Manfaatnya baru terlihat di toko dummy. Waktu tunggu yang lebih lama juga tidak menjamin bahwa penjualan tidak terjadi ([F836](../activities/2026-12-24-configurable-waits.md#f836--verified--a-late-puzzle-result-is-recorded-as-a-failed-puzzle)).\
-**A:**
+**A:** Ya, keempatnya (2026-12-24, DEC-107): "pertahankan nilai saat ini, tapi buat agar bisa di atur secara parameterized dari API/GUI/.env (untuk CLI) dengan suggestion rentang waktu yang recomendasi ketika suatu waktu koneksi internet lemot atau target website aplikasinya yang lemot". Nilai bawaan tidak berubah. Rentang saran per waktu tunggu: 6–8, 10–15, 15–20 dan 10–20 detik. [Dasar rentangnya](../activities/2026-12-24-configurable-waits.md#why-these-suggested-ranges)
 
 #### Waits Q2 · Tempat mengaturnya
 
 **Q:** Cukup di `.env`, atau juga di GUI? Ditambahkan 2026-12-24.\
 **S:** `.env` saja. GUI memerlukan migrasi database baru, perubahan API dan bangun ulang GUI, untuk nilai yang jarang diubah.\
-**A:**
+**A:** Berbeda dari saran (2026-12-24, DEC-107): "GUI, API, MIGRASI database, .env (CLI)". Run dari API dan GUI memakai setelan di database, dan `.env` hanya berlaku untuk CLI.
 
 #### Waits Q3 · Nilai di luar batas
 
 **Q:** Bila nilainya di luar batas atau bukan angka, bolehkah TaskBot menolak mulai dengan pesan yang jelas? Ditambahkan 2026-12-24.\
 **S:** Ya, sebelum login. Memakai nilai bawaan diam-diam akan membuat Anda mengira setelannya berlaku.\
-**A:**
+**A:** Berbeda dari saran (2026-12-24, DEC-107): "Pakai default dengan peringatan". Peringatannya muncul di log CLI, di GUI sebelum dan sesudah menyimpan, dan di jawaban API. Nilai yang salah tidak pernah ditampilkan ulang di sana.
 
 ### Publication and privacy questions
 

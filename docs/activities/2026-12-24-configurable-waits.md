@@ -1,15 +1,93 @@
 # Wait times that can be configured, 2026-12-24
 
-[Issue #25](https://github.com/refido/TaskBot/issues/25) (W37). Branch `feature/configurable-wait-times` from
-`forge` `2523d10`. Nothing ran against the real shop, the real database, real reports or a real dotenv file.
+[Issue #25](https://github.com/refido/TaskBot/issues/25) (W37). The proposal came from branch
+`feature/configurable-wait-times` (`forge` `2523d10`, PR #31), the change from `feature/configurable-wait-settings`
+(`forge` `7664968`). Nothing ran against the real shop, the real database, real reports or a real dotenv file.
 
-**Status:** the inventory and the proposal are done. No setting has been built and no code has changed. The owner has
-[Waits Q1 to Q3](../plans/2026-11-26-plan-owner-questions-and-answers.md#wait-time-questions) and has not answered yet, so issue #25 stays open.
+**Status:** built, after the owner answered
+[Waits Q1 to Q3](../plans/2026-11-26-plan-owner-questions-and-answers.md#wait-time-questions) the same day (DEC-107). The defaults are
+unchanged, so nothing waits longer until the owner chooses it. Migration 013 has only run on disposable databases.
+[How to use it](../guides/operator-api-guide.md#wait-times)
+
+## What was built
+
+| Part | Behavior |
+| --- | --- |
+| One definition | `src/shared/wait_times.py` holds the name, default, suggestion and maximum of each wait. The CLI, API, terminal client and API documents read it, and the GUI gets it from the API |
+| CLI | Reads the four `TASKBOT_WAIT_…_SECONDS` lines of `.env` |
+| API and worker | Use the four columns of migration 013 and ignore those `.env` lines, so a run from the GUI never depends on them. Changes keep the login, `If-Match`, the history and "all or nothing" |
+| GUI | **Settings** shows the four waits with their suggestion. The form shows default, suggestion and maximum, and warns before and after saving |
+| `.env` import | `scripts/import_env_settings.py` also takes over the four lines, by the same rules |
+| Invalid value | The default is used, with a warning that names the setting, the reason and the value used. What was typed is never repeated, because a wrong line can hold anything. A decimal comma, `1e1` and `true` count as invalid |
+| Without migration 013 | Everything keeps working with the default waits. A change of a wait answers `409 wait_settings_not_installed`, and the GUI names the migration |
+
+**Through the API, only a supplied invalid wait is replaced.** Fields that were not sent stay as they are, and any other
+invalid setting still refuses the whole change. The coordinator set this rule for the owner's answer.
+
+**What did not change.** Which result is recorded for a customer, the evidence for a sale and the quota steps. A longer wait
+only gives the shop more time, so [F836](#f836--verified--a-late-puzzle-result-is-recorded-as-a-failed-puzzle) stays open.
+
+## Why these suggested ranges
+
+A throwaway probe set the waits through the real settings and ran the real account runner, page code and headless Firefox
+against a loopback shop. The shop answered at the speed of a slow connection, after a fixed time per answer, or both. One
+run per case; only the image matching was replaced.
+
+"Slow 4G" and "Slow 3G" follow the presets of Chrome DevTools: about 1.4 Mbit/s with 0.56 s per request
+([DebugBear](https://www.debugbear.com/blog/chrome-devtools-network-throttling)), and 0.4 Mbit/s with 2 s per request. **Assumed for the
+synthetic shop:** one request for the puzzle result, one of 150 KB for both pictures, and two each for the sale result
+and the stock.
+
+| Condition | Puzzle result | Picture | Sale result | Stock | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| Fast connection, fast shop | 0.1 s | 0.1 s | 0.1 s | 0.1 s | Default: completed |
+| Slow 4G | 0.6 s | 1.5 s | 1.6 s | 1.6 s | Maximum: completed |
+| Slow 3G | 2.1 s | 5.1 s | 5.3 s | 5.3 s | Default: **run failed at login**. Low suggestion: completed |
+| Shop needs 3 s per answer | 3.0 s | 3.0 s | 6.0 s | 6.0 s | Default: **run failed at login**. Low suggestion: completed |
+| Shop needs 5 s per answer | 5.0 s | 5.0 s | 10.0 s | 10.0 s | Low suggestion: **run failed at login**. Maximum: completed |
+| Slow 4G, 3 s per answer | 3.6 s | 4.4 s | 7.5 s | 7.5 s | Maximum: completed |
+| Slow 4G, 5 s per answer | 5.6 s | 6.4 s | 11.5 s | 11.5 s | High suggestion: completed |
+| Slow 3G, 3 s per answer | 5.0 s | 8.0 s | 11.3 s | 11.2 s | Maximum: completed |
+| Slow 3G, 5 s per answer | 7.0 s | 10.0 s | 15.2 s | 15.2 s | Low suggestion: **run failed at login**. High suggestion: completed |
+
+- **Low suggestion** (6, 10, 15 and 10 s): enough for a slow connection, or for a shop that needs 3 s per answer.
+- **High suggestion** (8, 15, 20 and 20 s): enough for both at once, up to Slow 3G with 5 s per answer.
+- **Not shown.** How slow the real shop gets, how many requests it needs, or how often a longer wait would help there.
+
+## Checks
+
+All data was synthetic. Database tests ran on disposable PostgreSQL 18 servers on `127.0.0.1`, and each run checked the host
+and the database name against its allow-list first.
+
+| Check | Result |
+| --- | --- |
+| **Python suite**, 5,964 tests in two parts | 5,960 passed, 4 skipped, 0 failed. The four skipped need the Windows right to make symbolic links |
+| New: `test_wait_times.py` (134) | Ranges and formats, each wait in the page code, the CLI, the worker's environment, warnings without the value, first two pictures only, a late sale still held as unconfirmed |
+| New: `test_wait_times_postgres.py` (40) | Install, undo and install again, statements of older versions, the same ranges in Python and SQL, rights, import, mixed and malformed requests, login, stale and concurrent changes, missing migration |
+| GUI tests | 549 passed in the default and the `fixture` build |
+| GUI client, real API and PostgreSQL | Read, changed, replaced an invalid value and read again. The two recovery page tests pass as well |
+| GUI pages as images | 1920×1080 and 1100×760 light, 720 px dark, and the form in both themes. Nothing cut off |
+| Golden master | Passed: 7 pairs, 56 business file comparisons |
+| Harness `api_direct`, `api_parity`, `api_db_settlement`, `api_input_settlement` | All pass |
+| Ruff, mypy, `cargo fmt`, clippy in all three builds, markdownlint, links | Clean |
+
+Seven of the 5,960 passed only in a second run. Two had failed because the PostgreSQL client was not on `PATH`, three need
+the archived golden folders and two a compiled GUI program. Each passed once it had what it needs, without a code change.
+
+**Not checked:** the real shop, the owner's database, and how often a longer wait helps there.
+
+## Rollback
+
+- **One wait:** set it back to its default in the GUI, or remove its line from `.env`. The next run uses it.
+- **The columns:** stop the API and the worker, then run
+  [013-wait-times.undo.sql](../../db_query/migrations/013-wait-times.undo.sql). The chosen waits are lost, other settings and the
+  history stay.
+- **The code:** older versions keep working with the four columns in place.
 
 ## Proposed shortlist
 
-Four settings in `.env`, for the CLI and the API worker. Without them nothing would change. The lowest allowed value
-would be today's value, so a wait could be made longer but never shorter.
+The proposal as the owner read it, for `.env` only. The defaults and maximums were built as proposed. Without the settings
+nothing would change. The lowest allowed value would be today's value, so a wait could be made longer but never shorter.
 
 | Setting | Default and range | What it waits for | When it is too short today |
 | --- | --- | --- | --- |

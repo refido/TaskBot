@@ -383,6 +383,13 @@ The worker still limits each claim group to 1,000 runs. Database-queue
 enablement is shown read-only. **Settings history rows** chooses how many
 changes to load (server default 50, up to 1000) for the unlocked session.
 
+**Wait times** shows how long a run waits for four steps of the shop. Make them longer when the internet
+connection or the shop is slow: the form shows the default, the suggestion and the maximum beside each
+one. An invalid value does not block the form. The form and the preview say that the default will be
+used, and the page repeats it after saving. A longer wait does not prove that no sale happened. If the page asks for
+migration 013, [install it first](operator-api-guide.md#install-the-wait-settings). Runs that `main.py`
+starts use `.env` instead.
+
 **Background illustrations** sets the drawings behind the pages to **Off**,
 **Dim** or **Standard**. The choice is saved on this PC.
 
