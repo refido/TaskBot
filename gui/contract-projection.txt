@@ -348,6 +348,7 @@ PATCH /v1/settings parameter header If-Match required=true {"pattern":"^\"?[0-9]
 PATCH /v1/settings request application/json required=true {"$ref":"#/components/schemas/SettingsPatch"}
 PATCH /v1/settings response 200 {"application/json":{"$ref":"#/components/schemas/SettingsOut"}}
 PATCH /v1/settings response 401 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
+PATCH /v1/settings response 409 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 PATCH /v1/settings response 412 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 PATCH /v1/settings response 422 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
 PATCH /v1/settings response 503 {"application/json":{"$ref":"#/components/schemas/ErrorResponse"}}
@@ -1395,6 +1396,10 @@ schema SessionExportOut.operator_id required=true {"type":"string"}
 schema SessionExportResult {"enum":["browser_missing","capability_disabled","credentials_unreadable","database_connection_lost","database_error","database_timeout","expired","export_failed","exported","files_unavailable","internal_error","interrupted","journal_needs_check","login_not_ended","operator_busy","operator_changed","operator_without_credentials","previous_login_not_ended","took_too_long","worker_stopped","writer_permissions"],"type":"string"}
 schema SessionExportsOut {"type":"object"}
 schema SessionExportsOut.exports required=true {"items":{"$ref":"#/components/schemas/SessionExportOut"},"type":"array"}
+schema SettingWarning {"type":"object"}
+schema SettingWarning.field required=true {"type":"string"}
+schema SettingWarning.reason required=true {"enum":["not_a_number","out_of_range"],"type":"string"}
+schema SettingWarning.used_seconds required=true {"type":"number"}
 schema SettingsChange {"type":"object"}
 schema SettingsChange.changed_at required=true {"format":"date-time","type":"string"}
 schema SettingsChange.changes required=true {"additionalProperties":{"additionalProperties":true,"type":"object"},"type":"object"}
@@ -1412,6 +1417,12 @@ schema SettingsOut.max_concurrent_accounts required=true {"anyOf":[{"type":"inte
 schema SettingsOut.updated_at required=true {"format":"date-time","type":"string"}
 schema SettingsOut.url_application required=true {"type":"string"}
 schema SettingsOut.version required=true {"type":"integer"}
+schema SettingsOut.wait_login_stock_seconds required=true {"anyOf":[{"type":"null"},{"type":"number"}]}
+schema SettingsOut.wait_puzzle_image_seconds required=true {"anyOf":[{"type":"null"},{"type":"number"}]}
+schema SettingsOut.wait_puzzle_result_seconds required=true {"anyOf":[{"type":"null"},{"type":"number"}]}
+schema SettingsOut.wait_ranges required=false {"items":{"$ref":"#/components/schemas/WaitRangeOut"},"type":"array"}
+schema SettingsOut.wait_sale_result_seconds required=true {"anyOf":[{"type":"null"},{"type":"number"}]}
+schema SettingsOut.warnings required=false {"items":{"$ref":"#/components/schemas/SettingWarning"},"type":"array"}
 schema SettingsPatch {"additionalProperties":false,"type":"object"}
 schema SettingsPatch.batch_retention_days required=false {"anyOf":[{"maximum":3650.0,"minimum":1.0,"type":"integer"},{"type":"null"}]}
 schema SettingsPatch.customer_update_jitter_seconds required=false {"anyOf":[{"minimum":0.0,"type":"number"},{"type":"null"}]}
@@ -1423,6 +1434,10 @@ schema SettingsPatch.max_attempts required=false {"anyOf":[{"maximum":10.0,"mini
 schema SettingsPatch.max_batch_size required=false {"anyOf":[{"maximum":50000.0,"minimum":1.0,"type":"integer"},{"type":"null"}]}
 schema SettingsPatch.max_concurrent_accounts required=false {"anyOf":[{"minimum":1.0,"type":"integer"},{"type":"null"}]}
 schema SettingsPatch.url_application required=false {"anyOf":[{"type":"null"},{"type":"string"}]}
+schema SettingsPatch.wait_login_stock_seconds required=false {"anyOf":[{"maximum":30.0,"minimum":5.0,"type":"number"},{"type":"null"}]}
+schema SettingsPatch.wait_puzzle_image_seconds required=false {"anyOf":[{"maximum":20.0,"minimum":5.0,"type":"number"},{"type":"null"}]}
+schema SettingsPatch.wait_puzzle_result_seconds required=false {"anyOf":[{"maximum":10.0,"minimum":3.5,"type":"number"},{"type":"null"}]}
+schema SettingsPatch.wait_sale_result_seconds required=false {"anyOf":[{"maximum":30.0,"minimum":10.0,"type":"number"},{"type":"null"}]}
 schema StaleResponse {"type":"object"}
 schema StaleResponse.error required=true {"$ref":"#/components/schemas/ErrorBody"}
 schema StaleResponse.preview required=true {"$ref":"#/components/schemas/CorrectionPreview"}
@@ -1465,6 +1480,12 @@ schema VerifiedSale {"additionalProperties":false,"type":"object"}
 schema VerifiedSale.expected_state required=true {"const":"needs_receipt_check","type":"string"}
 schema VerifiedSale.operator_id required=true {"maxLength":128,"minLength":1,"type":"string"}
 schema VerifiedSale.receipt_time required=true {"format":"date-time","type":"string"}
+schema WaitRangeOut {"type":"object"}
+schema WaitRangeOut.default_seconds required=true {"type":"number"}
+schema WaitRangeOut.field required=true {"type":"string"}
+schema WaitRangeOut.maximum_seconds required=true {"type":"number"}
+schema WaitRangeOut.slow_from_seconds required=true {"type":"number"}
+schema WaitRangeOut.slow_to_seconds required=true {"type":"number"}
 schema WibDay {"anyOf":[{"format":"date","type":"string"},{"type":"null"}]}
 schema WorkerStatusOut {"type":"object"}
 schema WorkerStatusOut.checked_at required=true {"format":"date-time","type":"string"}

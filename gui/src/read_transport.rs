@@ -209,6 +209,17 @@ pub fn settings_view(
 ) -> read::Settings {
     read::Settings {
         etag,
+        waits: waits(&settings),
+        replaced: settings
+            .warnings
+            .iter()
+            .filter_map(|warning| {
+                Some((
+                    read::WaitTime::from_field(&warning.field)?,
+                    warning.used_seconds,
+                ))
+            })
+            .collect(),
         version: settings.version,
         shop_url: safe_shop_url(&settings.url_application),
         headless: settings.headless,
@@ -232,6 +243,37 @@ pub fn settings_view(
                     .collect(),
             })
             .collect(),
+    }
+}
+
+fn waits(settings: &wire::Settings) -> read::Waits {
+    if settings.wait_ranges.is_empty() {
+        return read::Waits::Unknown;
+    }
+    let known: Vec<_> = settings
+        .wait_ranges
+        .iter()
+        .filter_map(|range| {
+            let time = read::WaitTime::from_field(&range.field)?;
+            let seconds = match time {
+                read::WaitTime::PuzzleResult => settings.wait_puzzle_result_seconds,
+                read::WaitTime::PuzzlePicture => settings.wait_puzzle_image_seconds,
+                read::WaitTime::SaleResult => settings.wait_sale_result_seconds,
+                read::WaitTime::LoginStock => settings.wait_login_stock_seconds,
+            };
+            Some(read::Wait {
+                time,
+                seconds: seconds?,
+                default: range.default_seconds,
+                slow: [range.slow_from_seconds, range.slow_to_seconds],
+                longest: range.maximum_seconds,
+            })
+        })
+        .collect();
+    if known.is_empty() {
+        read::Waits::NotInstalled
+    } else {
+        read::Waits::Known(known)
     }
 }
 
@@ -261,7 +303,7 @@ fn setting_label(field: &str) -> &'static str {
         "max_batch_size" => "Batch size",
         "batch_retention_days" => "Batch retention",
         "max_attempts" => "Attempts",
-        _ => "Other setting",
+        _ => read::WaitTime::from_field(field).map_or("Other setting", read::WaitTime::label),
     }
 }
 

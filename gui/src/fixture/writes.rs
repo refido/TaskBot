@@ -17,6 +17,8 @@ pub(super) fn seed_settings(scenario: Scenario, now: DateTime<Utc>) -> Settings 
     #[cfg(test)]
     let database_queue_enabled =
         database_queue_enabled || matches!(scenario, Scenario::RunServerError);
+    // A database from before migration 013 has no place for the wait times.
+    let installed = !matches!(scenario, Scenario::ReadOnly);
     Settings {
         url_application: "http://127.0.0.1:9100".into(),
         headless: true,
@@ -35,6 +37,26 @@ pub(super) fn seed_settings(scenario: Scenario, now: DateTime<Utc>) -> Settings 
         batch_retention_days: 7,
         max_attempts: 3,
         database_queue_enabled,
+        wait_puzzle_result_seconds: installed.then_some(3.5),
+        wait_puzzle_image_seconds: installed.then_some(5.0),
+        wait_sale_result_seconds: installed.then_some(17.5),
+        wait_login_stock_seconds: installed.then_some(5.0),
+        // The numbers of `src/shared/wait_times.py`.
+        wait_ranges: [
+            ("wait_puzzle_result_seconds", 3.5, 6.0, 8.0, 10.0),
+            ("wait_puzzle_image_seconds", 5.0, 10.0, 15.0, 20.0),
+            ("wait_sale_result_seconds", 10.0, 15.0, 20.0, 30.0),
+            ("wait_login_stock_seconds", 5.0, 10.0, 20.0, 30.0),
+        ]
+        .map(|(field, default, from, to, maximum)| WaitRange {
+            field: field.into(),
+            default_seconds: default,
+            slow_from_seconds: from,
+            slow_to_seconds: to,
+            maximum_seconds: maximum,
+        })
+        .into(),
+        warnings: vec![],
         version: 1,
         updated_at: now,
     }
@@ -322,6 +344,54 @@ fn invalid(field: &'static str, position: Option<u64>, reason: &'static str) -> 
         .into_response()
 }
 
+/// Like the backend: an invalid wait becomes its default, with a warning.
+fn patch_waits(settings: &mut Settings, body: &SettingsPatch) -> Vec<SettingWarning> {
+    let mut warnings = vec![];
+    for (range, sent, saved) in settings
+        .wait_ranges
+        .iter()
+        .zip([
+            (
+                body.wait_puzzle_result_seconds,
+                &mut settings.wait_puzzle_result_seconds,
+            ),
+            (
+                body.wait_puzzle_image_seconds,
+                &mut settings.wait_puzzle_image_seconds,
+            ),
+            (
+                body.wait_sale_result_seconds,
+                &mut settings.wait_sale_result_seconds,
+            ),
+            (
+                body.wait_login_stock_seconds,
+                &mut settings.wait_login_stock_seconds,
+            ),
+        ])
+        .map(|(range, (sent, saved))| (range, sent, saved))
+    {
+        let Some(sent) = sent else { continue };
+        let allowed = range.default_seconds..=range.maximum_seconds;
+        *saved = Some(match sent {
+            Some(seconds) if allowed.contains(&seconds) => seconds,
+            _ => {
+                warnings.push(SettingWarning {
+                    field: range.field.clone(),
+                    reason: if sent.is_some() {
+                        "out_of_range"
+                    } else {
+                        "not_a_number"
+                    }
+                    .into(),
+                    used_seconds: range.default_seconds,
+                });
+                range.default_seconds
+            }
+        });
+    }
+    warnings
+}
+
 fn settings_response(settings: &Settings) -> Response {
     (
         [(header::ETAG, format!("\"{}\"", settings.version))],
@@ -363,6 +433,24 @@ pub(super) async fn patch_settings(
     {
         return invalid("url_application", None, "not_a_url");
     }
+    if settings.wait_sale_result_seconds.is_none()
+        && [
+            body.wait_puzzle_result_seconds,
+            body.wait_puzzle_image_seconds,
+            body.wait_sale_result_seconds,
+            body.wait_login_stock_seconds,
+        ]
+        .iter()
+        .any(Option::is_some)
+    {
+        return fixture_error(
+            StatusCode::CONFLICT,
+            "wait_settings_not_installed",
+            "The database has no wait time settings yet.",
+        )
+        .into_response();
+    }
+    let warnings = patch_waits(settings, &body);
     if let Some(url) = body.url_application {
         settings.url_application = url;
     }
@@ -382,7 +470,10 @@ pub(super) async fn patch_settings(
     );
     let turned_off = body.database_queue_enabled == Some(false);
     settings.version += 1;
-    let response = settings_response(settings);
+    let response = settings_response(&Settings {
+        warnings,
+        ..settings.clone()
+    });
     if turned_off {
         // Like the backend: queued database runs are cancelled with
         // `database_queue_disabled` when the queue is switched off.

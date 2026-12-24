@@ -296,6 +296,14 @@ fn page_status(ui: &mut Ui, model: &Model) {
     if let Some(notice) = model.editor.notice {
         ui.label(notice);
     }
+    for (time, seconds) in &model.editor.replaced {
+        let name = time.label();
+        sentence(
+            ui,
+            Tone::Warning,
+            format!("{name}: that value is not allowed, so the default of {seconds} s was saved."),
+        );
+    }
     if let Some(notice) = model.local_notice {
         ui.label(notice);
     }

@@ -430,6 +430,7 @@ fn settings(ui: &mut Ui, model: &Model, draft: &mut SettingsDraft, intents: &mut
         ui.add(egui::DragValue::new(&mut draft.max_attempts).range(1..=10))
             .labelled_by(label);
     });
+    super::waits::show(ui, &mut draft.waits);
     if !editor.review.is_empty() {
         crate::theme::strong(ui, "Proposed changes");
         let rows: Vec<_> = editor
@@ -447,8 +448,8 @@ fn settings(ui: &mut Ui, model: &Model, draft: &mut SettingsDraft, intents: &mut
     }
 }
 
-fn values(draft: &SettingsDraft) -> [(&'static str, String); 9] {
-    [
+fn values(draft: &SettingsDraft) -> Vec<(&'static str, String)> {
+    let mut values = vec![
         ("Shop URL", draft.shop_url.clone()),
         ("Headless", draft.headless.to_string()),
         ("Customer-number masking", draft.mask_nik.to_string()),
@@ -463,7 +464,14 @@ fn values(draft: &SettingsDraft) -> [(&'static str, String); 9] {
         ("Batch size", draft.max_batch_size.to_string()),
         ("Batch retention", draft.retention_days.to_string()),
         ("Attempts", draft.max_attempts.to_string()),
-    ]
+    ];
+    values.extend(
+        draft
+            .waits
+            .iter()
+            .map(|draft| (draft.wait.time.label(), draft.outcome())),
+    );
+    values
 }
 
 pub fn intake(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {

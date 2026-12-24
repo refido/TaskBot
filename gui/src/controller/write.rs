@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    edit::{self, Change, FieldIssue, Form, OperatorDraft, SettingsDraft},
-    read::{self, Data},
+    edit::{self, Change, FieldIssue, Form, OperatorDraft, SettingsDraft, waits::seconds},
+    read::{self, Data, WaitTime},
     wire::{Credentials, OperatorCreate, OperatorPatch, SettingsPatch},
 };
 use write_policy::{BatchSubmission, SettingsBaseline};
@@ -404,6 +404,7 @@ impl Controller {
         self.model.editor.busy = true;
         self.model.editor.batch_confirm = false;
         self.model.editor.notice = None;
+        self.model.editor.replaced.clear();
         self.model.editor.issues.clear();
     }
 
@@ -428,6 +429,7 @@ impl Controller {
                 self.close_editor();
                 self.model.editor.notice = Some(match success {
                     WriteSuccess::Settings(settings) => {
+                        self.model.editor.replaced.clone_from(&settings.replaced);
                         self.model.batch_limit = Some(settings.max_batch_size);
                         self.model.read = Some(Data::Settings(*settings));
                         "Settings saved."
@@ -659,6 +661,23 @@ fn settings_delta(before: &SettingsDraft, after: &SettingsDraft) -> (SettingsPat
         after.max_attempts,
         |v: u64| v.to_string()
     );
+    for (before, after) in before.waits.iter().zip(&after.waits) {
+        if before.number() == after.number() {
+            continue;
+        }
+        let time = after.wait.time;
+        *match time {
+            WaitTime::PuzzleResult => &mut patch.wait_puzzle_result_seconds,
+            WaitTime::PuzzlePicture => &mut patch.wait_puzzle_image_seconds,
+            WaitTime::SaleResult => &mut patch.wait_sale_result_seconds,
+            WaitTime::LoginStock => &mut patch.wait_login_stock_seconds,
+        } = Some(after.number());
+        changes.push(Change {
+            field: time.label(),
+            before: seconds(before.wait.seconds),
+            after: after.outcome(),
+        });
+    }
     (patch, changes)
 }
 
@@ -679,6 +698,16 @@ fn reapply(before: &SettingsDraft, proposed: &SettingsDraft, latest: &mut Settin
     if before.cap() != proposed.cap() {
         latest.limited = proposed.limited;
         latest.concurrency = proposed.concurrency;
+    }
+    for (before, proposed) in before.waits.iter().zip(&proposed.waits) {
+        if before.text != proposed.text
+            && let Some(wait) = latest
+                .waits
+                .iter_mut()
+                .find(|wait| wait.wait.time == proposed.wait.time)
+        {
+            wait.text.clone_from(&proposed.text);
+        }
     }
 }
 

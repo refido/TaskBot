@@ -178,8 +178,39 @@ pub struct Settings {
     pub batch_retention_days: u64,
     pub max_attempts: u64,
     pub database_queue_enabled: bool,
+    // `null` without migration 013. An older API does not send these six at all.
+    #[serde(default)]
+    pub wait_puzzle_result_seconds: Option<f64>,
+    #[serde(default)]
+    pub wait_puzzle_image_seconds: Option<f64>,
+    #[serde(default)]
+    pub wait_sale_result_seconds: Option<f64>,
+    #[serde(default)]
+    pub wait_login_stock_seconds: Option<f64>,
+    #[serde(default)]
+    pub wait_ranges: Vec<WaitRange>,
+    /// Only in the answer to a change.
+    #[serde(default)]
+    pub warnings: Vec<SettingWarning>,
     pub version: u64,
     pub updated_at: Instant,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct WaitRange {
+    pub field: String,
+    pub default_seconds: f64,
+    pub slow_from_seconds: f64,
+    pub slow_to_seconds: f64,
+    pub maximum_seconds: f64,
+}
+
+/// An invalid value was replaced. The API never repeats that value.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SettingWarning {
+    pub field: String,
+    pub reason: String,
+    pub used_seconds: f64,
 }
 
 fn supplied<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
@@ -249,6 +280,31 @@ pub struct SettingsPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub database_queue_enabled: Option<bool>,
+    // `null` asks for the default: the text in the form was not a number.
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wait_puzzle_result_seconds: Option<Option<f64>>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wait_puzzle_image_seconds: Option<Option<f64>>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wait_sale_result_seconds: Option<Option<f64>>,
+    #[serde(
+        default,
+        deserialize_with = "supplied",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub wait_login_stock_seconds: Option<Option<f64>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -536,6 +592,8 @@ mod tests {
     fn settings_patch_omitted_set_and_null() {
         for json in [
             "{}",
+            r#"{"wait_sale_result_seconds":null}"#,
+            r#"{"wait_puzzle_result_seconds":7.5,"wait_login_stock_seconds":12.0}"#,
             r#"{"max_concurrent_accounts":null}"#,
             r#"{"max_concurrent_accounts":3}"#,
             r#"{"mask_nik":false}"#,
