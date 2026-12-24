@@ -414,6 +414,16 @@ impl Controller {
         }
         self.drafts.credentials = edit::CredentialDraft::default();
         self.model.editor.busy = false;
+        if matches!(
+            &completion.result,
+            Ok(WriteSuccess::Settings(_) | WriteSuccess::QueueSwitched(_))
+                | Err(WriteIssue::StaleSettings(_)
+                    | WriteIssue::StaleQueueSwitch(_)
+                    | WriteIssue::Uncertain(_))
+        ) {
+            // The settings may be new, and a masking check from before says nothing about them.
+            self.model.privacy.ask_again();
+        }
         if self.model.run_queue.pending_submission
             && !matches!(
                 &completion.result,

@@ -1,5 +1,5 @@
-//! The DB2 preview screen. Numbers stay masked on screen until the owner reveals them, and
-//! only when the Settings mask is off.
+//! The DB2 preview screen. Numbers stay masked on screen until the owner reveals them or
+//! turns privacy mode off, and only when the Settings mask is off.
 
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, Ui};
@@ -13,6 +13,7 @@ use crate::{
     customer::Row,
     facts::{self, fact},
     model::{Problem, wib},
+    privacy::{Gate, Privacy},
     status::{Tone, dot, sentence},
     theme::card,
 };
@@ -41,7 +42,13 @@ pub fn switch_note(ui: &mut Ui, screen: &Screen) {
     }
 }
 
-pub fn show(ui: &mut Ui, screen: &mut Screen, now: DateTime<Utc>, intents: &mut Vec<Action>) {
+pub fn show(
+    ui: &mut Ui,
+    screen: &mut Screen,
+    privacy: &Privacy,
+    now: DateTime<Utc>,
+    intents: &mut Vec<Action>,
+) {
     crate::theme::title(ui, "DB2 customer selection preview", 26.);
     if screen.available == Some(false) {
         ui.label(SWITCH_OFF);
@@ -61,7 +68,7 @@ pub fn show(ui: &mut Ui, screen: &mut Screen, now: DateTime<Utc>, intents: &mut 
     if let Some(notice) = screen.notice {
         sentence(ui, Tone::Warning, notice);
     }
-    list(ui, screen, intents);
+    list(ui, screen, privacy, intents);
     card(ui, |ui| manual(ui, screen, intents));
     card(ui, |ui| day(ui, screen, now, intents));
 }
@@ -152,7 +159,7 @@ fn controls(ui: &mut Ui, screen: &mut Screen, intents: &mut Vec<Action>) {
     });
 }
 
-fn list(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
+fn list(ui: &mut Ui, screen: &Screen, privacy: &Privacy, intents: &mut Vec<Action>) {
     let Some(page) = &screen.page else {
         if screen.problem.is_none() {
             if screen.busy {
@@ -196,8 +203,10 @@ fn list(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
                 "The list changed between pages. Counts and order are from the latest read; load the preview again to start over.",
             );
         }
-        screen.numbers.explain(ui);
-        if screen.allows_reveal {
+        // A failed read takes the rows away, so rows on screen are always from the last one.
+        let gate = privacy.gate(screen.settings_version, true);
+        crate::privacy::view::line(ui, gate, screen.numbers);
+        if screen.allows_reveal && gate == Gate::Manual {
             let mut reveal = screen.reveal;
             if ui
                 .add_enabled(
@@ -232,7 +241,8 @@ fn list(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
         if page.rows.is_empty() {
             ui.label("No customer rows");
         } else {
-            table(ui, &page.rows, screen.reveal && screen.allows_reveal);
+            let reveal = screen.allows_reveal && gate.reveals(screen.reveal);
+            table(ui, &page.rows, reveal);
         }
     });
 }

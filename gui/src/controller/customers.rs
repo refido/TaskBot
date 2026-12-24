@@ -40,7 +40,7 @@ impl Controller {
     }
 
     pub(super) fn customer_query(&self) -> Option<Query> {
-        if !self.customer_pending {
+        if !self.customer_pending && !self.customers_refresh() {
             return None;
         }
         let browse = &self.model.customers;
@@ -58,6 +58,16 @@ impl Controller {
             operator: browse.operator.clone(),
             view,
         })
+    }
+
+    /// With privacy mode off, a page that has rows is read again like every other page, so
+    /// that full numbers never stand beside old data. Otherwise the owner refreshes it.
+    fn customers_refresh(&self) -> bool {
+        !self.model.privacy.is_on()
+            && !self.drafts.anomaly.active
+            && !self.drafts.db2.active
+            && matches!(&self.model.read, Some(Data::Customers(page))
+                if matches!(page.result, Ok(Some(_))))
     }
 
     pub(super) fn customer_action(&mut self, action: Action, clock: &Clock) {

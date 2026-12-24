@@ -7,6 +7,8 @@ use crate::{
     dedupe::{self, Action, Allocation, Area, Job, JobStatus, Pair, Review, State, Table},
     facts::{self, fact},
     model::{Model, wib},
+    number_visibility,
+    privacy::Gate,
     status::{Tone, sentence},
     theme::card,
 };
@@ -97,6 +99,7 @@ pub fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                     });
                 });
                 if page.total == 0 { return; }
+                let gate = model.privacy.gate(page.reveal_version, state.fresh);
                 card(ui, |ui| {
                     crate::theme::bar(ui, |ui| {
                         let first = if page.rows.is_empty() {
@@ -124,7 +127,14 @@ pub fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                             intents,
                         );
                     });
-                    if !page.rows.is_empty() {
+                    if !page.rows.is_empty() && gate != Gate::Manual {
+                        let rows = page.rows.iter().map(|pair| pair.nik.as_str());
+                        let numbers = number_visibility::Page {
+                            masked: false,
+                            tally: number_visibility::Tally::of(rows),
+                        };
+                        crate::privacy::view::line(ui, gate, numbers);
+                    } else if !page.rows.is_empty() {
                         let mut reveal = state.reveal_until.is_some() && state.fresh;
                         if ui
                             .add_enabled(
@@ -151,7 +161,9 @@ pub fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                         for (index, (ui, pair)) in cols.iter_mut().zip(pairs).enumerate() {
                             let position = page.offset + row * columns + index + 1;
                             ui.push_id(&pair.pair_id, |ui| {
-                                card(ui, |ui| preview_pair(ui, state, pair, position, intents))
+                                card(ui, |ui| {
+                                    preview_pair(ui, state, gate, pair, position, intents)
+                                })
                             });
                         }
                     });
@@ -169,6 +181,7 @@ fn action(ui: &mut Ui, enabled: bool, label: &str, action: Action, intents: &mut
 fn preview_pair(
     ui: &mut Ui,
     state: &State,
+    gate: Gate,
     pair: &Pair,
     position: usize,
     intents: &mut Vec<Intent>,
@@ -177,10 +190,8 @@ fn preview_pair(
     let mut selected = selection.is_some();
     let mut approved = selection.is_some_and(|selection| selection.approved);
     ui.horizontal_wrapped(|ui| {
-        crate::theme::strong(
-            ui,
-            pair.number_label(state.reveal_until.is_some() && state.fresh),
-        );
+        let manual = state.reveal_until.is_some() && state.fresh;
+        crate::theme::strong(ui, pair.number_label(gate.reveals(manual)));
         ui.label(pair.area.label());
         if let Some(remove) = pair.removable() {
             ui.label(format!(

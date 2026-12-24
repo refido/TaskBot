@@ -7,12 +7,13 @@ use crate::{
     controller::{BrowseIntent, Intent},
     facts::{self, Fact, fact},
     model::{Page, wib},
+    privacy::{self, Privacy, Why},
     recovery::{Action, Decision, Detail, Event, EventState, JournalState, State},
     status::{Tone, sentence},
     theme::card,
 };
 
-pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
+pub fn show(ui: &mut Ui, state: &State, privacy: &Privacy, intents: &mut Vec<Intent>) {
     egui::ScrollArea::vertical()
         .id_salt("recovery")
         .show(ui, |ui| {
@@ -77,7 +78,7 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
                     sentence(ui, Tone::Good, "No outstanding journal events.");
                 }
                 if state.selection.is_some() {
-                    card(ui, |ui| detail_card(ui, state, intents));
+                    card(ui, |ui| detail_card(ui, state, privacy, intents));
                 }
                 let mut visible = 0;
                 ui.columns(if ui.available_width() >= 1100. { 2 } else { 1 }, |cols| {
@@ -259,7 +260,7 @@ fn event_summary(ui: &mut Ui, event: &Event) {
     facts::show(ui, &event_facts(event));
 }
 
-fn detail_card(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
+fn detail_card(ui: &mut Ui, state: &State, privacy: &Privacy, intents: &mut Vec<Intent>) {
     crate::theme::bar(ui, |ui| {
         crate::theme::title(ui, "Event evidence", 20.);
         if ui.button("Close event").clicked() {
@@ -280,11 +281,14 @@ fn detail_card(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
         crate::skeleton::lines(ui, 5);
     }
     crate::theme::bar(ui, |ui| {
-        if let Some(number) = &state.number {
+        let number = state.number.as_ref();
+        if let Some(number) = number.filter(|_| privacy.allows() || state.reveal_until.is_some()) {
             ui.label(format!("Customer number: {}", number.as_str()));
-            if ui.button("Hide number").clicked() {
+            if state.reveal_until.is_some() && ui.button("Hide number").clicked() {
                 intents.push(Intent::Recovery(Action::HideNumber));
             }
+        } else if !privacy.allows_manual() {
+            ui.weak(privacy::view::reason(Why::Unwatched));
         } else if (state.detail.is_some() || state.inventory_problem.is_some())
             && ui
                 .add_enabled(state.loading.is_none(), egui::Button::new("Show number"))

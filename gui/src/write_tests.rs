@@ -1220,6 +1220,7 @@ async fn chosen_history_limit_reaches_the_settings_read() {
     let poll_for = |query| Poll {
         query,
         summary: Default::default(),
+        numbers: false,
         finished_totals: Default::default(),
         generation: 1,
         session: 1,

@@ -40,6 +40,7 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mu
         });
         ui.weak("Saved on this PC. Only the drawings behind the pages change.");
     });
+    crate::privacy::view::settings(ui, &model.privacy, intents);
     if model.holds_enabled {
         card(ui, |ui| {
             let mut chosen = None;

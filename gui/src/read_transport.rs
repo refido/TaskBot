@@ -133,16 +133,27 @@ pub async fn read(api: &Api, poll: &Poll) -> Result<Data, Problem> {
                 api.get::<Vec<wire::BatchItem>>(token, &path, &query),
             )
             .map_err(problem)?;
+            // The settings come after the rows: masking that was turned on in between counts.
+            let allowed = if poll.numbers {
+                let (settings, _) = api.settings(token).await.map_err(problem)?;
+                (!settings.mask_nik).then_some(settings.version)
+            } else {
+                None
+            };
+            let mut values = Vec::new();
             Data::Batch(read::BatchDetail {
                 batch: batch(info),
                 items: rows
                     .into_iter()
                     .map(|item| {
-                        let customer =
-                            zeroize::Zeroizing::new(item.customer_number.unwrap_or_default());
+                        let number = item.customer_number.map(zeroize::Zeroizing::new);
+                        let customer = read::masked(number.as_deref().map(String::as_str));
+                        if allowed.is_some() {
+                            values.push(number);
+                        }
                         read::BatchItem {
                             position: item.position,
-                            customer: read::masked(Some(&customer)),
+                            customer,
                             state: match item.state {
                                 wire::BatchItemState::Pending => "Pending",
                                 wire::BatchItemState::InRun => "In run",
@@ -157,6 +168,10 @@ pub async fn read(api: &Api, poll: &Poll) -> Result<Data, Problem> {
                         }
                     })
                     .collect(),
+                numbers: allowed.map(|settings_version| read::ItemNumbers {
+                    settings_version,
+                    values,
+                }),
             })
         }
         Query::Runs {
@@ -188,17 +203,9 @@ pub async fn read(api: &Api, poll: &Poll) -> Result<Data, Problem> {
                 .map_err(problem)?;
             Data::Runs(rows.into_iter().map(run).collect())
         }
-        Query::Run { id, .. } | Query::RevealReport(id) => Data::Run(Box::new(
-            run_detail(
-                api,
-                token,
-                *id,
-                &poll.query,
-                poll.finished_totals.get(id).copied(),
-                &poll.summary,
-            )
-            .await?,
-        )),
+        Query::Run { id, .. } | Query::RevealReport(id) => {
+            Data::Run(Box::new(run_detail(api, poll, *id).await?))
+        }
     })
 }
 
@@ -482,14 +489,10 @@ mod review_tests {
     }
 }
 
-async fn run_detail(
-    api: &Api,
-    token: &str,
-    id: Uuid,
-    query: &Query,
-    cached: Option<Counts>,
-    summary_request: &summary::Request,
-) -> Result<read::RunDetail, Problem> {
+async fn run_detail(api: &Api, poll: &Poll, id: Uuid) -> Result<read::RunDetail, Problem> {
+    let token = poll.token.as_str();
+    let query = &poll.query;
+    let cached = poll.finished_totals.get(&id).copied();
     let item = api.run(token, id).await.map_err(problem)?;
     let linked = item.report_run_id.is_some();
     let mut totals_final = false;
@@ -530,6 +533,7 @@ async fn run_detail(
         }
     };
     let mut report_hint = None;
+    let mut numbers_version = None;
     let items = if matches!(
         query,
         Query::Run {
@@ -552,7 +556,10 @@ async fn run_detail(
                                 report_hint =
                                     Some("Customer-number masking is enabled in Settings.")
                             }
-                            Ok(_) => reveal = matches!(query, Query::RevealReport(_)),
+                            Ok((settings, _)) => {
+                                reveal = poll.numbers || matches!(query, Query::RevealReport(_));
+                                numbers_version = reveal.then_some(settings.version);
+                            }
                             Err(error) => {
                                 if matches!(problem(error), Problem::Unauthorized) {
                                     return Err(Problem::Unauthorized);
@@ -577,12 +584,13 @@ async fn run_detail(
     } else {
         None
     };
-    let summary = fetch_summary(api, token, &item, summary_request).await?;
+    let summary = fetch_summary(api, token, &item, &poll.summary).await?;
     Ok(read::RunDetail {
         run: run(item),
         report,
         totals_final,
         items,
+        numbers_version,
         report_hint,
         summary,
     })

@@ -1405,6 +1405,7 @@ mod tests {
     fn poll() -> Poll {
         Poll {
             summary: Default::default(),
+            numbers: false,
             query: crate::read::Query::Dashboard,
             finished_totals: Default::default(),
             generation: 1,

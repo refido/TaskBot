@@ -191,6 +191,7 @@ pub struct Page {
 pub struct PageResult {
     pub operators: Vec<Operator>,
     pub operator: Option<String>,
+    pub settings_version: u64,
     pub allows_reveal: bool,
     pub numbers: crate::number_visibility::Page,
     pub page: Option<Page>,
@@ -431,6 +432,7 @@ pub struct Screen {
     pub page: Option<Page>,
     pub list_changed: bool,
     pub reveal: bool,
+    pub settings_version: Option<u64>,
     pub allows_reveal: bool,
     pub numbers: crate::number_visibility::Page,
     pub manual: Manual,
@@ -443,6 +445,16 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// The API masks numbers now, so the ones from before must go. The rows stay.
+    pub fn drop_numbers(&mut self) {
+        self.reveal = false;
+        self.allows_reveal = false;
+        self.numbers.masked = true;
+        if let Some(page) = &mut self.page {
+            crate::customer::forget_numbers(&mut page.rows);
+        }
+    }
+
     pub fn day(&self) -> &Day {
         const IDLE: Day = Day::Idle;
         self.operator

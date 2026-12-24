@@ -31,6 +31,8 @@ struct App {
     owner_action_task: Option<crate::owner_action::transport::Task>,
     session_export_task: Option<crate::session_export::transport::Task>,
     rekap_capture_task: Option<crate::rekap_capture::transport::Task>,
+    privacy_task: Option<crate::privacy::Task>,
+    window: crate::window::Watch,
     db2_probe: Option<crate::db2_preview::transport::Task>,
     /// DB2 requests in flight, each with the token it was sent with. A request is never
     /// dropped unanswered: an open that answers after Lock must still be discarded.
@@ -85,6 +87,10 @@ pub fn run() -> eframe::Result {
                 controller.model.hold_label = preferences.load_hold_label();
                 controller.model.backdrop = preferences.load_backdrop();
             }
+            let window = crate::window::Watch::start(cc);
+            if !window.works() {
+                controller.model.privacy.window_unwatched();
+            }
             controller.model.page = saved.page;
             controller.model.vault_enabled = cfg!(windows) && !session_override;
             Ok(Box::new(App {
@@ -104,6 +110,8 @@ pub fn run() -> eframe::Result {
                 owner_action_task: None,
                 session_export_task: None,
                 rekap_capture_task: None,
+                privacy_task: None,
+                window,
                 db2_probe: None,
                 db2_tasks: Vec::new(),
                 #[cfg(all(feature = "bench", windows))]
@@ -129,8 +137,15 @@ impl eframe::App for App {
             elapsed: self.start.elapsed(),
             utc: Utc::now(),
         };
-        let visible = ctx.input(|input| !input.viewport().minimized.unwrap_or(false))
-            && window_visible(_frame);
+        // One frame counts as hidden for each time the window was out of view, also when it
+        // is back by now. The next frame goes on as usual.
+        let left = self.window.take_left();
+        if left {
+            ctx.request_repaint();
+        }
+        let visible = !left
+            && self.window.in_view()
+            && ctx.input(|input| !input.viewport().minimized.unwrap_or(false));
 
         // Drain completions.
         while let Some(reply) = self.transport.as_mut().and_then(Transport::next) {
@@ -177,6 +192,8 @@ impl eframe::App for App {
         {
             self.controller.complete(rejected, &clock);
         }
+        // After the controller has seen a hidden window, and before the next wake is set.
+        self.poll_privacy(ctx, &clock);
         if visible && let Some(delay) = self.controller.wake_after(&clock) {
             ctx.request_repaint_after(delay);
         }
@@ -339,6 +356,30 @@ impl App {
                 session,
                 move || context.request_repaint(),
             ));
+        }
+    }
+
+    /// Whether the API masks numbers, asked beside the page's poll while privacy mode is off.
+    fn poll_privacy(&mut self, ctx: &egui::Context, clock: &Clock) {
+        if let Some(task) = &self.privacy_task
+            && let Some(reply) = task.poll()
+        {
+            self.controller.privacy_reply(task.session(), reply, clock);
+            self.privacy_task = None;
+        }
+        if let Some((ticket, token)) = self.controller.privacy_take_check(clock) {
+            let context = ctx.clone();
+            match self.origin.clone().and_then(Api::from_origin) {
+                Ok(api) => {
+                    self.privacy_task = Some(crate::privacy::Task::spawn(
+                        "taskbot-privacy-check",
+                        ticket,
+                        move || context.request_repaint(),
+                        async move { crate::privacy::check(&api, token.as_str()).await },
+                    ));
+                }
+                Err(_) => self.controller.privacy_reply(ticket, None, clock),
+            }
         }
     }
 
@@ -634,25 +675,6 @@ impl App {
             self.controller.model.local_notice = Some("Could not save desktop preferences.");
         }
     }
-}
-
-#[cfg(windows)]
-fn window_visible(frame: &eframe::Frame) -> bool {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
-    let Ok(handle) = frame.window_handle() else {
-        return true;
-    };
-    let RawWindowHandle::Win32(window) = handle.as_raw() else {
-        return true;
-    };
-    // SAFETY: the live frame lends its native window handle for the call.
-    unsafe { IsWindowVisible(window.hwnd.get() as _) != 0 }
-}
-
-#[cfg(not(windows))]
-fn window_visible(_: &eframe::Frame) -> bool {
-    true
 }
 
 struct NativeDocs;

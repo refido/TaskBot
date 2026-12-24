@@ -1,5 +1,5 @@
 //! The owner review tab on Queue preview. A return needs a review of one row and a
-//! confirmation. Numbers stay masked until the owner reveals them.
+//! confirmation. Numbers stay masked until the owner reveals them or turns privacy mode off.
 
 use eframe::egui::{self, Ui};
 
@@ -7,12 +7,14 @@ use super::{Action, Entry, PAGE_SIZE, Page, Recording, Screen, counts_again_from
 use crate::{
     facts::{self, fact},
     model::{Problem, wib},
+    privacy::{Gate, Privacy},
     status::{Tone, sentence},
     table,
     theme::{bar, card, hint, strong, title},
 };
 
-pub fn show(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, screen: &Screen, privacy: &Privacy, intents: &mut Vec<Action>) {
+    let gate = privacy.gate(screen.settings_version, screen.problem.is_none());
     title(ui, "Customers waiting for your review", 26.);
     hint(
         ui,
@@ -83,7 +85,7 @@ pub fn show(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
         ui.label("These customers wait because of months recorded for the other operator.");
     }
     match &screen.page {
-        Some(page) if page.total > 0 => card(ui, |ui| list(ui, screen, page, intents)),
+        Some(page) if page.total > 0 => card(ui, |ui| list(ui, screen, gate, page, intents)),
         Some(page) if page.recording == Recording::Active => {
             ui.label("No customer of this operator is waiting.");
         }
@@ -96,7 +98,7 @@ pub fn show(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
         }
     }
     if let (Some(entry), Some(page)) = (screen.reviewed(), &screen.page) {
-        confirm(ui, screen, entry, page, intents);
+        confirm(ui, screen, gate, entry, page, intents);
     }
 }
 
@@ -151,9 +153,10 @@ fn recording(ui: &mut Ui, page: &Page, intents: &mut Vec<Action>) {
     }
 }
 
-fn list(ui: &mut Ui, screen: &Screen, page: &Page, intents: &mut Vec<Action>) {
+fn list(ui: &mut Ui, screen: &Screen, gate: Gate, page: &Page, intents: &mut Vec<Action>) {
+    let reveal = screen.allows_reveal && gate.reveals(screen.reveal);
     bar(ui, |ui| {
-        if screen.allows_reveal {
+        if screen.allows_reveal && gate == Gate::Manual {
             let mut reveal = screen.reveal;
             if ui.checkbox(&mut reveal, "Show full NIK").changed() {
                 intents.push(Action::Reveal(reveal));
@@ -180,13 +183,13 @@ fn list(ui: &mut Ui, screen: &Screen, page: &Page, intents: &mut Vec<Action>) {
             }
         }
     });
-    screen.numbers.explain(ui);
+    crate::privacy::view::line(ui, gate, screen.numbers);
     table::show(
         ui,
         "review-customers",
         COLUMNS,
         page.rows.len(),
-        |ui, i, column| cell(ui, screen, i, &page.rows[i], column, intents),
+        |ui, i, column| cell(ui, screen, reveal, i, &page.rows[i], column, intents),
     );
 }
 
@@ -204,6 +207,7 @@ const COLUMNS: &[table::Column] = &[
 fn cell(
     ui: &mut Ui,
     screen: &Screen,
+    reveal: bool,
     index: usize,
     entry: &Entry,
     column: usize,
@@ -222,7 +226,7 @@ fn cell(
             }
         }
         1 => {
-            ui.monospace(row.nik_label(screen.reveal && screen.allows_reveal));
+            ui.monospace(row.nik_label(reveal));
         }
         2 => {
             ui.label(row.name.as_ref().map_or("—", |name| name.as_str()));
@@ -258,7 +262,14 @@ fn time(value: Option<chrono::DateTime<chrono::Utc>>) -> String {
     )
 }
 
-fn confirm(ui: &Ui, screen: &Screen, entry: &Entry, page: &Page, intents: &mut Vec<Action>) {
+fn confirm(
+    ui: &Ui,
+    screen: &Screen,
+    gate: Gate,
+    entry: &Entry,
+    page: &Page,
+    intents: &mut Vec<Action>,
+) {
     let row = &entry.customer;
     let mut action = None;
     let modal = crate::theme::modal(ui.style(), "return_customer").show(ui.ctx(), |ui| {
@@ -268,7 +279,7 @@ fn confirm(ui: &Ui, screen: &Screen, entry: &Entry, page: &Page, intents: &mut V
         let last = row
             .last_transaction_at
             .map_or_else(|| "None recorded".into(), |at| time(Some(at)));
-        let nik = row.nik_label(screen.reveal && screen.allows_reveal);
+        let nik = row.nik_label(screen.allows_reveal && gate.reveals(screen.reveal));
         facts::list(
             ui,
             &[

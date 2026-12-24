@@ -8,6 +8,7 @@ use crate::{
     number_visibility::{self, Kind, Tally},
     page::{back, filter, id_button, time, waiting, waiting_record},
     pagination,
+    privacy::{Gate, Privacy, Why},
     read::{self, Data, Report, ReportItems},
     status::{Tone, dot},
     table::{self, Key},
@@ -58,11 +59,23 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mu
                 let height =
                     (last > 0).then(|| (cols[0].ctx().content_rect().height() * 0.42).max(240.));
                 if live {
-                    run_summary(&mut cols[0], &model.run_summary, height, intents);
+                    run_summary(
+                        &mut cols[0],
+                        &model.run_summary,
+                        &model.privacy,
+                        height,
+                        intents,
+                    );
                     run_detail(&mut cols[last], model, detail, intents);
                 } else {
                     run_detail(&mut cols[0], model, detail, intents);
-                    run_summary(&mut cols[last], &model.run_summary, height, intents);
+                    run_summary(
+                        &mut cols[last],
+                        &model.run_summary,
+                        &model.privacy,
+                        height,
+                        intents,
+                    );
                 }
             });
         } else {
@@ -319,10 +332,11 @@ fn run_detail(ui: &mut Ui, model: &Model, detail: &read::RunDetail, intents: &mu
                 ui.label("No rows returned");
             }
             Some(ReportItems::Rows(rows)) => {
-                let mut show =
-                    model.browse.reveal_report && !model.stale && model.problem.is_none();
-                ui.horizontal_wrapped(|ui| {
-                    let hint = if model.stale || model.problem.is_some() {
+                let current = !model.stale && model.problem.is_none();
+                let gate = model.privacy.gate(detail.numbers_version, current);
+                let mut show = gate.reveals(model.browse.reveal_report && current);
+                let manual = |ui: &mut Ui| {
+                    let hint = if !current {
                         Some("Refresh to reveal NIKs from current data.")
                     } else {
                         detail.report_hint
@@ -343,7 +357,10 @@ fn run_detail(ui: &mut Ui, model: &Model, detail: &read::RunDetail, intents: &mu
                     } else if show {
                         ui.weak("Hidden again on the next refresh.");
                     }
-                });
+                };
+                if gate == Gate::Manual {
+                    ui.horizontal_wrapped(manual);
+                }
                 let tally = Tally::of_kinds(rows.iter().map(|row| row.kind));
                 // With full numbers present, a hint already names the setting or the failed check.
                 let tally = if detail.report_hint.is_none() || tally.full == 0 {
@@ -351,11 +368,17 @@ fn run_detail(ui: &mut Ui, model: &Model, detail: &read::RunDetail, intents: &mu
                 } else {
                     Tally::default()
                 };
-                number_visibility::Page {
+                let numbers = number_visibility::Page {
                     masked: false,
                     tally,
+                };
+                match detail.report_hint {
+                    // It says more than that the rows have no numbers.
+                    Some(hint) if gate == Gate::Hidden(Why::NotRead) => {
+                        ui.weak(hint);
+                    }
+                    _ => crate::privacy::view::line(ui, gate, numbers),
                 }
-                .explain(ui);
                 table::show_sorted(
                     ui,
                     "report-rows",
@@ -413,6 +436,7 @@ fn run_detail(ui: &mut Ui, model: &Model, detail: &read::RunDetail, intents: &mu
 fn run_summary(
     ui: &mut Ui,
     state: &crate::runs::summary::State,
+    privacy: &Privacy,
     height: Option<f32>,
     intents: &mut Vec<Intent>,
 ) {
@@ -574,19 +598,21 @@ fn run_summary(
                         let can_reveal = page.allows_reveal
                             && !state.stale
                             && page.customers.iter().any(Option::is_some);
-                        if !state.stale {
+                        let gate = privacy.gate(Some(page.settings_version), !state.stale);
+                        if gate != Gate::Manual || !state.stale {
                             let full = page.customers.iter().flatten().count();
-                            number_visibility::Page {
+                            let numbers = number_visibility::Page {
                                 masked: !page.allows_reveal,
                                 tally: Tally {
                                     full,
                                     unavailable: page.customers.len() - full,
                                     ..Default::default()
                                 },
-                            }
-                            .explain(ui);
+                            };
+                            crate::privacy::view::line(ui, gate, numbers);
                         }
-                        if can_reveal {
+                        let show = can_reveal && gate.reveals(state.page_current && state.reveal);
+                        if can_reveal && gate == Gate::Manual {
                             let mut reveal = state.reveal;
                             if ui
                                 .checkbox(&mut reveal, "Reveal summary customer numbers")
@@ -602,7 +628,7 @@ fn run_summary(
                             page.total
                         ));
                         for number in &page.customers {
-                            ui.monospace(if can_reveal && state.page_current && state.reveal {
+                            ui.monospace(if show {
                                 number
                                     .as_ref()
                                     .map_or("Unavailable", |value| value.as_str())

@@ -39,7 +39,7 @@ pub(crate) async fn open(scenario: Scenario, page: Page) -> (Api, Controller) {
     (api, controller)
 }
 
-async fn answer(api: &Api, controller: &mut Controller, poll: Poll, seconds: u64) {
+pub(crate) async fn answer(api: &Api, controller: &mut Controller, poll: Poll, seconds: u64) {
     let result = transport::request(api, &poll).await;
     controller.complete(
         Completion {
@@ -71,7 +71,7 @@ pub(crate) fn window(controller: Controller, size: (f32, f32)) -> Harness<'stati
 }
 
 /// Sixteen digits anywhere in the accessibility tree, as a label or a value.
-fn exposed(h: &Harness<'_, Controller>) -> bool {
+pub(crate) fn exposed(h: &Harness<'_, Controller>) -> bool {
     let full = |text: Option<String>| {
         text.is_some_and(|text| {
             text.split(|c: char| !c.is_ascii_digit())

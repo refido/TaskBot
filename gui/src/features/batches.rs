@@ -9,8 +9,10 @@ use crate::{
     facts::{self, fact},
     glossary,
     model::{Drafts, MAX_BATCH_SIZE, MAX_BODY_BYTES, MAX_PASTE_CHARS, Model, PasteDraft},
+    number_visibility::{self, Tally},
     page::{back, filter, id_button, waiting, waiting_record},
     pagination,
+    privacy::Gate,
     read::{self, Data},
     status::{Tone, dot},
     table::{self, Key},
@@ -110,6 +112,24 @@ pub(crate) fn show(
                         ui.weak("No items match this page");
                     }
                 }
+                let numbers = detail.numbers.as_ref();
+                let gate = model
+                    .privacy
+                    .gate(numbers.map(|read| read.settings_version), !model.stale);
+                // This page has no reveal of its own, so it says nothing while the mode is on.
+                if gate == Gate::Manual || items.is_empty() {
+                    ui.skip_ahead_auto_ids(1);
+                } else {
+                    let rows = numbers.map_or(&[][..], |read| &read.values);
+                    let rows = rows.iter().take(items.len());
+                    let tally = Tally::of(rows.map(|row| row.as_ref().map_or("", |n| n.as_str())));
+                    let page = number_visibility::Page {
+                        masked: false,
+                        tally,
+                    };
+                    crate::privacy::view::line(ui, gate, page);
+                }
+                let full = numbers.filter(|_| gate == Gate::Shown);
                 table::show(
                     ui,
                     "batch-items",
@@ -127,7 +147,14 @@ pub(crate) fn show(
                                 ui.monospace(item.position.to_string());
                             }
                             1 => {
-                                ui.monospace(item.customer.as_deref().unwrap_or("—"));
+                                let number = full.and_then(|read| read.values.get(index));
+                                ui.monospace(match number {
+                                    Some(number) => {
+                                        let number = number.as_ref().map_or("", |n| n.as_str());
+                                        number_visibility::cell(number, true)
+                                    }
+                                    None => item.customer.as_deref().unwrap_or("—"),
+                                });
                             }
                             2 => {
                                 ui.label(item.state);
@@ -368,6 +395,7 @@ fn picked(
 pub(crate) fn paste(
     ui: &mut Ui,
     draft: &PasteDraft,
+    show_numbers: bool,
     limit: Option<usize>,
     drafts: &mut Drafts,
     intents: &mut Vec<Intent>,
@@ -403,7 +431,11 @@ pub(crate) fn paste(
     });
     if !draft.text.is_empty() {
         crate::theme::strong(ui, "Preview");
-        ui.monospace(draft.masked_preview());
+        if show_numbers {
+            ui.monospace(draft.preview());
+        } else {
+            ui.monospace(draft.masked_preview());
+        }
     }
     if let Some(metrics) = &draft.metrics {
         ui.add_space(4.);

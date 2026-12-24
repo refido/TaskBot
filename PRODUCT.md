@@ -71,7 +71,8 @@ Credential Manager.
   an owner action. Agents never start one.
 - **Private data stays hidden.** The GUI never shows logins, PINs, tokens or
   the shop address where a count or yes/no answer is enough. Customer numbers
-  and names are masked unless the owner explicitly reveals them.
+  and names are masked unless the owner explicitly reveals them, on one page
+  or for the session by turning privacy mode off.
 - **Data clears on lock.** Lock, a rejected token and a change of origin
   clear the session's data and credentials from memory.
 - **Distribution.** The GUI ships as a portable ZIP with a `manifest.json`

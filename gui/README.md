@@ -87,9 +87,9 @@ Windows round-trip uses a unique synthetic target and deletes it.
 TaskBot zeroizes owned token and paste buffers. Copies in the Windows
 clipboard, egui paste event, the clipboard line-ending comparison and the
 reqwest bearer header are outside that zeroization guarantee. Report customer
-numbers and the paste preview are always masked. The preview preserves
-separators and lengths. The report table displays masked numbers, status and
-duration. The transport excludes report names and raw error text.
+numbers start masked, and the paste preview is masked while privacy mode is on.
+The preview preserves separators and lengths. The report table displays numbers,
+status and duration. The transport excludes report names and raw error text.
 
 The client distinguishes request timeouts, unreachable API, database outages
 and other service dependencies. Writes use a 60-second request deadline to
@@ -200,6 +200,26 @@ switch. The desktop asks the backend once per unlock whether the route exists.
 The **Setup** page is a read-only first-run checklist that opens the screen
 for each step; see
 [GUI first run](../docs/guides/gui-first-run.md).
+
+### Privacy mode
+
+`src/features/privacy` holds one answer for the whole window: may a page show full
+customer numbers without its own reveal? It is on at start and lives in memory only.
+A page passes the settings version its numbers were read under to `Privacy::gate` and
+draws what the returned `Gate` says:
+
+- `Manual` while the mode is on: the page keeps its own reveal control.
+- `Shown` only when `GET /v1/settings` said within the last 20 seconds that masking is
+  off, under the same settings version, and the page is current.
+- `Hidden` with a reason in every other case.
+
+`Controller::conceal` turns the mode on and forgets every revealed number. Lock, a
+hidden or minimized window, a new origin and a rejected token all end there or clear
+more. `src/window.rs` hears in the window's own messages that it left the view, however
+short, and lets it draw once without numbers before it is back. If that cannot be set up,
+`Privacy::window_unwatched` closes every reveal until TaskBot restarts. A page that starts to show customer numbers must use the gate, `privacy::view::line`
+and, if it keeps numbers in memory, `Controller::drop_numbers`.
+[Which places follow it](../docs/activities/2026-12-24-gui-number-privacy-mode.md#which-places-follow-the-mode)
 
 ## Package and verify
 

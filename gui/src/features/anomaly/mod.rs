@@ -54,6 +54,7 @@ pub struct Page {
 pub struct PageResult {
     pub operators: Vec<Operator>,
     pub operator: Option<String>,
+    pub settings_version: u64,
     pub allows_reveal: bool,
     pub numbers: crate::number_visibility::Page,
     pub page: Option<Page>,
@@ -127,6 +128,7 @@ pub struct Screen {
     pub operator: Option<String>,
     pub offset: usize,
     pub page: Option<Page>,
+    pub settings_version: Option<u64>,
     pub allows_reveal: bool,
     pub reveal: bool,
     pub numbers: crate::number_visibility::Page,
@@ -167,7 +169,19 @@ impl Screen {
         self.review = None;
         self.reveal = false;
         self.allows_reveal = false;
+        self.settings_version = None;
         self.numbers = Default::default();
+    }
+
+    /// The API masks numbers now, so the ones from before must go. The rows stay.
+    pub fn drop_numbers(&mut self) {
+        self.reveal = false;
+        self.allows_reveal = false;
+        self.numbers.masked = true;
+        if let Some(page) = &mut self.page {
+            let rows = page.rows.iter_mut().map(|row| &mut row.customer);
+            crate::customer::forget_numbers(rows);
+        }
     }
 
     /// Navigation away: clear the rows and drop the answer that is still on its way.
@@ -291,6 +305,7 @@ impl Screen {
                 self.operator = result.operator;
                 self.numbers = result.numbers;
                 self.allows_reveal = result.allows_reveal;
+                self.settings_version = Some(result.settings_version);
                 self.page = result.page;
                 // The last row of the last page can leave the list.
                 let page = self.page.as_ref()?;

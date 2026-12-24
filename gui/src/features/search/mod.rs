@@ -454,6 +454,18 @@ pub struct State {
     pub reveal_until: Option<Duration>,
 }
 
+impl State {
+    /// The API masks numbers now, so the ones from before must go.
+    pub fn drop_numbers(&mut self) {
+        self.reveal = false;
+        self.reveal_until = None;
+        if let Some(page) = &mut self.records {
+            page.clear_numbers();
+            page.masked = true;
+        }
+    }
+}
+
 pub struct Records {
     pub rows: Vec<Row>,
     pub offset: usize,

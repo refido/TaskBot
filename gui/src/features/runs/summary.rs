@@ -97,6 +97,16 @@ pub struct Update {
     pub terminal: bool,
 }
 
+impl Update {
+    /// The settings that the customer page in this answer was read under.
+    pub fn settings_version(&self) -> Option<u64> {
+        match &self.page {
+            Some(Response::Updated(page, _)) => Some(page.settings_version),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct WirePage {
     pub run_id: uuid::Uuid,
@@ -112,7 +122,7 @@ pub struct Page {
     pub offset: usize,
     pub total: usize,
     pub allows_reveal: bool,
-    settings_version: u64,
+    pub settings_version: u64,
     pub customers: Vec<Option<Zeroizing<String>>>,
 }
 
@@ -191,6 +201,16 @@ impl State {
                 self.page_current = true;
             }
             None => {}
+        }
+    }
+
+    /// The API masks numbers now. The page stays, and its next read is a full one.
+    pub fn drop_numbers(&mut self) {
+        self.reveal = false;
+        self.page_etag = None;
+        if let Some(page) = &mut self.page {
+            page.allows_reveal = false;
+            page.customers.iter_mut().for_each(|number| *number = None);
         }
     }
 

@@ -23,6 +23,7 @@ async fn api(scenario: Scenario) -> Api {
 fn poll(query: Query) -> Poll {
     Poll {
         summary: Default::default(),
+        numbers: false,
         query,
         finished_totals: Default::default(),
         generation: 1,

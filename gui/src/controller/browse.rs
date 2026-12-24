@@ -361,6 +361,13 @@ impl Controller {
         if let read::Data::Settings(settings) = &data {
             self.model.batch_limit = Some(settings.max_batch_size);
         }
+        let private = self.model.privacy.is_on();
+        if let read::Data::Batch(detail) = &mut data
+            && private
+        {
+            // Asked for before the mode was turned on again.
+            detail.numbers = None;
+        }
         if let read::Data::Run(detail) = &mut data {
             if let Some(read::Data::Run(previous)) = &mut self.model.read
                 && previous.run.id == detail.run.id
@@ -368,10 +375,13 @@ impl Controller {
             {
                 detail.items = previous.items.take();
                 detail.report_hint = previous.report_hint;
+                detail.numbers_version = previous.numbers_version;
             }
             if !self.model.browse.reveal_report || self.model.browse.run != Some(detail.run.id) {
                 self.model.browse.reveal_report = false;
-                detail.hide_numbers();
+                if private {
+                    detail.hide_numbers();
+                }
             }
             if detail.report_hint.is_some()
                 || !matches!(detail.items, Some(read::ReportItems::Rows(_)))

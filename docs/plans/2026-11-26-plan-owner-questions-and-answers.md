@@ -37,6 +37,7 @@
 - **Ditambahkan 2026-12-24.** Parity Q23 (nomor kustomer di profil browser saat penjualan). Tidak menahan apa pun. [Parity Q23](#parity-q23--nomor-kustomer-di-profil-browser-saat-penjualan) · [Rekap pilot Q11](#rekap-pilot-q11--bukti-detail-rekap-lebih-dari-satu-halaman) mendapat koreksi: capture dengan pencarian belum bisa menjadi buktinya.
 - **Dijawab 2026-12-24.** Rekap pilot Q7: recovery tetap tanpa login otomatis, dengan fallback manual (DEC-105). Q5, Q6, Q9 dan Q10 tetap belum dijawab. [Rekap pilot Q7](#rekap-pilot-q7--login-otomatis-khusus-untuk-recovery) · [Prioritas berikutnya](../handoff/2026-12-24-handoff.md#prioritas-berikutnya)
 - **Ditambahkan dan dijawab 2026-12-24, waktu tunggu.** Waits Q1–Q3 (empat waktu tunggu yang bisa diatur, #25): ya untuk keempatnya, diatur dari API, GUI dan `.env`, dan nilai yang salah diganti bawaan dengan peringatan (DEC-107). [Waits Q1–Q3](#wait-time-questions) · [Perubahan](../activities/2026-12-24-configurable-waits.md)
+- **Ditambahkan dan dijawab 2026-12-24, mode privasi nomor kustomer.** GUI Q10 (sampai kapan mode ini mati) dan GUI Q11 (nomor di Recovery), dijawab hari itu (DEC-108). [GUI Q10](#gui-q10--sampai-kapan-mode-privasi-mati) · [Perubahan](../activities/2026-12-24-gui-number-privacy-mode.md)
 - **Ditambahkan 2026-12-24, adopsi skema.** Database Q30 (adopsi skema dan penulis ternormalisasi, #20). Owner meminta gladinya lebih dulu (DEC-106), dan gladi itu selesai. Ya atau tidaknya belum dijawab dan tidak menahan apa pun. [Database Q30](#database-q30--adopsi-skema-dan-penulis-ternormalisasi) · [Gladi](../activities/2026-12-24-queue-adoption-rehearsal.md)
 
 ### Confirmations
@@ -834,6 +835,16 @@ Update 2026-12-22: the plan now also lists tokens for button fills, hover, table
 **Q:** Rencana GUI masih menyimpan versi web sebagai pilihan. Bolehkah pilihan itu ditutup? Ditambahkan 2026-12-22. [Audit](../activities/2026-12-22-plan-audit.md#butir-gui-lain)\
 **S:** Ya, tutup sampai Anda perlu membuka TaskBot dari perangkat kedua. GUI desktop sudah mencakup semuanya, dan versi web memerlukan hosting, CORS dan pengujian browser sendiri.\
 **A:**
+
+#### GUI Q10 · Sampai kapan mode privasi mati
+
+**Q:** Owner meminta satu setelan di GUI yang berlaku untuk semua nomor kustomer, seperti `MASK` di `.env.example` tetapi untuk GUI, "agar bisa set secara global tanpa perlu satu persatu setting tiap halaman". Berapa lama nomor boleh terlihat setelah mode privasi dimatikan? Ditanyakan oleh koordinator, yang meneruskan jawabannya tanpa kata-kata pertanyaannya. Ditambahkan 2026-12-24.\
+**A:** "Selama sesi aktif. Kembali tersamar saat Lock, jendela disembunyikan, atau aplikasi ditutup." (2026-12-24, DEC-108). [Cara memakainya](../guides/gui-user-guide.md#show-customer-numbers-on-every-page)
+
+#### GUI Q11 · Nomor kustomer di Recovery
+
+**Q:** Apakah nomor di halaman Recovery ikut mode privasi? Kata-kata pertanyaannya juga tidak diteruskan. Ditambahkan 2026-12-24.\
+**A:** "Ikut mode global bila API mengizinkan. Jika masking backend aktif, tetap butuh reveal manual per kejadian." (2026-12-24, DEC-108). Dengan masking API menyala, **Show number** tetap berlaku sepuluh detik per kejadian seperti sebelumnya.
 
 ### Packaged backend plan questions
 

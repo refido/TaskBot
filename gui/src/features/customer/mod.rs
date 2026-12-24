@@ -4,7 +4,7 @@ pub(crate) mod transport;
 pub(crate) mod view;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::model::{Page, Problem};
 
@@ -55,6 +55,17 @@ pub struct ResultPage {
     pub result: Result<Option<Rows>, Problem>,
 }
 
+impl ResultPage {
+    /// The API masks numbers now, so the ones from before must go.
+    pub fn drop_numbers(&mut self) {
+        self.allows_reveal = false;
+        self.numbers.masked = true;
+        if let Ok(Some(rows)) = &mut self.result {
+            forget_numbers(&mut rows.rows);
+        }
+    }
+}
+
 pub struct Rows {
     pub day: NaiveDate,
     pub total: usize,
@@ -73,6 +84,12 @@ pub struct Row {
     pub quota: Option<i64>,
     pub position: Option<usize>,
     pub reason: Option<String>,
+}
+
+pub fn forget_numbers<'a>(rows: impl IntoIterator<Item = &'a mut Row>) {
+    for row in rows {
+        row.nik.zeroize();
+    }
 }
 
 impl Row {

@@ -119,6 +119,11 @@ pub struct State {
     pub number: Option<Zeroizing<String>>,
     pub reveal_until: Option<Duration>,
     pub number_requested: bool,
+    /// The owner asked for this number with the button, so it ends after `REVEAL_DURATION`.
+    pub number_by_owner: bool,
+    /// The event whose number privacy mode already asked for. It asks once: the API answers
+    /// only ten of these requests in a minute.
+    pub followed: Option<Uuid>,
     pub corrections: Option<CorrectionList>,
     pub filter_operator: Option<String>,
     pub overdue_only: bool,
@@ -184,7 +189,12 @@ impl State {
         self.number = None;
         self.reveal_until = None;
         self.number_requested = false;
+        self.number_by_owner = false;
         self.number_notice = None;
+    }
+
+    pub fn revealed_by_owner(&self) -> bool {
+        self.number_by_owner || self.reveal_until.is_some()
     }
 }
 

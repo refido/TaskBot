@@ -5,6 +5,7 @@ use crate::{calendar, number_visibility, table, table::Key};
 use crate::{
     controller::Intent,
     model::{Drafts, Model, Page, Problem, wib},
+    privacy::Gate,
     search::{self, Action, Area, Filter, Preset, Sort},
     status::{Tone, sentence},
     theme::card,
@@ -61,7 +62,10 @@ pub fn show(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<I
                 ui.weak("Loading customer search data");
             }
             if let Some(page) = &state.records {
-                card(ui, |ui| results(ui, page, state, intents));
+                let gate = model
+                    .privacy
+                    .gate(Some(page.settings_version), !state.stale);
+                card(ui, |ui| results(ui, page, state, gate, intents));
             }
             card(ui, |ui| {
                 crate::theme::bar(ui, |ui| {
@@ -638,7 +642,13 @@ fn choice<T: Copy + PartialEq>(
     previous != *value
 }
 
-fn results(ui: &mut Ui, page: &search::Records, state: &search::State, intents: &mut Vec<Intent>) {
+fn results(
+    ui: &mut Ui,
+    page: &search::Records,
+    state: &search::State,
+    gate: Gate,
+    intents: &mut Vec<Intent>,
+) {
     crate::theme::title(ui, "Search results", 16.);
     let end = page.offset.saturating_add(page.rows.len());
     if page.rows.is_empty() {
@@ -646,17 +656,17 @@ fn results(ui: &mut Ui, page: &search::Records, state: &search::State, intents: 
     } else {
         ui.label(format!("{}–{end} of {}", page.offset + 1, page.total));
     }
-    let visible = state.reveal && !state.stale && !state.busy;
+    let visible = gate.reveals(state.reveal && !state.stale && !state.busy);
     // Stale rows lost their numbers on purpose, so counting them would blame the API.
-    if !state.stale {
+    if gate != Gate::Manual || !state.stale {
         let rows = page.rows.iter().map(|row| row.customer.nik.as_str());
-        number_visibility::Page {
+        let numbers = number_visibility::Page {
             masked: page.masked,
             tally: number_visibility::Tally::of(rows),
-        }
-        .explain(ui);
+        };
+        crate::privacy::view::line(ui, gate, numbers);
     }
-    if page.allows_reveal {
+    if page.allows_reveal && gate == Gate::Manual {
         let mut reveal = state.reveal && !state.stale && !state.busy;
         if ui
             .add_enabled(
