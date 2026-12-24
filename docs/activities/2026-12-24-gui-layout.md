@@ -33,16 +33,21 @@ are still the owner's. The dark primary button therefore keeps its fill (K2) and
 ## Defects closed
 
 - **[F813](2026-12-22-plan-audit.md#f813--verified--error-and-warning-text-in-the-gui-misses-the-contrast-minimum):**
-  errors and warnings use the status colours, at least 4.5:1 on every ground in both themes.
+  no page writes an error or a warning in coloured words any more. The words have the normal text colour, at least
+  10:1 on every ground, and a dot in the status colour stands beside them. The dots are at least 4.4:1 on the page, a
+  card, a striped row and a row under the pointer. A dot needs 3:1.
 - **[F814](2026-12-22-plan-audit.md#f814--verified--the-primary-button-barely-shows-hover-press-and-focus-in-the-light-theme):**
   the primary button has its own fill at rest, under the pointer and pressed, and a focus ring around it.
 - **[F815](2026-12-22-plan-audit.md#f815--verified--field-edges-are-below-31-in-both-themes):** field edges are at
-  least 3:1 on a card and on the page.
+  least 3:1 on a card and on the page. On a table row under the pointer they are 2.95:1 (light) and 2.77:1 (dark).
 - **Step T1 of the palette plan:** every colour is named in `ui/theme.rs` or `ui/brand.rs`. A test fails when a page
   names its own.
 
 [F816](2026-12-22-plan-audit.md#f816--verified--the-palette-plan-leaves-visible-colour-roles-undefined) stays with the
-palette (T2). One pair is still short of 4.5:1 today: warning text on a selected row in the light theme, 4.44:1.
+palette (T2). Its two failing pairs, warning text at 4.44:1 and failed text at 4.10:1 on a selected row, are figures of
+the planned mascot palette. With the colours of today the lowest is warning text in the light theme, 4.48:1. **No page
+uses that pair:** tables have no selected rows. The same fill marks the row under the pointer, and there the warning
+is a dot. Keep it that way in T2: no coloured words on that fill.
 
 ### F833 · VERIFIED · Next page could open an empty page
 
@@ -67,14 +72,16 @@ changed for it. If it returns, keep the error text.
 | Check | Result |
 | --- | --- |
 | `cargo fmt --check`, and clippy with warnings as errors for the default, `bench` and `fixture` builds | Clean |
-| GUI tests, default and `fixture` build | 541 passed in each, 0 failed, 7 opt-in tests ignored. Before: 521 and the same 7 |
+| GUI tests, default and `fixture` build | 542 passed in each, 0 failed, 7 opt-in tests ignored. Before: 521 and the same 7 |
 | [The Recovery page against the real API](2026-12-24-gui-recovery-real-api.md), database and worker handler | 2 of 2 passed, with unchanged test code |
 | Release build | Built from the locked dependencies, offline |
-| Tests that existed before | None removed or switched off, and no assertion changed. Two test files changed: `usability_tests.rs` shares four helpers, and one call in `maintenance/tests.rs` passes the new argument of its view |
-| Three deliberate errors: the old column order on Runs, one shared table name on Deduplicate, and a sort that is kept by position | Each fails its own new test |
+| Tests that existed before | None removed or switched off, and no assertion changed. Three test files changed: `usability_tests.rs` shares four helpers, one call in `maintenance/tests.rs` passes the new argument of its view, and `standalone_runs/tests.rs` has one new test |
+| New tests | 21: seven in the new file `layout_tests.rs`, one in `standalone_runs/tests.rs`, and 13 beside the shared parts and colours in `gui/src/ui/` |
+| Two deliberate errors: one shared table name on Deduplicate, and a sort that is kept by position | Each fails its own new test |
+| Nine deliberate errors in the rows of Batches and Runs: no **Run batch…** in all rows or in one, no **Details**, no batch ID, no run ID, no **Cancel…**, the old column order on either page, and a button left of its card | Each fails. The test looks for the ID and the action of each row by itself, between both edges of the card. At 720×520 it checks the first five runs, because the later rows are drawn once the table is scrolled |
 | Every text, action and enable condition of the changed files, compared with `forge` by script | No action or guard is missing. Texts that disappeared were split into a name and a value |
 
-The last deliberate error was a real one: an earlier version of this change kept the sort of a table by its position.
+The sort by position was a real error: an earlier version of this change kept the sort of a table that way.
 Sorting Batches by **Done** and then making the window smaller sorted it by **In run**.
 
 The images were drawn by the test renderer at 720×520, 1100×760 and 1920×1080 from synthetic data, with long names,

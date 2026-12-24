@@ -10,7 +10,7 @@ use crate::{
     controller::{BrowseIntent as Browse, Controller, Intent},
     dedupe,
     fixture::{self, DedupeScenario, Scenario},
-    model::Page,
+    model::{Page, RunStatus},
     pagination,
     read::PAGE_SIZE,
     usability_tests::{at, open, read, window},
@@ -18,6 +18,10 @@ use crate::{
 
 const SMALLEST: (f32, f32) = (720., 520.);
 const DEFAULT: (f32, f32) = (1100., 760.);
+/// From the edge of a card to what it holds.
+const CARD_MARGIN: f32 = 16.;
+/// From the right edge of the window to a card, with the scroll bar of the page.
+const PAGE_MARGIN: f32 = 26.;
 
 fn drawn(controller: Controller, size: (f32, f32)) -> Harness<'static, Controller> {
     let mut h = window(controller, size);
@@ -43,40 +47,82 @@ fn id_warnings(h: &Harness<'_, Controller>) -> Vec<String> {
     found
 }
 
+/// A row of a table: its ID button, and the action that this row must have beside it.
+type Row = (String, Option<&'static str>);
+
 /// The rows of a table can be wider than the window, but not up to what the owner clicks.
-fn assert_in_view(h: &Harness<'_, Controller>, names: &[&str], width: f32) {
-    let mut found = 0;
-    for name in names {
-        for button in h.query_all_by_role_and_label(Role::Button, name) {
-            let rect = button.rect();
-            assert!(rect.right() < width - 20., "{name} at {width}: {rect:?}");
-            found += 1;
-        }
+/// Each row is checked by itself, so a button of another row or another action does not stand
+/// in for one that is missing. Both edges must lie inside the card.
+fn assert_in_view(h: &Harness<'_, Controller>, title: &str, rows: &[Row], width: f32) {
+    let left = h.get_by_label(title).rect().left() + CARD_MARGIN;
+    let right = width - PAGE_MARGIN - CARD_MARGIN;
+    let inside = |name: &str, rect: egui::Rect| {
+        assert!(
+            rect.left() >= left && rect.right() <= right,
+            "{name} at {width} is not between {left} and {right}: {rect:?}"
+        );
+    };
+    for (id, action) in rows {
+        let line = h.get_by_role_and_label(Role::Button, id).rect();
+        inside(id, line);
+        let Some(action) = action else { continue };
+        let button = h
+            .query_all_by_role_and_label(Role::Button, action)
+            .map(|button| button.rect())
+            .find(|rect| rect.y_range().contains(line.center().y))
+            .unwrap_or_else(|| panic!("{action} of {id} is missing at {width}"));
+        inside(action, button);
     }
-    assert!(found > 0, "{names:?} at {width}");
+}
+
+fn assert_has_each(rows: &[Row], actions: &[&str]) {
+    for action in actions {
+        let found = rows.iter().any(|(_, own)| own.as_ref() == Some(action));
+        assert!(found, "no row of this scenario has {action}");
+    }
 }
 
 #[tokio::test]
-async fn the_action_of_a_batch_is_in_view_at_every_size() {
+async fn the_id_and_action_of_each_batch_are_in_view_at_every_size() {
     for size in [SMALLEST, DEFAULT] {
-        let (_, controller) = open(Scenario::Populated, Page::Batches).await;
-        let h = drawn(controller, size);
-        assert_in_view(&h, &["Run batch…", "Details"], size.0);
-    }
-}
-
-#[tokio::test]
-async fn the_way_into_a_run_and_its_cancel_are_in_view_at_every_size() {
-    for size in [SMALLEST, DEFAULT] {
-        let (_, controller) = open(Scenario::Populated, Page::Runs).await;
-        let Some(crate::read::Data::Runs(rows)) = &controller.model.read else {
+        // Batches to run, and finished ones, which offer their details instead.
+        let (_, controller) = open(Scenario::ReadOnly, Page::Batches).await;
+        let Some(crate::read::Data::Batches(batches)) = &controller.model.read else {
             panic!("the list must be loaded");
         };
-        let ids: Vec<_> = rows.iter().take(3).map(|row| row.id.to_string()).collect();
-        let names: Vec<_> = ids.iter().map(String::as_str).collect();
-        let h = drawn(controller, size);
-        assert_in_view(&h, &names, size.0);
-        assert_in_view(&h, &["Cancel…"], size.0);
+        let rows: Vec<Row> = batches
+            .iter()
+            .map(|batch| {
+                let action = if batch.runnable() {
+                    "Run batch…"
+                } else {
+                    "Details"
+                };
+                (batch.id.to_string(), Some(action))
+            })
+            .collect();
+        assert_has_each(&rows, &["Run batch…", "Details"]);
+        assert_in_view(&drawn(controller, size), "Customer batches", &rows, size.0);
+    }
+}
+
+#[tokio::test]
+async fn the_id_of_each_run_and_the_cancel_of_a_queued_one_are_in_view_at_every_size() {
+    // The smallest window draws the later rows only once the table is scrolled down.
+    for (size, visible) in [(SMALLEST, 5), (DEFAULT, 8)] {
+        let (_, controller) = open(Scenario::Populated, Page::Runs).await;
+        let Some(crate::read::Data::Runs(runs)) = &controller.model.read else {
+            panic!("the list must be loaded");
+        };
+        let rows: Vec<Row> = runs[..visible]
+            .iter()
+            .map(|run| {
+                let queued = matches!(run.status, RunStatus::Queued);
+                (run.id.to_string(), queued.then_some("Cancel…"))
+            })
+            .collect();
+        assert_has_each(&rows, &["Cancel…"]);
+        assert_in_view(&drawn(controller, size), "Run queue", &rows, size.0);
     }
 }
 

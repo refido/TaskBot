@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn text_is_readable_on_every_ground_in_both_themes() {
+    fn text_is_readable_on_its_grounds_in_both_themes() {
         let page: [Token; 3] = [("page", pane), ("card", surface), ("striped row", sidebar)];
         let words: [Token; 6] = [
             ("ink", ink),
@@ -373,6 +373,25 @@ mod tests {
         let controls: [Token; 2] = [("button", control_fill), ("selected row", tint)];
         at_least(4.5, &words[..2], &controls);
         at_least(4.5, &words[..1], &[("banner", banner)]);
+    }
+
+    /// `tint` is also the ground of a row under the pointer. Pages draw a status there as a dot
+    /// beside words in ink. As coloured words, the light warning would have only 4.48.
+    #[test]
+    fn status_dots_are_visible_on_every_ground_in_both_themes() {
+        let dots: [Token; 4] = [
+            ("good", good),
+            ("warning", warning),
+            ("failed", failed),
+            ("neutral", weak_ink),
+        ];
+        let grounds: [Token; 4] = [
+            ("page", pane),
+            ("card", surface),
+            ("striped row", sidebar),
+            ("row under the pointer", tint),
+        ];
+        at_least(3., &dots, &grounds);
     }
 
     #[test]
