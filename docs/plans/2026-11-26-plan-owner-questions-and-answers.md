@@ -16,7 +16,7 @@
 
 ### Questions
 
-- **Test migration.** Decide when the repo harness can become the gate, which comparison rules to approve, how to supply offline Swagger assets and whether CI may run the harness and retain artifacts. [Test migration Q4–Q7](#test-migration-q4--when-should-the-repo-harness-become-the-gate)
+- **Test migration.** Q4–Q11 are answered on 2026-12-25 (DEC-109). A new approval is needed only when the repo harness is to replace the external golden master. [Test migration Q4–Q11](#test-migration-q4--when-should-the-repo-harness-become-the-gate)
 - **Database selection.** The December 1 decision on an inside-only pilot was overtaken by the DB6 cutover approval of 2026-11-30. Reviewing the ranking order is optional and belongs to API Q15. [DB6 approval](#db6-daily-cutover-approval) · [API Q15](#operator-api-q15--queue-preview-order)
 - **Operator API and GUI.** API Q15 and Q16 and GUI Q1, Q2, Q4 and Q5 are open since 2026-12-02. API Q13 and Q14, GUI Q3 (DEC-052) and GUI Q6 (DEC-084) are answered. [API questions](#operator-api-q15--queue-preview-order) · [GUI questions](#gui-plan-questions) · [GUI open items](#gui)
 - **A6 execution.** Answered on 2026-12-02: worker delegation (DEC-045). [A6 activity open items](../activities/2026-11-28-operator-api-a0-a5.md#open-items)
@@ -38,6 +38,7 @@
 - **Dijawab 2026-12-24.** Rekap pilot Q7: recovery tetap tanpa login otomatis, dengan fallback manual (DEC-105). Q5, Q6, Q9 dan Q10 tetap belum dijawab. [Rekap pilot Q7](#rekap-pilot-q7--login-otomatis-khusus-untuk-recovery) · [Prioritas berikutnya](../handoff/2026-12-24-handoff.md#prioritas-berikutnya)
 - **Ditambahkan dan dijawab 2026-12-24, waktu tunggu.** Waits Q1–Q3 (empat waktu tunggu yang bisa diatur, #25): ya untuk keempatnya, diatur dari API, GUI dan `.env`, dan nilai yang salah diganti bawaan dengan peringatan (DEC-107). [Waits Q1–Q3](#wait-time-questions) · [Perubahan](../activities/2026-12-24-configurable-waits.md)
 - **Ditambahkan dan dijawab 2026-12-24, mode privasi nomor kustomer.** GUI Q10 (sampai kapan mode ini mati) dan GUI Q11 (nomor di Recovery), dijawab hari itu (DEC-108). [GUI Q10](#gui-q10--sampai-kapan-mode-privasi-mati) · [Perubahan](../activities/2026-12-24-gui-number-privacy-mode.md)
+- **Dijawab 2026-12-25.** Test migration Q4–Q11 (gerbang tes, Swagger offline, CI, tes lama, jam tetap, urutan jurnal dan tes 100 ms): pilihan 2, "Perkuat bukti lokal dan dukung Swagger offline" (DEC-109). Golden master eksternal tetap wajib. [Test migration Q4](#test-migration-q4--when-should-the-repo-harness-become-the-gate) · [Perubahan](../activities/2026-12-25-test-gate-evidence.md)
 - **Ditambahkan 2026-12-24, adopsi skema.** Database Q30 (adopsi skema dan penulis ternormalisasi, #20). Owner meminta gladinya lebih dulu (DEC-106), dan gladi itu selesai. Ya atau tidaknya belum dijawab dan tidak menahan apa pun. [Database Q30](#database-q30--adopsi-skema-dan-penulis-ternormalisasi) · [Gladi](../activities/2026-12-24-queue-adoption-rehearsal.md)
 
 ### Confirmations
@@ -128,20 +129,20 @@ Last checked on 2026-12-21, with the order of urgency and three corrections from
 
 - **Implementation (T0–T5)** — Done on 2026-12-01 and merged into `forge` (`80334a4`). The default suite has 1,583 passing cases; the opt-in harness in `tests/harness/` matched the external golden master, which stays the blocking gate. [T0–T1](../activities/2026-12-01-test-migration-t0-t1.md) · [T2](../activities/2026-12-01-test-migration-t2.md) · [T3](../activities/2026-12-01-test-migration-t3.md) · [T4a](../activities/2026-12-01-test-migration-t4a.md) · [T4b](../activities/2026-12-01-test-migration-t4b.md) · [T5](../activities/2026-12-01-test-migration-t5.md)
 - **AST import check** — Deferred this round. [Test migration Q3](#test-migration-q3--add-the-ast-import-check)
-- **Repo harness as the gate** — Decide when to adopt it. Keep the external golden master through the synthetic pilot and full side-by-side parity, then seek separate owner acceptance. [Test migration Q4](#test-migration-q4--when-should-the-repo-harness-become-the-gate) · [Harness plan](2026-11-29-plan-playwright-test-migration.md#how-to-bring-the-harness-into-the-repo)
-- **Harness comparison rules** — Review the pilot's fixed database clock and receipt identity comparison before approving a repo-owned gate. [Test migration Q6](#test-migration-q6--what-evidence-closes-the-harness-gate-decision-in-q4)
-- **Harness CI and artifacts** — Decide whether a dedicated CI job may run the harness and what evidence it may retain. [Test migration Q7](#test-migration-q7--may-ci-run-the-harness-and-retain-its-artifacts)
-- **Superseded fake-browser cases** — Approve or reject the 7 proposed retirements; 21 others are marked keep. [Test migration Q8](#test-migration-q8--retire-the-7-superseded-fake-browser-cases)
-- **Golden master fixture clock** — Since December the external golden master passes only with the tracked November clock patch. [Test migration Q9](#test-migration-q9--accept-the-fixed-november-clock-or-re-baseline-the-golden-master)
-- **Journal order evidence** — The external harness has no two-row journal verifier, so that comparison is PARTIAL. [Test migration Q10](#test-migration-q10--accept-partial-evidence-for-journal-order)
-- **Load-sensitive modal test** — An existing cannot-transact case with a 100 ms deadline failed once under parallel harness load. [Test migration Q11](#test-migration-q11--what-to-do-about-the-load-sensitive-100-ms-modal-test)
-- **Offline Swagger assets** — The current Swagger test keeps the CDN. The decision to track or provision offline assets stays open. [Test migration Q5](#test-migration-q5--how-should-swagger-assets-be-supplied-offline)
+- **Repo harness as the gate** — Decided 2026-12-25 (DEC-109): not before full parity, independent replay and a new approval. Still open is the work: four archived crash cases have no repo case, and only the recovery cases have the independent checker. [Gaps](../activities/2026-12-25-test-gate-evidence.md#what-the-repo-harness-still-lacks) · [Test migration Q4](#test-migration-q4--when-should-the-repo-harness-become-the-gate) · [Harness plan](2026-11-29-plan-playwright-test-migration.md#how-to-bring-the-harness-into-the-repo)
+- **Harness comparison rules** — Decided 2026-12-25 (DEC-109): the fixed clock stays, and the recovery cases are also judged from raw files. [Test migration Q6](#test-migration-q6--what-evidence-closes-the-harness-gate-decision-in-q4)
+- **Harness CI and artifacts** — Decided 2026-12-25 (DEC-109): local only, no CI artifacts. [Test migration Q7](#test-migration-q7--may-ci-run-the-harness-and-retain-its-artifacts)
+- **Superseded fake-browser cases** — Decided 2026-12-25 (DEC-109): all are kept. [Test migration Q8](#test-migration-q8--retire-the-7-superseded-fake-browser-cases)
+- **Golden master fixture clock** — Decided 2026-12-25 (DEC-109): the tracked November clock patch and the month boundary tests stay. [Test migration Q9](#test-migration-q9--accept-the-fixed-november-clock-or-re-baseline-the-golden-master)
+- **Journal order evidence** — Decided 2026-12-25 (DEC-109): PARTIAL until proven independently. An independent checker now proves the order on both sides. [Evidence](../activities/2026-12-25-test-gate-evidence.md#what-the-independent-checker-proves) · [Test migration Q10](#test-migration-q10--accept-partial-evidence-for-journal-order)
+- **Load-sensitive modal test** — Decided 2026-12-25 (DEC-109): run it without parallel load. The test does not change. [Test migration Q11](#test-migration-q11--what-to-do-about-the-load-sensitive-100-ms-modal-test)
+- **Offline Swagger assets** — Done 2026-12-25 (DEC-109): the tests use locked files outside the repository. [How it works](../activities/2026-12-25-test-gate-evidence.md#swagger-without-a-network) · [Test migration Q5](#test-migration-q5--how-should-swagger-assets-be-supplied-offline)
 - **Unified pytest report** — Done in T0: `pytest-html` is locked and `scripts/compare_junit.py` compares runs by test ID from tracked files. [T0–T1 evidence](../activities/2026-12-01-test-migration-t0-t1.md)
 - **Deferred failures and lost patches** — Done in T1: all 55 baseline failures repaired and 135 lost-reach cases proven by mutation; zero cases retired. [T0–T1 evidence](../activities/2026-12-01-test-migration-t0-t1.md)
 - **Legacy path contracts** — Add missing import identity checks for R2–R7, the old R4 recovery command and the R7 `process_account` binding. Reuse the existing fresh-process checks where possible. [Test verification](2026-11-29-plan-playwright-test-migration.md#future-tests-and-verification) · [Structure Q19](#project-structure-plan-questions)
 - **Observer and recovery typing** — Add typed fakes for the precheck observer and R7 recovery. Review stricter observer typing and any fallback changes with the golden master. [Test verification](2026-11-29-plan-playwright-test-migration.md#future-tests-and-verification) · [Structure Q31](#project-structure-plan-questions)
 - **Customer-loop capture binding** — Preserve and cover the effective `Helpers` binding when migrating processor tests. Defer the switch to `PuzzleImageCapture` as a separate code decision. Status 2026-12-09: R10 made the switch in `1e10695` under DEC-069 ([R10 note](../activities/2026-12-08-structure-r10-cleanup.md)). [R6 follow-up](../activities/2026-11-26-structure-r6-web-automation.md#open-items) · [Test verification](2026-11-29-plan-playwright-test-migration.md#future-tests-and-verification) · [Structure Q30](#project-structure-plan-questions)
-- **Browser and HTTP fixture migration** — Done in T2 (37 real-page cases) and T3 (7 HTTP cases: teardown, intake limits, concurrent idempotency). Proposed retirements of superseded fake-browser cases wait for [Test migration Q8](#test-migration-q8--retire-the-7-superseded-fake-browser-cases). [T2](../activities/2026-12-01-test-migration-t2.md) · [T3](../activities/2026-12-01-test-migration-t3.md)
+- **Browser and HTTP fixture migration** — Done in T2 (37 real-page cases) and T3 (7 HTTP cases: teardown, intake limits, concurrent idempotency). No superseded fake-browser case is retired ([Test migration Q8](#test-migration-q8--retire-the-7-superseded-fake-browser-cases)). [T2](../activities/2026-12-01-test-migration-t2.md) · [T3](../activities/2026-12-01-test-migration-t3.md)
 - **Synthetic harness and conditional cases** — Done in T4a–T5: routes, month boundary, persistence, crash recovery, finish orders, the worker supervisor, CLI/API parity, inside and outside database queues, the database switch and run-all. Still open: A6 routes (they do not exist yet) and the synthetic import entry-point check. [T4a](../activities/2026-12-01-test-migration-t4a.md) · [T4b](../activities/2026-12-01-test-migration-t4b.md) · [T5](../activities/2026-12-01-test-migration-t5.md)
 
 ### GUI
@@ -910,49 +911,49 @@ From the [Playwright test migration plan](2026-11-29-plan-playwright-test-migrat
 
 **Q:** When should the repo harness become the gate?\
 **S:** Recommend keeping the external golden master through the pilot and full side-by-side parity, then accepting the repo harness in a separate owner decision.\
-**A:**
+**A:** Answered on 2026-12-25 (DEC-109, reported by the coordinator): "Golden master eksternal tetap wajib sampai paritas lengkap, replay independen, dan persetujuan baru." The repo harness is not the gate. [What it still lacks](../activities/2026-12-25-test-gate-evidence.md#what-the-repo-harness-still-lacks)
 
 #### Test migration Q5 · How should Swagger assets be supplied offline?
 
 **Q:** How should Swagger assets be supplied offline?\
 **S:** Recommend a versioned local fixture for the existing pinned assets, after the owner decides whether to store them in the repo or provision them with the test environment.\
-**A:** The owner kept the CDN for the Swagger test on 2026-12-01. The offline asset decision stays open.
+**A:** The owner kept the CDN for the Swagger test on 2026-12-01. Answered on 2026-12-25 (DEC-109, reported by the coordinator): locked files in the test environment. They stay outside the repository, and the page that TaskBot serves still uses the CDN. Done. [How it works](../activities/2026-12-25-test-gate-evidence.md#swagger-without-a-network)
 
 #### Test migration Q6 · What evidence closes the harness gate decision in Q4?
 
 **Q:** The confirmed-sale and NIB-close pilot matched the external harness in three fresh pairs per scenario. What additional evidence should allow the repo harness to replace the external golden master? [T4a pilot](../activities/2026-12-01-test-migration-t4a.md)\
 **S:** Keep the external golden master blocking. Require T4b matrix parity, independent receipt and journal replay evidence, and owner approval of the full case mapping and comparison rules before changing the gate. Review the November fixture clock applied to database quota processing and the comparison of receipt business identity across independently generated UUIDs.\
-**A:**
+**A:** Answered on 2026-12-25 together with Q4 (DEC-109): full parity, independent replay and a new approval, all three. The independent replay exists for the recovery cases. Full parity does not. [Claims and gaps](../activities/2026-12-25-test-gate-evidence.md#what-the-independent-checker-proves)
 
 #### Test migration Q7 · May CI run the harness and retain its artifacts?
 
 **Q:** Should the synthetic harness stay local, or may a dedicated CI job provision the test seed, browser and network isolation and retain its artifacts? [T4a isolation and replay](../activities/2026-12-01-test-migration-t4a.md#isolation)\
 **S:** Keep T4a opt-in on the isolated Windows test host. For future CI, require equivalent isolation and agree on failure artifact access and retention first.\
-**A:**
+**A:** Answered on 2026-12-25 (DEC-109, reported by the coordinator): "Harness lokal saja, tanpa artefak CI." Nothing changes in CI.
 
 #### Test migration Q8 · Retire the 7 superseded fake-browser cases?
 
 **Q:** T2 added real-page cases and kept every existing case. It proposes retiring 7 fake-browser cases whose assertions the new cases fully cover, and marks 21 others **Keep** because they check something the page cases do not (for example the 6000 ms default wait, DOM-state privacy and scoped close buttons). Should the 7 be retired? [Proposed retirements](../activities/2026-12-01-test-migration-t2.md#proposed-retirements)\
 **S:** Review the 7 mappings (old ID → new ID and assertion). Retire only those whose every assertion is covered; keep the 21. Agent C's review corrected the list so no mapping claims coverage it lacks.\
-**A:**
+**A:** Answered on 2026-12-25 (DEC-109, reported by the coordinator): "Pertahankan semua tes". None is retired. The T2 note has 12 such cases, not 7. [Mapping](../activities/2026-12-25-test-gate-evidence.md#superseded-tests-all-kept)
 
 #### Test migration Q9 · Accept the fixed November clock, or re-baseline the golden master?
 
 **Q:** The external golden master's seed is dated November. From December, an unpatched replay triggers the monthly quota reset (quota 0 instead of 3), so the gate passes only through the tracked replay adapter, which fixes the quota clock at the fixture date. That patch can change the verdict and removes real month-boundary behavior from the replay; T4b added a separate month-boundary case for it. Is the fixed-clock replay acceptable as the gate? [Clock patch](../activities/2026-12-01-test-migration-t4a.md) · [Month boundary case](../activities/2026-12-01-test-migration-t4b.md)\
 **S:** Accept the fixed-clock replay as the gate for now, since the adapter is tracked and documented. Treat re-baselining the golden master to a new date as a separate, owner-approved task.\
-**A:**
+**A:** Answered on 2026-12-25 (DEC-109, reported by the coordinator): keep the fixed November clock and the tests of the month boundary. The golden master is not re-baselined.
 
 #### Test migration Q10 · Accept PARTIAL evidence for journal order?
 
 **Q:** The crash-recovery comparison checks journal order against distinct PostgreSQL insertion transactions, but the external harness has no verifier for two journal rows, so that one comparison is labelled PARTIAL rather than VERIFIED. Is that acceptable? [T4b evidence](../activities/2026-12-01-test-migration-t4b.md)\
 **S:** Accept PARTIAL for now; the repo harness checks journal order and recovery mutations made it fail. Revisit together with Q4 and Q6.\
-**A:**
+**A:** Answered on 2026-12-25 (DEC-109, reported by the coordinator): it stays PARTIAL until it is proven independently. Status the same day: an independent checker proves the order from raw files on both sides. The archive still has no two-row case of its own. [Evidence](../activities/2026-12-25-test-gate-evidence.md#what-the-independent-checker-proves)
 
 #### Test migration Q11 · What to do about the load-sensitive 100 ms modal test?
 
 **Q:** During T5 the existing cannot-transact modal case `chromium-False` returned `unknown` under its 100 ms deadline while browser harnesses ran in parallel. The serial rerun passed all 1,583 cases. Should the test change? [T5 evidence](../activities/2026-12-01-test-migration-t5.md)\
 **S:** Run the default suite without concurrent harness load (the documented procedure). If it recurs, widen that test's deadline in a separate, reviewed change with the old and new assertion recorded.\
-**A:**
+**A:** Answered on 2026-12-25 (DEC-109, reported by the coordinator): "tes 100 ms dijalankan tanpa beban paralel". The test and its deadline stay. [Rule](../activities/2026-12-25-test-gate-evidence.md#the-100-ms-test)
 
 #### Test migration Q12 · Leftover test databases
 

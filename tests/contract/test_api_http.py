@@ -2,7 +2,8 @@
 
 A Uvicorn server runs on loopback in a thread. Playwright's `APIRequestContext` sends the
 requests, and a Playwright page opens Swagger UI. Data routes need the disposable
-PostgreSQL database (`TASKBOT_QUOTA_TEST_DB`); the token and docs checks do not. Every
+PostgreSQL database (`TASKBOT_QUOTA_TEST_DB`); the token and docs checks do not. The
+docs page gets its Swagger files from this PC (`tests/harness/swagger_assets.py`). Every
 value is synthetic.
 """
 
@@ -14,10 +15,11 @@ import logging
 import os
 import re
 import socket
+import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, date, datetime
@@ -31,6 +33,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import (
     APIRequestContext,
+    BrowserContext,
     Error,
     Page,
     Playwright,
@@ -57,6 +60,9 @@ from src.database.operator_customer_views import (
 )
 from src.database.operator_quota_store.operator_store import OperatorDatabaseManager
 from src.shared.credential_cipher import CredentialCipher, generate_key
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+import swagger_assets  # the harness folder is not a package
 
 TOKEN = "test-token-" + "x" * 40
 ROOT = Path(__file__).resolve().parents[2]
@@ -137,6 +143,16 @@ class _Server:
 def no_database_url() -> Iterator[str]:
     with _Server(None) as url:
         yield url
+
+
+@pytest.fixture
+def page(new_context: Callable[..., BrowserContext]) -> Iterator[Page]:
+    """A page that gets the pinned Swagger files from this PC and never leaves it."""
+    files = swagger_assets.read(swagger_assets.folder())
+    context = new_context(service_workers="block")
+    refused = swagger_assets.answer(context, files)
+    yield context.new_page()
+    assert refused == []
 
 
 @pytest.fixture

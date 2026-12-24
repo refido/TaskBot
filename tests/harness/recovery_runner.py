@@ -1,4 +1,7 @@
-"""After-confirm and after-commit subprocess chain with three independent readbacks."""
+"""After-confirm and after-commit subprocess chain with three independent readbacks.
+
+`raw_witness.py` also keeps the raw files of every step, and `independent_check.py` judges
+them on both sides of a comparison."""
 
 import argparse
 import importlib.util
@@ -8,6 +11,7 @@ import re
 import sys
 from contextlib import closing
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from threading import Thread
 from typing import Any, cast
@@ -31,6 +35,7 @@ from isolation import (
     run_child,
 )
 from playwright.sync_api import sync_playwright
+from raw_witness import RawWitness, judge
 from recovery_seed import ORDER_CUSTOMERS, ORDER_TIMES
 from shop import CUSTOMERS, OPERATOR, DummyShop
 
@@ -69,10 +74,23 @@ def exercise(
     artifact.mkdir()
     dump(artifact / "origin.json", origin)
     dump(artifact / "report-root.json", str(reports))
-    with disposable_database(cluster, password, "direct") as name:
+    journal = artifact / "recovery-journal"
+    seeded = case == "journal_order"
+    first = "seed" if seeded else "killed"
+    with (
+        disposable_database(cluster, password, "direct") as name,
+        RawWitness(
+            artifact / "raw",
+            cluster,
+            name,
+            password,
+            shop,
+            journal,
+            customers=list(ORDER_CUSTOMERS) if seeded else [CUSTOMERS["direct"]],
+            sold_in="journal" if seeded else "shop",
+        ) as witness,
+    ):
         dump(artifact / "initial-db.json", database_snapshot(cluster, name, password))
-        journal = artifact / "recovery-journal"
-        first = "seed" if case == "journal_order" else "killed"
         for step in (first, "restart", "again"):
             scratch = artifact / step
             scratch.mkdir()
@@ -98,13 +116,15 @@ def exercise(
                     env["Q_COMMAND"] = json.dumps([OPERATOR, "drain"])
                 command = [str(archive / "entry.py")]
             reports.mkdir()
+            child = partial(
+                run_child,
+                [sys.executable, "-I", "-B", *command],
+                scratch,
+                env,
+                scratch / "process.log",
+            )
             try:
-                code = run_child(
-                    [sys.executable, "-I", "-B", *command],
-                    scratch,
-                    env,
-                    scratch / "process.log",
-                )
+                code = witness.step(step, child)
             finally:
                 reports.rename(scratch / "reports")
             dump(scratch / "exit.json", code)
@@ -139,14 +159,18 @@ def recovery_signatures(path: Path) -> list[str]:
 
 
 def checked(artifact: Path, case: str) -> dict[str, Any]:
+    # The raw files of each side are judged first, by a checker that shares nothing
+    # with the assertions below. What they tell must also be the same on both sides.
+    story = judge(artifact / "raw")
     if case == "journal_order":
-        return checked_order(artifact)
+        return {"independent": story, **checked_order(artifact)}
     killed = artifact / "killed"
     run = report_root(killed)
     if read_json(run / "run_meta.json")["status"] != "running":
         raise AssertionError("Abrupt termination produced final run metadata")
     initial = read_json(artifact / "initial-db.json")
     results: dict[str, Any] = {
+        "independent": story,
         "initial": initial,
         "crash-diagnostics": diagnostic_signatures(
             run, before_database_delivery=case == "after_confirm"
