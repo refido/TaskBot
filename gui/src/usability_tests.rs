@@ -20,14 +20,14 @@ use crate::{
     shell, transport, write_transport,
 };
 
-fn at(seconds: u64) -> Clock {
+pub(crate) fn at(seconds: u64) -> Clock {
     Clock {
         elapsed: Duration::from_secs(seconds),
         utc: Utc::now(),
     }
 }
 
-async fn open(scenario: Scenario, page: Page) -> (Api, Controller) {
+pub(crate) async fn open(scenario: Scenario, page: Page) -> (Api, Controller) {
     let api = Api::new(&fixture::serve_test(scenario, Utc::now()).await).unwrap();
     let mut controller = Controller::default();
     controller.drafts.token.push_str(fixture::TOKEN);
@@ -52,12 +52,12 @@ async fn answer(api: &Api, controller: &mut Controller, poll: Poll, seconds: u64
     );
 }
 
-async fn read(api: &Api, controller: &mut Controller, seconds: u64) {
+pub(crate) async fn read(api: &Api, controller: &mut Controller, seconds: u64) {
     let poll = controller.advance(&at(seconds), true).unwrap();
     answer(api, controller, poll, seconds).await;
 }
 
-fn window(controller: Controller, size: (f32, f32)) -> Harness<'static, Controller> {
+pub(crate) fn window(controller: Controller, size: (f32, f32)) -> Harness<'static, Controller> {
     Harness::builder()
         .with_size(egui::vec2(size.0, size.1))
         .build_state(

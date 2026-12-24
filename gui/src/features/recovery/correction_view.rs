@@ -6,11 +6,13 @@ use eframe::egui::{self, RichText, Ui};
 
 use crate::{
     controller::Intent,
+    facts::{self, fact},
     model::{Problem, wib},
     recovery::{
         Action, Candidate, CorrectionAction, EVENT_GONE, Flow, Preview, State, Step, check_text,
         refusal_text, warning_text,
     },
+    status::{Tone, dot, sentence},
     theme::card,
 };
 
@@ -65,11 +67,12 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
         return;
     };
     card(ui, |ui| {
-        ui.heading("Needs your decision");
-        ui.weak(
+        crate::theme::title(ui, "Needs your decision", 20.);
+        crate::theme::hint(
+            ui,
             "Sales TaskBot could not confirm. Check each one in Rekap Penjualan before you decide.",
         );
-        ui.horizontal_wrapped(|ui| {
+        crate::theme::bar(ui, |ui| {
             let mut operators: Vec<&str> = list
                 .items
                 .iter()
@@ -77,20 +80,13 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
                 .collect();
             operators.sort_unstable();
             operators.dedup();
-            if ui
-                .selectable_label(state.filter_operator.is_none(), "All operators")
-                .clicked()
+            if crate::theme::option(ui, state.filter_operator.is_none(), "All operators").clicked()
             {
                 send(intents, CorrectionAction::FilterOperator(None));
             }
             for operator in operators {
-                if ui
-                    .selectable_label(
-                        state.filter_operator.as_deref() == Some(operator),
-                        format!("Operator {operator}"),
-                    )
-                    .clicked()
-                {
+                let selected = state.filter_operator.as_deref() == Some(operator);
+                if crate::theme::option(ui, selected, operator).clicked() {
                     send(
                         intents,
                         CorrectionAction::FilterOperator(Some(operator.to_owned())),
@@ -114,14 +110,19 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
             ui.push_id(item.event_id, |ui| {
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    crate::theme::strong(ui, format!("Operator {}", item.operator_id));
-                    ui.label(format!("Attempt {}", when(item.attempt_started_at)));
-                    ui.label(format!("Customer ****{}", digits(item)));
+                    crate::theme::strong(ui, &item.operator_id);
                     if item.overdue {
-                        ui.label(RichText::new("Older than 1 day").strong());
+                        dot(ui, Tone::Warning, "Older than 1 day");
                     }
                 });
-                ui.label(rekap(item));
+                facts::list(
+                    ui,
+                    &[
+                        fact("Customer", format!("****{}", digits(item))),
+                        fact("Attempt", when(item.attempt_started_at)),
+                        fact("Rekap", rekap(item)),
+                    ],
+                );
                 if let Some(job) = &item.pending_job {
                     ui.label(format!("Correction {}", words(Some(&job.state))));
                 } else if item.state == "audit_hold" {
@@ -148,7 +149,7 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
 }
 
 fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
-    ui.heading("Review changes");
+    crate::theme::title(ui, "Review changes", 20.);
     if flow.step == Step::Gone {
         crate::theme::warning_banner(ui, EVENT_GONE);
         if ui.button("Close").clicked() {
@@ -159,11 +160,13 @@ fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
     if let Some(problem) = flow.problem
         && flow.step != Step::Unsure
     {
-        ui.label(format!("Correction read failed. {}", problem.label()));
+        let words = format!("Correction read failed. {}", problem.label());
+        sentence(ui, Tone::Failed, words);
     }
     let Some(preview) = &flow.preview else {
         if flow.step == Step::Loading {
-            ui.label("Reading what a no-sale would change…");
+            ui.weak("Reading what a no-sale would change…");
+            crate::skeleton::lines(ui, 4);
         }
         if ui.button("Cancel").clicked() {
             send(intents, CorrectionAction::Close);
@@ -186,7 +189,7 @@ fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
             ui.label("Sending the correction…");
         }
         Step::Unsure => {
-            ui.label("Not sure the request arrived.");
+            sentence(ui, Tone::Warning, "Not sure the request arrived.");
             match flow.problem {
                 Some(Problem::NotFound) => {
                     ui.label("The API does not offer corrections now. TASKBOT_REKAP_MANUAL_CORRECTION may be off.");
@@ -202,11 +205,12 @@ fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
         }
         Step::Waiting => {
             let running = flow.job.as_ref().is_some_and(|job| job.status == "running");
-            ui.label(if running {
+            let words = if running {
                 "Applying"
             } else {
                 "Waiting for the worker"
-            });
+            };
+            dot(ui, Tone::Neutral, words);
         }
         Step::Done => done(ui, flow, preview, intents),
         Step::Loading | Step::Gone => {}
@@ -218,62 +222,67 @@ fn review(ui: &mut Ui, flow: &Flow, intents: &mut Vec<Intent>) {
 
 fn panels(ui: &mut Ui, preview: &Preview) {
     let candidate = &preview.candidate;
-    ui.columns(if ui.available_width() >= 900. { 3 } else { 1 }, |cols| {
+    let run = format!(
+        "{} · {}",
+        candidate
+            .run
+            .report_run_reference
+            .as_deref()
+            .unwrap_or("Unavailable"),
+        words(candidate.run.status.as_deref())
+    );
+    let batch = candidate.batch.as_ref().map_or_else(
+        || "none".to_owned(),
+        |batch| {
+            let state = words(Some(&batch.state));
+            format!("{state}, attempt {}", batch.attempts)
+        },
+    );
+    let hold = candidate.hold.as_ref().map_or_else(
+        || "none".to_owned(),
+        |hold| {
+            let known = if hold.acknowledged {
+                ", acknowledged"
+            } else {
+                ""
+            };
+            format!("{}{known}", words(Some(&hold.outcome)))
+        },
+    );
+    ui.columns(if ui.available_width() >= 1100. { 3 } else { 1 }, |cols| {
         let last = cols.len() - 1;
-        let ui = &mut cols[0];
-        crate::theme::strong(ui, "What TaskBot knows");
-        ui.label(format!(
-            "Run {} · {}",
-            candidate
-                .run
-                .report_run_reference
-                .as_deref()
-                .unwrap_or("Unavailable"),
-            words(candidate.run.status.as_deref())
-        ));
-        ui.label(format!(
-            "Report row: {}",
-            words(Some(&candidate.report_row))
-        ));
-        ui.label(match &candidate.batch {
-            Some(batch) => format!(
-                "Batch item: {}, attempt {}",
-                words(Some(&batch.state)),
-                batch.attempts
-            ),
-            None => "Batch item: none".to_owned(),
-        });
-        ui.label(match &candidate.hold {
-            Some(hold) => format!(
-                "Rekap hold: {}{}",
-                words(Some(&hold.outcome)),
-                if hold.acknowledged {
-                    ", acknowledged"
-                } else {
-                    ""
-                }
-            ),
-            None => "Rekap hold: none".to_owned(),
-        });
-        let ui = &mut cols[last.min(1)];
-        crate::theme::strong(ui, "What Rekap showed");
-        ui.label(rekap(candidate));
-        ui.label(format!("Checked at {}", when(candidate.rekap.checked_at)));
+        facts::group(
+            &mut cols[0],
+            "What TaskBot knows",
+            &[
+                fact("Run", run),
+                fact("Report row", words(Some(&candidate.report_row))),
+                fact("Batch item", batch),
+                fact("Rekap hold", hold),
+            ],
+        );
+        facts::group(
+            &mut cols[last.min(1)],
+            "What Rekap showed",
+            &[
+                fact("Answer", rekap(candidate)),
+                fact("Checked at", when(candidate.rekap.checked_at)),
+            ],
+        );
         let ui = &mut cols[last];
-        crate::theme::strong(ui, "Check in Rekap Penjualan");
-        ui.label(format!("Operator {}", candidate.operator_id));
-        ui.label(format!(
-            "Attempt started {}",
-            when(candidate.attempt_started_at)
-        ));
-        ui.label(format!(
-            "Attempt finished {}",
-            when(candidate.attempt_finished_at)
-        ));
+        facts::group(
+            ui,
+            "Check in Rekap Penjualan",
+            &[
+                fact("Operator", &candidate.operator_id),
+                fact("Attempt started", when(candidate.attempt_started_at)),
+                fact("Attempt finished", when(candidate.attempt_finished_at)),
+            ],
+        );
         ui.label("Search the full number with Show number on the event.");
     });
     if let Some(code) = &candidate.actions.no_sale.refusal {
-        ui.label(refusal_text(code));
+        sentence(ui, Tone::Warning, refusal_text(code));
         if code == "too_recent" {
             ui.label(format!(
                 "Earliest: {}",
@@ -286,22 +295,26 @@ fn panels(ui: &mut Ui, preview: &Preview) {
 fn checks(ui: &mut Ui, flow: &Flow, preview: &Preview, intents: &mut Vec<Intent>) {
     // Warnings come first, in bold.
     for warning in &preview.warnings {
-        ui.label(RichText::new(warning_text(warning)).strong());
+        let words = RichText::new(warning_text(warning)).strong();
+        sentence(ui, Tone::Warning, words);
     }
     crate::theme::strong(ui, "Will change");
-    for change in &preview.changes {
-        let detail = change
-            .detail
-            .as_deref()
-            .map(|d| format!(" ({})", words(Some(d))))
-            .unwrap_or_default();
-        ui.label(format!(
-            "{}: {} → {}{detail}",
-            words(Some(&change.target)),
-            words(Some(&change.before)),
-            words(Some(&change.after))
-        ));
-    }
+    let rows: Vec<_> = preview
+        .changes
+        .iter()
+        .map(|change| {
+            let after = words(Some(&change.after));
+            [
+                words(Some(&change.target)),
+                words(Some(&change.before)),
+                match change.detail.as_deref() {
+                    Some(detail) => format!("{after} ({})", words(Some(detail))),
+                    None => after,
+                },
+            ]
+        })
+        .collect();
+    facts::changes(ui, "correction-changes", ["What", "Now", "After"], &rows);
     crate::theme::strong(ui, "Will not change");
     ui.label(
         preview
@@ -325,9 +338,9 @@ fn checks(ui: &mut Ui, flow: &Flow, preview: &Preview, intents: &mut Vec<Intent>
             send(intents, CorrectionAction::Tick(check.clone(), ticked));
         }
     }
-    ui.horizontal_wrapped(|ui| {
+    crate::theme::bar(ui, |ui| {
         if ui
-            .add_enabled(flow.can_continue(), egui::Button::new("Continue"))
+            .add_enabled(flow.can_continue(), crate::action::primary("Continue"))
             .clicked()
         {
             send(intents, CorrectionAction::Continue);
@@ -343,9 +356,9 @@ fn checks(ui: &mut Ui, flow: &Flow, preview: &Preview, intents: &mut Vec<Intent>
 
 fn confirm(ui: &mut Ui, preview: &Preview, intents: &mut Vec<Intent>) {
     let candidate = &preview.candidate;
-    let modal = crate::theme::modal(ui, "record_no_sale").show(ui.ctx(), |ui| {
+    let modal = crate::theme::modal(ui.style(), "record_no_sale").show(ui.ctx(), |ui| {
         ui.set_max_width(520.);
-        ui.heading("Confirm no sale");
+        crate::theme::title(ui, "Confirm no sale", 20.);
         ui.label(format!(
             "Record no sale for customer ****{} (operator {}, attempt at {})? TaskBot will \
              correct the report and batch and remove the open event. This cannot be undone \
@@ -375,7 +388,9 @@ fn confirm(ui: &mut Ui, preview: &Preview, intents: &mut Vec<Intent>) {
 fn done(ui: &mut Ui, flow: &Flow, preview: &Preview, intents: &mut Vec<Intent>) {
     let Some(job) = &flow.job else { return };
     if job.status == "succeeded" {
-        ui.label(
+        sentence(
+            ui,
+            Tone::Good,
             if job
                 .changes
                 .iter()
@@ -403,11 +418,12 @@ fn done(ui: &mut Ui, flow: &Flow, preview: &Preview, intents: &mut Vec<Intent>) 
             }
         }
     } else {
-        ui.label(format!(
+        let words = format!(
             "{}: {}",
             words(Some(&job.status)),
             refusal_text(job.result_code.as_deref().unwrap_or(""))
-        ));
+        );
+        sentence(ui, Tone::Failed, words);
     }
     if ui.button("Close").clicked() {
         send(intents, CorrectionAction::Close);

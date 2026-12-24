@@ -131,46 +131,54 @@ pub fn show(
     problem: &mut Option<Problem>,
     chosen: &mut Option<HoldLabel>,
 ) {
-    crate::theme::strong(ui, "Rekap hold label");
-    ui.weak("How the GUI names the skip reason for a sale held for Rekap verification.");
-    egui::ComboBox::from_label("Suggested label")
-        .selected_text(if current.is_suggestion() {
-            current.as_str()
-        } else {
-            "Custom"
-        })
-        .show_ui(ui, |ui| {
-            for suggestion in SUGGESTIONS {
-                if ui
-                    .selectable_label(current.as_str() == suggestion, suggestion)
-                    .clicked()
-                {
-                    *problem = None;
-                    draft.clear();
-                    *chosen = HoldLabel::parse(suggestion).ok();
+    crate::theme::title(ui, "Rekap hold label", 16.);
+    crate::theme::hint(
+        ui,
+        "How the GUI names the skip reason for a sale held for Rekap verification.",
+    );
+    crate::form::show(ui, |ui| {
+        crate::form::row(ui, "Suggested label", |ui, label| {
+            egui::ComboBox::from_id_salt("suggested-hold-label")
+                .selected_text(if current.is_suggestion() {
+                    current.as_str()
+                } else {
+                    "Custom"
+                })
+                .show_ui(ui, |ui| {
+                    for suggestion in SUGGESTIONS {
+                        if ui
+                            .selectable_label(current.as_str() == suggestion, suggestion)
+                            .clicked()
+                        {
+                            *problem = None;
+                            draft.clear();
+                            *chosen = HoldLabel::parse(suggestion).ok();
+                        }
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+        });
+        crate::form::row(ui, "Your own label", |ui, label| {
+            ui.add(
+                egui::TextEdit::singleline(draft)
+                    .char_limit(MAX_CHARS * 2)
+                    .desired_width((ui.available_width() - 130.).clamp(120., 260.)),
+            )
+            .labelled_by(label.id);
+            if ui.button("Use own label").clicked() {
+                match HoldLabel::parse(draft) {
+                    Ok(label) => {
+                        *problem = None;
+                        *chosen = Some(label);
+                    }
+                    Err(error) => *problem = Some(error),
                 }
             }
         });
-    ui.horizontal(|ui| {
-        let label = ui.label("Your own label");
-        ui.add(
-            egui::TextEdit::singleline(draft)
-                .char_limit(MAX_CHARS * 2)
-                .desired_width(260.0),
-        )
-        .labelled_by(label.id);
-        if ui.button("Use own label").clicked() {
-            match HoldLabel::parse(draft) {
-                Ok(label) => {
-                    *problem = None;
-                    *chosen = Some(label);
-                }
-                Err(error) => *problem = Some(error),
-            }
-        }
     });
     if let Some(error) = problem {
-        ui.colored_label(ui.visuals().error_fg_color, error.label());
+        crate::status::sentence(ui, crate::status::Tone::Failed, error.label());
     }
 }
 

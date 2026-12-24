@@ -3,8 +3,9 @@ use eframe::egui::Ui;
 use crate::{
     action::blocked,
     controller::{BrowseIntent as Browse, Intent},
+    facts::{self, fact},
     model::Model,
-    page::{back, setting, waiting},
+    page::{back, waiting, waiting_record},
     read::{self, Data},
     status::{Tone, dot},
     table::{self, Key},
@@ -12,8 +13,11 @@ use crate::{
 };
 
 pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
-    match &model.read {
-        Some(Data::Operators(rows)) => {
+    let open = model.browse.operator.is_some();
+    crate::theme::page_title(ui, "Operator registry", |ui| {
+        if open {
+            back(ui, "Back to operators", intents);
+        } else if matches!(model.read, Some(Data::Operators(_))) {
             crate::edit::view::action(
                 ui,
                 model.can_write(),
@@ -21,29 +25,18 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
                 crate::controller::EditIntent::Open(crate::edit::Form::CreateOperator),
                 intents,
             );
+        }
+    });
+    match &model.read {
+        Some(Data::Operators(rows)) => {
             blocked(ui, model.write_block());
             operators(ui, rows, intents);
         }
         Some(Data::Operator(row)) => {
-            operator(ui, row, intents);
-            ui.horizontal_wrapped(|ui| {
-                use crate::{controller::EditIntent, edit::Form};
-                for (label, form) in [
-                    ("Edit operator", Form::EditOperator),
-                    ("Set credentials", Form::Credentials),
-                    ("Delete operator", Form::DeleteOperator),
-                ] {
-                    crate::edit::view::action(
-                        ui,
-                        model.can_write(),
-                        label,
-                        EditIntent::Open(form),
-                        intents,
-                    );
-                }
-            });
+            operator(ui, model, row, intents);
             blocked(ui, model.write_block());
         }
+        _ if open => waiting_record(ui, model),
         _ => waiting(ui, model),
     }
 }
@@ -57,11 +50,11 @@ fn operators(ui: &mut Ui, rows: &[read::Operator], intents: &mut Vec<Intent>) {
             ui,
             "operator-list",
             &[
-                table::text("Operator ID", 135.).sortable(),
-                table::text("Display name", 150.).sortable(),
-                table::text("Status", 105.).sortable(),
-                table::text("Legacy table", 126.).sortable(),
-                table::text("Credentials", 130.).sortable(),
+                table::text("Operator ID", 122.).sortable(),
+                table::text("Display name", 130.).sortable(),
+                table::text("Status", 94.).sortable(),
+                table::text("Legacy table", 114.).sortable(),
+                table::text("Credentials", 116.).sortable(),
             ],
             rows.len(),
             None,
@@ -103,22 +96,49 @@ fn operators(ui: &mut Ui, rows: &[read::Operator], intents: &mut Vec<Intent>) {
     });
 }
 
-fn operator(ui: &mut Ui, row: &read::Operator, intents: &mut Vec<Intent>) {
-    back(ui, "Back to operators", intents);
+fn operator(ui: &mut Ui, model: &Model, row: &read::Operator, intents: &mut Vec<Intent>) {
     card(ui, |ui| {
-        crate::theme::strong(ui, &row.name);
-        ui.monospace(&row.id);
-        active(ui, row);
-        setting(ui, "Legacy table", &row.table);
-        setting(
+        ui.horizontal_wrapped(|ui| {
+            crate::theme::title(ui, &row.name, 16.);
+            active(ui, row);
+        });
+        facts::list(
             ui,
-            "Credentials",
-            if row.has_credentials {
-                "Configured"
-            } else {
-                "Not configured"
-            },
+            &[
+                fact("Operator ID", &row.id).code(),
+                fact("Legacy table", &row.table).code(),
+                fact(
+                    "Credentials",
+                    if row.has_credentials {
+                        "Configured"
+                    } else {
+                        "Not configured"
+                    },
+                )
+                .tone(if row.has_credentials {
+                    Tone::Good
+                } else {
+                    Tone::Warning
+                }),
+            ],
         );
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            use crate::{controller::EditIntent, edit::Form};
+            for (label, form) in [
+                ("Edit operator", Form::EditOperator),
+                ("Set credentials", Form::Credentials),
+                ("Delete operator", Form::DeleteOperator),
+            ] {
+                crate::edit::view::action(
+                    ui,
+                    model.can_write(),
+                    label,
+                    EditIntent::Open(form),
+                    intents,
+                );
+            }
+        });
     });
 }
 

@@ -9,6 +9,8 @@ mod drift;
 mod features;
 #[cfg(any(test, feature = "fixture"))]
 mod fixture;
+#[cfg(test)]
+mod layout_tests;
 mod model;
 mod read;
 #[cfg(test)]
@@ -35,7 +37,10 @@ use features::{
 };
 use ui::{
     brand,
-    components::{action, calendar, glossary, number_visibility, page, pagination, status, table},
+    components::{
+        action, calendar, facts, form, glossary, number_visibility, page, pagination, skeleton,
+        status, table,
+    },
     doodle, navigation, shell, theme,
 };
 

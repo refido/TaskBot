@@ -372,7 +372,7 @@ fn draw(ctx: &egui::Context, screen: &mut Screen) {
     egui::CentralPanel::default().show(ctx, |ui| {
         let mut intents = Vec::new();
         view::settings(ui, screen, &mut intents);
-        view::report(ui, screen, run(), &mut intents);
+        view::report(ui, screen, run(), |_, _| {}, &mut intents);
         for intent in intents {
             if let Intent::Maintenance(action) = intent {
                 screen.dispatch(action);

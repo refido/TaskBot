@@ -5,6 +5,12 @@ use crate::{
 };
 use eframe::egui::{self, Ui, vec2};
 
+const SEPARATOR: f32 = 8.;
+/// The groups of the labelled sidebar: the space above a group name, and the name.
+const GROUPS: f32 = 3.;
+const GROUP_SPACE: f32 = 6.;
+const GROUP_NAME: f32 = 18.;
+
 fn compact(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::new("compact-navigation")))
         .unwrap_or_else(|| ctx.content_rect().width() < 800.)
@@ -47,6 +53,19 @@ pub fn show(ctx: &egui::Context, model: &Model, intents: &mut Vec<Intent>) {
                 .inner_margin(8),
         )
         .show(ctx, |ui| {
+            // The rail shows every page at the smallest window height. A scroll bar would lie on
+            // top of the icons there. The sidebar makes room for the backend panel the same way.
+            let (gap, groups, lowest) = if compact {
+                (2., 2. * SEPARATOR, 26.)
+            } else {
+                let gap = ui.spacing().item_spacing.y;
+                (gap, GROUPS * (GROUP_SPACE + GROUP_NAME + gap), 28.)
+            };
+            ui.spacing_mut().item_spacing.y = gap;
+            let space = ui.available_height() - groups;
+            let row = (space / Page::ALL.len() as f32 - gap)
+                .floor()
+                .clamp(lowest, 36.);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for page in Page::ALL {
                     let group = match page {
@@ -57,10 +76,10 @@ pub fn show(ctx: &egui::Context, model: &Model, intents: &mut Vec<Intent>) {
                     };
                     match group {
                         Some(_) if compact && page != Page::Dashboard => {
-                            ui.separator();
+                            ui.add(egui::Separator::default().spacing(SEPARATOR - 2.));
                         }
                         Some(group) if !compact => {
-                            ui.add_space(6.);
+                            ui.add_space(GROUP_SPACE);
                             ui.horizontal(|ui| {
                                 ui.add_space(6.);
                                 ui.label(egui::RichText::new(group).size(12.5).weak());
@@ -76,7 +95,7 @@ pub fn show(ctx: &egui::Context, model: &Model, intents: &mut Vec<Intent>) {
                             .selected(selected)
                             .stroke(egui::Stroke::NONE)
                             .frame(selected)
-                            .min_size(vec2(ui.available_width(), 36.)),
+                            .min_size(vec2(ui.available_width(), row)),
                     );
                     r.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, page.label())

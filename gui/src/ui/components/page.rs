@@ -35,22 +35,34 @@ pub(crate) fn filter(
         .labelled_by(caption.id);
 }
 
+/// What stands in for a list before its first answer.
 pub(crate) fn waiting(ui: &mut Ui, model: &Model) {
-    ui.weak(if model.problem.is_some() {
-        "No data available"
+    if model.problem.is_some() {
+        crate::theme::card(ui, |ui| {
+            ui.weak("No data available");
+        });
     } else {
-        "Loading…"
-    });
+        crate::skeleton::table(ui, "Loading…");
+    }
 }
 
-pub(crate) fn setting(ui: &mut Ui, label: &str, value: impl Into<egui::WidgetText>) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(value);
-        });
-    });
-    ui.separator();
+/// `waiting` for a page that shows one record.
+pub(crate) fn waiting_record(ui: &mut Ui, model: &Model) {
+    if model.problem.is_some() {
+        waiting(ui, model);
+    } else {
+        crate::skeleton::card(ui, "Loading…");
+    }
+}
+
+/// The first and last characters of an ID that is too long for its column. The button still
+/// has the whole ID as its name, and as its hint.
+pub(crate) fn id_button(ui: &mut Ui, id: &str, whole: bool) -> egui::Response {
+    let short = format!("{}…{}", &id[..2], &id[id.len() - 4..]);
+    let button = ui.button(if whole { id } else { &short });
+    let enabled = button.enabled();
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, id));
+    button.on_hover_text(id)
 }
 
 pub(crate) fn time(value: Option<chrono::DateTime<chrono::Utc>>) -> String {

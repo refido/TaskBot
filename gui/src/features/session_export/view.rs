@@ -6,10 +6,11 @@ use super::{Access, Action, Doing, Export, Job, Runs, Screen, State, folder, rea
 use crate::{
     action::primary,
     controller::Intent,
+    facts::{self, fact},
     page::time,
     read::{Data, Operator},
     status::{Tone, dot, sentence},
-    theme::{bar, card, strong},
+    theme::{bar, card, prose, strong, title},
 };
 
 pub const OFF: &str = "Session export is off. It needs the owner passphrase, and \
@@ -62,8 +63,9 @@ pub fn progress(ui: &mut Ui, text: &str) {
 }
 
 fn export(ui: &mut Ui, screen: &Screen, operators: Option<&[Operator]>, intents: &mut Vec<Intent>) {
-    strong(ui, "Session export");
-    ui.label(
+    title(ui, "Session export", 16.);
+    prose(
+        ui,
         "Sign in to the shop as one operator, and keep the cookies and the storage of that \
          session as files on this PC.",
     );
@@ -83,7 +85,7 @@ fn export(ui: &mut Ui, screen: &Screen, operators: Option<&[Operator]>, intents:
 }
 
 fn ended(ui: &mut Ui, text: &str, intents: &mut Vec<Intent>) {
-    ui.label(text);
+    prose(ui, text);
     bar(ui, |ui| {
         if ui.button("Open the guide").clicked() {
             intents.push(Intent::OpenDoc(GUIDE));
@@ -207,14 +209,17 @@ fn outcome(ui: &mut Ui, job: &Job) {
 }
 
 fn stored(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Intent>) {
-    strong(ui, "Exports on this PC");
+    title(ui, "Exports on this PC", 16.);
     if let Some((tone, text)) = &screen.listed {
         sentence(ui, *tone, text);
     }
     match &screen.exports {
         // The sentence above says why.
         None if screen.listed.is_some() => {}
-        None => progress(ui, "Reading the exports…"),
+        None => {
+            ui.weak("Reading the exports…");
+            crate::skeleton::lines(ui, 4);
+        }
         Some(exports) if exports.is_empty() => {
             ui.weak("No session export is stored. One export per operator is kept, for 24 hours.");
         }
@@ -236,12 +241,15 @@ fn counted(count: u64, one: &str, many: &str) -> String {
 fn row(ui: &mut Ui, screen: &Screen, export: &Export, intents: &mut Vec<Intent>) {
     let counts = &export.counts;
     strong(ui, &export.operator_id);
-    ui.label(format!(
-        "Made {}. TaskBot deletes it after {}.",
-        time(Some(export.created_at)),
-        time(Some(export.expires_at))
-    ));
-    ui.label(format!(
+    prose(
+        ui,
+        format!(
+            "Made {}. TaskBot deletes it after {}.",
+            time(Some(export.created_at)),
+            time(Some(export.expires_at))
+        ),
+    );
+    let kept = format!(
         "{} with {}, {} from {}, and {}.",
         counted(export.files.len() as u64, "file", "files"),
         counted(counts.cookie_count, "cookie", "cookies"),
@@ -252,11 +260,12 @@ fn row(ui: &mut Ui, screen: &Screen, export: &Export, intents: &mut Vec<Intent>)
         ),
         counted(counts.storage_origins, "site", "sites"),
         counted(counts.xhr_count, "recorded request", "recorded requests"),
-    ));
+    );
+    prose(ui, kept);
     let name = &export.export_name;
     if let Some((operator, made)) = folder::parts(name) {
         let place = format!(r"{}\{operator}\{made}", folder::SHOWN);
-        ui.add(egui::Label::new(egui::RichText::new(place).monospace()).wrap());
+        facts::list(ui, &[fact("Folder", place).code()]);
     }
     if screen.discard.as_ref() == Some(name) {
         ui.label("Delete these files now? A new export needs another sign-in.");

@@ -11,8 +11,9 @@ use super::{
 use crate::table;
 use crate::{
     customer::Row,
+    facts::{self, fact},
     model::{Problem, wib},
-    status::{Tone, dot},
+    status::{Tone, dot, sentence},
     theme::card,
 };
 
@@ -41,36 +42,39 @@ pub fn switch_note(ui: &mut Ui, screen: &Screen) {
 }
 
 pub fn show(ui: &mut Ui, screen: &mut Screen, now: DateTime<Utc>, intents: &mut Vec<Action>) {
-    ui.heading("DB2 customer selection preview");
+    crate::theme::title(ui, "DB2 customer selection preview", 26.);
     if screen.available == Some(false) {
         ui.label(SWITCH_OFF);
         return;
     }
-    ui.weak("Read-only. Shows the order the database queue would use; nothing is changed.");
+    crate::theme::hint(
+        ui,
+        "Read-only. Shows the order the database queue would use; nothing is changed.",
+    );
     controls(ui, screen, intents);
     if let Some(problem) = screen.problem {
-        ui.colored_label(ui.visuals().error_fg_color, problem.label());
+        sentence(ui, Tone::Failed, problem.label());
         if problem == Problem::PreviewUnavailable {
             ui.weak("Check the preview login setup in the operator API guide.");
         }
     }
     if let Some(notice) = screen.notice {
-        ui.colored_label(ui.visuals().warn_fg_color, notice);
+        sentence(ui, Tone::Warning, notice);
     }
     list(ui, screen, intents);
-    manual(ui, screen, intents);
-    day(ui, screen, now, intents);
+    card(ui, |ui| manual(ui, screen, intents));
+    card(ui, |ui| day(ui, screen, now, intents));
 }
 
 fn issue(ui: &mut Ui, issues: &super::Issues, key: &str) {
     if let Some(text) = issues.get(key) {
-        ui.colored_label(ui.visuals().error_fg_color, *text);
+        sentence(ui, Tone::Failed, *text);
     }
 }
 
 fn outside_fields(ui: &mut Ui, draft: &mut OutsideDraft, issues: &super::Issues) -> bool {
     let mut edited = false;
-    ui.horizontal_wrapped(|ui| {
+    crate::form::show(ui, |ui| {
         for (label, text) in [
             ("Confirmed inside sales this month", &mut draft.inside_sales),
             (
@@ -78,25 +82,24 @@ fn outside_fields(ui: &mut Ui, draft: &mut OutsideDraft, issues: &super::Issues)
                 &mut draft.outside_sales,
             ),
         ] {
-            let name = ui.label(label);
-            edited |= ui
-                .add(
-                    egui::TextEdit::singleline(text)
-                        .desired_width(70.0)
-                        .char_limit(6),
-                )
-                .labelled_by(name.id)
-                .changed();
+            edited |= crate::form::row(ui, label, |ui, name| {
+                let field = egui::TextEdit::singleline(text)
+                    .desired_width(70.0)
+                    .char_limit(6);
+                ui.add(field).labelled_by(name.id).changed()
+            });
         }
-        for (state, label) in [
-            (State::Open, "Outside open"),
-            (State::Closed, "Outside closed"),
-        ] {
-            if ui.radio(draft.state == Some(state), label).clicked() {
-                draft.state = Some(state);
-                edited = true;
+        crate::form::row(ui, "Outside area", |ui, _| {
+            for (state, label) in [
+                (State::Open, "Outside open"),
+                (State::Closed, "Outside closed"),
+            ] {
+                if ui.radio(draft.state == Some(state), label).clicked() {
+                    draft.state = Some(state);
+                    edited = true;
+                }
             }
-        }
+        });
     });
     for key in ["inside_sales", "outside_sales", "outside_state"] {
         issue(ui, issues, key);
@@ -152,36 +155,24 @@ fn controls(ui: &mut Ui, screen: &mut Screen, intents: &mut Vec<Action>) {
 fn list(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
     let Some(page) = &screen.page else {
         if screen.problem.is_none() {
-            ui.label(if screen.busy {
-                "Loading the preview…"
+            if screen.busy {
+                crate::skeleton::table(ui, "Loading the preview…");
             } else {
-                "No preview loaded"
-            });
+                ui.weak("No preview loaded");
+            }
         }
         return;
     };
     card(ui, |ui| {
-        let metrics = [
-            ("Eligible", page.eligible.to_string()),
-            ("For review", page.review.to_string()),
-            ("All rows", page.total.to_string()),
-            ("Business day (WIB)", page.day.to_string()),
-        ];
-        let columns = if ui.available_width() >= 630. {
-            4
-        } else if ui.available_width() >= 310. {
-            2
-        } else {
-            1
-        };
-        for group in metrics.chunks(columns) {
-            ui.columns(columns, |cols| {
-                for (column, (label, value)) in cols.iter_mut().zip(group) {
-                    column.label(*label);
-                    column.strong(egui::RichText::new(value).size(18.));
-                }
-            });
-        }
+        facts::counts(
+            ui,
+            &[
+                ("Eligible", page.eligible.to_string()),
+                ("For review", page.review.to_string()),
+                ("All rows", page.total.to_string()),
+                ("Business day (WIB)", page.day.to_string()),
+            ],
+        );
         ui.separator();
         if page.first_processing_day {
             ui.label("First processing day priority is applied.");
@@ -192,19 +183,14 @@ fn list(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
                 None => dot(ui, Tone::Good, "Outside gate: open"),
             }
             if page.target_reached == Some(true) {
-                egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(255, 244, 206))
-                    .inner_margin(8)
-                    .show(ui, |ui| {
-                        ui.colored_label(
-                        egui::Color32::from_rgb(28, 35, 41),
-                        "Warning: current or projected outside sales reach the 30% monthly target.",
-                    );
-                    });
+                crate::theme::warning_banner(
+                    ui,
+                    "Warning: current or projected outside sales reach the 30% monthly target.",
+                );
             }
         }
         if screen.list_changed {
-            dot(
+            sentence(
                 ui,
                 Tone::Warning,
                 "The list changed between pages. Counts and order are from the latest read; load the preview again to start over.",
@@ -229,7 +215,7 @@ fn list(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
             page.offset + 1
         };
         let last = page.offset + page.rows.len();
-        ui.horizontal_wrapped(|ui| {
+        crate::theme::bar(ui, |ui| {
             ui.label(format!("Rows {first}–{last} of {}", page.total));
             for (label, next, enabled) in [
                 ("Previous page", false, page.offset > 0),
@@ -243,12 +229,12 @@ fn list(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
                 }
             }
         });
+        if page.rows.is_empty() {
+            ui.label("No customer rows");
+        } else {
+            table(ui, &page.rows, screen.reveal && screen.allows_reveal);
+        }
     });
-    if page.rows.is_empty() {
-        ui.label("No customer rows");
-    } else {
-        table(ui, &page.rows, screen.reveal && screen.allows_reveal);
-    }
 }
 
 const COLUMNS: &[table::Column] = &[
@@ -303,20 +289,21 @@ fn table(ui: &mut Ui, rows: &[Row], reveal: bool) {
 
 fn reasons(ui: &mut Ui, title: &str, reasons: &[ReasonCount]) {
     if !reasons.is_empty() {
-        ui.label(title);
-        for item in reasons {
-            ui.label(format!("  {}: {}", item.reason, item.count));
-        }
+        let rows: Vec<_> = reasons
+            .iter()
+            .map(|item| fact(&item.reason, item.count.to_string()))
+            .collect();
+        facts::group(ui, title, &rows);
     }
 }
 
 fn manual(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
-    ui.add_space(8.0);
     egui::CollapsingHeader::new("Compare with my list").show(ui, |ui| {
-        ui.weak(
+        crate::theme::hint(
+            ui,
             "Paste your list of customer numbers. It is sent once, never stored, and only counts come back.",
         );
-        ui.horizontal_wrapped(|ui| {
+        crate::theme::bar(ui, |ui| {
             let paste = ui.button("Paste my list");
             if paste.clicked() {
                 paste.request_focus();
@@ -347,7 +334,7 @@ fn manual(ui: &mut Ui, screen: &Screen, intents: &mut Vec<Action>) {
             });
         });
         if let Some(text) = screen.manual.issue {
-            ui.colored_label(ui.visuals().error_fg_color, text);
+            sentence(ui, Tone::Failed, text);
         }
         if let Some(result) = &screen.manual.result {
             manual_result(ui, result);
@@ -361,18 +348,18 @@ fn manual_result(ui: &mut Ui, result: &ManualResult) {
         result.business_day,
         result.area.wire()
     ));
-    ui.label(format!(
-        "Manual entries: {} · duplicates: {}",
-        result.manual_entries, result.duplicate_entries
-    ));
-    ui.label(format!(
-        "Eligible preview: {} · compared prefix: {}",
-        result.eligible_preview, result.compared_prefix
-    ));
-    ui.label(format!(
-        "Shared: {} · manual only: {} · preview only: {}",
-        result.shared, result.manual_only, result.preview_only
-    ));
+    facts::counts(
+        ui,
+        &[
+            ("Manual entries", result.manual_entries.to_string()),
+            ("Duplicates", result.duplicate_entries.to_string()),
+            ("Eligible preview", result.eligible_preview.to_string()),
+            ("Compared prefix", result.compared_prefix.to_string()),
+            ("Shared", result.shared.to_string()),
+            ("Manual only", result.manual_only.to_string()),
+            ("Preview only", result.preview_only.to_string()),
+        ],
+    );
     reasons(ui, "Manual-only reasons", &result.manual_only_reasons);
     ui.label(match result.relative_order {
         ListOrder::Matches => format!(
@@ -409,9 +396,9 @@ fn take_paste(ui: &Ui) -> Option<String> {
 }
 
 fn day(ui: &mut Ui, screen: &mut Screen, now: DateTime<Utc>, intents: &mut Vec<Action>) {
-    ui.add_space(8.0);
     egui::CollapsingHeader::new("Compare today").show(ui, |ui| {
-        ui.weak(
+        crate::theme::hint(
+            ui,
             "The API keeps only keyed fingerprints of today's opening list in its memory. It ends at the end of the WIB day, after 12 hours or when the API restarts.",
         );
         match screen.day().clone() {
@@ -435,16 +422,16 @@ fn day(ui: &mut Ui, screen: &mut Screen, now: DateTime<Utc>, intents: &mut Vec<A
                     ),
                 );
                 if opened.expires_at <= now {
-                    ui.colored_label(ui.visuals().warn_fg_color, "This comparison has expired.");
+                    sentence(ui, Tone::Warning, "This comparison has expired.");
                 }
                 ui.label("Run the operator's final database sync, then close the comparison.");
                 if area == Area::Outside {
-                    ui.label("Closing outside inputs");
+                    crate::theme::strong(ui, "Closing outside inputs");
                     if outside_fields(ui, &mut screen.closing, &screen.closing_issues) {
                         intents.push(Action::Edited);
                     }
                 }
-                ui.horizontal_wrapped(|ui| {
+                crate::theme::bar(ui, |ui| {
                     if ui
                         .add_enabled(!screen.busy, egui::Button::new("Close comparison"))
                         .clicked()
@@ -476,14 +463,15 @@ fn day(ui: &mut Ui, screen: &mut Screen, now: DateTime<Utc>, intents: &mut Vec<A
 }
 
 fn day_result(ui: &mut Ui, result: &DayResult) {
-    ui.label(format!(
-        "Eligible before and after: {} → {}",
-        result.eligible_before, result.eligible_after
-    ));
-    ui.label(format!(
-        "Added: {} · removed: {}",
-        result.added, result.removed
-    ));
+    facts::counts(
+        ui,
+        &[
+            ("Eligible before", result.eligible_before.to_string()),
+            ("Eligible after", result.eligible_after.to_string()),
+            ("Added", result.added.to_string()),
+            ("Removed", result.removed.to_string()),
+        ],
+    );
     reasons(ui, "Removal reasons", &result.removal_reasons);
     ui.label(format!(
         "Retained with a changed eligibility reason: {}",

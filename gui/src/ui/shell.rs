@@ -9,7 +9,7 @@ const SPACE: f32 = 8.0;
 use crate::dashboard::dashboard;
 use crate::{
     action::primary,
-    status::{Tone, dot},
+    status::{Tone, dot, sentence},
     theme::card,
 };
 
@@ -56,7 +56,7 @@ pub fn render(
             ui.horizontal(|ui| {
                 crate::navigation::toggle(ui);
                 crate::brand::show(ui);
-                ui.heading("TaskBot");
+                crate::theme::title(ui, "TaskBot", 23.);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().interact_size.y = 27.;
                     if ui
@@ -195,27 +195,11 @@ fn browse(ui: &mut Ui, model: &Model, drafts: &mut Drafts, intents: &mut Vec<Int
     if crate::edit::view::show(ui, model, drafts, intents) {
         return;
     }
-    ui.heading(match model.page {
-        Page::Operators => "Operator registry",
-        Page::Batches => "Customer batches",
-        Page::Runs => "Run queue",
-        Page::Settings => "API settings",
-        Page::ShopTools => "Shop tools",
-        Page::Help => "TaskBot help",
-        Page::Dashboard
-        | Page::QueuePreview
-        | Page::DailyList
-        | Page::CustomerSearch
-        | Page::Recovery
-        | Page::Deduplication
-        | Page::Setup => {
-            unreachable!()
-        }
-    });
     match model.page {
         Page::Settings => crate::settings::show(ui, model, drafts, intents),
         Page::Operators => crate::operators::show(ui, model, intents),
         Page::ShopTools => {
+            crate::theme::page_title(ui, "Shop tools", |_| {});
             let data = model.read.as_ref();
             crate::session_export::view::show(ui, &model.session_export, data, intents);
             crate::rekap_capture::view::show(ui, &mut drafts.rekap_capture, data, intents);
@@ -255,22 +239,23 @@ fn unlock(
     origin_error: Option<&str>,
     intents: &mut Vec<Intent>,
 ) {
-    ui.heading("Unlock TaskBot");
+    crate::theme::title(ui, "Unlock TaskBot", 20.);
     crate::settings::connection(ui, model, drafts, intents);
-    let label = ui.label("API bearer token");
     let id = ui.id().with("token");
-    let mut edit = egui::TextEdit::singleline(&mut *drafts.token)
-        .id(id)
-        .password(true)
-        .desired_width(f32::INFINITY)
-        .show(ui);
-    edit.response = edit.response.labelled_by(label.id);
-    // The session draft is the only copy we retain between frames.
-    edit.state.clear_undoer();
-    edit.state.store(ui.ctx(), id);
+    let field = crate::form::row(ui, "API bearer token", |ui, label| {
+        let mut edit = egui::TextEdit::singleline(&mut *drafts.token)
+            .id(id)
+            .password(true)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        // The session draft is the only copy we retain between frames.
+        edit.state.clear_undoer();
+        edit.state.store(ui.ctx(), id);
+        edit.response.labelled_by(label.id)
+    });
 
     if let Some(error) = origin_error.or_else(|| model.problem.map(Problem::label)) {
-        dot(ui, Tone::Failed, error);
+        sentence(ui, Tone::Failed, error);
     }
     ui.add_enabled(
         model.vault_enabled,
@@ -282,29 +267,21 @@ fn unlock(
     if let Some(notice) = model.local_notice {
         ui.label(notice);
     }
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled(
-                model.vault_enabled && origin_error.is_none(),
-                egui::Button::new("Use saved token"),
-            )
-            .clicked()
-        {
-            intents.push(Intent::UseSaved);
-        }
-        if ui
-            .add_enabled(
-                model.vault_enabled && origin_error.is_none(),
-                egui::Button::new("Forget token"),
-            )
-            .clicked()
-        {
-            intents.push(Intent::ForgetToken);
+    let enabled = origin_error.is_none() && !drafts.token.trim().is_empty();
+    let saved = model.vault_enabled && origin_error.is_none();
+    let mut clicked = false;
+    crate::theme::bar(ui, |ui| {
+        clicked = ui.add_enabled(enabled, primary("Unlock")).clicked();
+        for (label, intent) in [
+            ("Use saved token", Intent::UseSaved),
+            ("Forget token", Intent::ForgetToken),
+        ] {
+            if ui.add_enabled(saved, egui::Button::new(label)).clicked() {
+                intents.push(intent);
+            }
         }
     });
-    let enabled = origin_error.is_none() && !drafts.token.trim().is_empty();
-    let clicked = ui.add_enabled(enabled, primary("Unlock")).clicked();
-    let entered = edit.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if enabled && (clicked || entered) {
         intents.push(Intent::Unlock);
     }
@@ -314,7 +291,7 @@ fn page_status(ui: &mut Ui, model: &Model) {
     if model.page != Page::Dashboard
         && let Some(problem) = model.problem
     {
-        dot(ui, Tone::Failed, problem.label());
+        sentence(ui, Tone::Failed, problem.label());
     }
     if let Some(notice) = model.editor.notice {
         ui.label(notice);
@@ -324,7 +301,7 @@ fn page_status(ui: &mut Ui, model: &Model) {
     }
     if let Some(checked) = model.checked_at {
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!(
+            ui.weak(format!(
                 "Last checked {} WIB",
                 wib(checked).format("%d %b %H:%M:%S")
             ));

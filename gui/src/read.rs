@@ -4,6 +4,14 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 pub const PAGE_SIZE: usize = 50;
+/// What a list asks for. The row after the page is never shown: it says that a next page exists.
+pub const PAGE_LIMIT: usize = PAGE_SIZE + 1;
+
+/// The rows that a page shows.
+pub fn page<T>(rows: &[T]) -> &[T] {
+    &rows[..rows.len().min(PAGE_SIZE)]
+}
+
 pub const BATCH_STATUSES: &[(&str, &str)] = &[
     ("", "All statuses"),
     ("open", "Open"),

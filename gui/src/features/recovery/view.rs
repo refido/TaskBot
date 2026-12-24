@@ -5,8 +5,10 @@ use uuid::Uuid;
 use crate::table;
 use crate::{
     controller::{BrowseIntent, Intent},
+    facts::{self, Fact, fact},
     model::{Page, wib},
     recovery::{Action, Decision, Detail, Event, EventState, JournalState, State},
+    status::{Tone, sentence},
     theme::card,
 };
 
@@ -14,36 +16,39 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
     egui::ScrollArea::vertical()
         .id_salt("recovery")
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.heading("Recovery review");
+            crate::theme::page_title(ui, "Recovery review", |ui| {
                 crate::glossary::help(ui, crate::glossary::Term::Recovery);
+                if ui.button("Refresh recovery").clicked() {
+                    intents.push(Intent::Recovery(Action::Refresh));
+                }
             });
-            ui.weak("Review outstanding events against Rekap Penjualan. Interrupted runs are listed separately.");
-            if ui.button("Refresh recovery").clicked() {
-                intents.push(Intent::Recovery(Action::Refresh));
-            }
+            crate::theme::hint(ui, "Review outstanding events against Rekap Penjualan. Interrupted runs are listed separately.");
             if let Some(message) = state.notice {
-                ui.label(message);
+                crate::theme::prose(ui, message);
             }
             if let Some(focus) = &state.focus {
-                ui.label(format!(
-                    "Showing recovery for {}",
-                    text(Some(&focus.operator_id))
-                ));
+                crate::theme::bar(ui, |ui| {
+                    ui.label(format!(
+                        "Showing recovery for {}",
+                        text(Some(&focus.operator_id))
+                    ));
+                    if ui.button("Show all recovery events").clicked() {
+                        intents.push(Intent::Recovery(Action::ClearFocus));
+                    }
+                });
                 if let Some(reference) = &focus.report_reference {
-                    line(ui, "Report run", Some(reference));
-                }
-                if ui.button("Show all recovery events").clicked() {
-                    intents.push(Intent::Recovery(Action::ClearFocus));
+                    facts::list(ui, &[line("Report run", Some(reference)).code()]);
                 }
             }
-            if state.loading.is_some()
-                || (state.inventory.is_none() && state.inventory_problem.is_none())
-            {
-                ui.label("Reading recovery evidence…");
+            let unread = state.inventory.is_none() && state.inventory_problem.is_none();
+            if unread {
+                crate::skeleton::card(ui, "Reading recovery evidence…");
+            } else if state.loading.is_some() {
+                ui.weak("Reading recovery evidence…");
             }
             if let Some(problem) = state.inventory_problem {
-                ui.label(format!("Recovery read failed. {}", problem.label()));
+                let words = format!("Recovery read failed. {}", problem.label());
+                sentence(ui, Tone::Failed, words);
                 if state.inventory.is_some() {
                     ui.label("Showing the last recovery inventory.");
                 }
@@ -51,22 +56,25 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
             crate::recovery::correction_view::show(ui, state, intents);
             if let Some(inventory) = &state.inventory {
                 if inventory.directory_state != JournalState::Present {
-                    ui.label(inventory.directory_state.label());
+                    sentence(ui, Tone::Warning, inventory.directory_state.label());
                 }
                 if !inventory.complete || inventory.has_outstanding.is_none() {
-                    ui.label("Recovery inventory is incomplete.");
+                    sentence(ui, Tone::Warning, "Recovery inventory is incomplete.");
                 }
                 match inventory.other_journal_count {
                     Some(count) if count > 0 => {
-                        ui.label(format!("Warning: {count} unattributed recovery folders."));
+                        let words = format!("Warning: {count} unattributed recovery folders.");
+                        sentence(ui, Tone::Warning, words);
                     }
-                    None => {
-                        ui.label("Unattributed recovery folder count unavailable.");
-                    }
+                    None => sentence(
+                        ui,
+                        Tone::Warning,
+                        "Unattributed recovery folder count unavailable.",
+                    ),
                     _ => {}
                 }
                 if state.inventory_problem.is_none() && inventory.clear_of_events() {
-                    ui.label("No outstanding journal events.");
+                    sentence(ui, Tone::Good, "No outstanding journal events.");
                 }
                 if state.selection.is_some() {
                     card(ui, |ui| detail_card(ui, state, intents));
@@ -84,13 +92,14 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
                         let col = visible % cols.len();
                         visible += 1;
                         card(&mut cols[col], |ui| {
-                            crate::theme::strong(ui, text(Some(&operator.operator_id)));
+                            crate::theme::title(ui, text(Some(&operator.operator_id)), 16.);
                             let tone = match operator.journal_state {
-                                JournalState::Empty => crate::status::Tone::Good,
+                                JournalState::Empty => Tone::Good,
                                 JournalState::Outstanding | JournalState::Busy => {
-                                    crate::status::Tone::Warning
+                                    Tone::Warning
                                 }
-                                _ => crate::status::Tone::Neutral,
+                                state if state.needs_check() => Tone::Warning,
+                                _ => Tone::Neutral,
                             };
                             crate::status::dot(ui, tone, operator.journal_state.label());
                             if operator.journal_state.needs_check() {
@@ -119,14 +128,12 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
                                 ui.push_id(event.event_id, |ui| {
                                     ui.separator();
                                     event_summary(ui, event);
-                                    if ui.horizontal(|ui|ui
-                                        .button(format!(
-                                            "Review event {} for {}",
-                                            index + 1,
-                                            text(Some(&operator.operator_id))
-                                        ))
-                                        .clicked()).inner
-                                    {
+                                    let name = format!(
+                                        "Review event {} for {}",
+                                        index + 1,
+                                        text(Some(&operator.operator_id))
+                                    );
+                                    if ui.horizontal(|ui| ui.button(name).clicked()).inner {
                                         intents
                                             .push(Intent::Recovery(Action::Open(event.event_id)));
                                     }
@@ -136,7 +143,7 @@ pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
                     }
                 });
                 card(ui, |ui| {
-                    ui.heading("Interrupted runs");
+                    crate::theme::title(ui, "Interrupted runs", 16.);
                     interrupted(ui, inventory, state.inventory_problem.is_none(), intents);
                 });
             }
@@ -217,116 +224,137 @@ fn text(value: Option<&str>) -> &str {
         .unwrap_or("Unavailable")
 }
 
-fn line(ui: &mut Ui, label: &str, value: Option<&str>) {
-    ui.label(format!("{label}: {}", text(value)));
+fn line<'a>(label: &'a str, value: Option<&str>) -> Fact<'a> {
+    fact(label, text(value)).whole(": ")
 }
 
-fn time(ui: &mut Ui, label: &str, instant: Option<DateTime<Utc>>) {
+fn time(label: &str, instant: Option<DateTime<Utc>>) -> Fact<'_> {
     let value = instant.map(|instant| wib(instant).format("%Y-%m-%d %H:%M:%S WIB").to_string());
-    line(ui, label, value.as_deref());
+    line(label, value.as_deref())
+}
+
+fn event_facts(event: &Event) -> Vec<Fact<'static>> {
+    let digits = event
+        .last_four_digits
+        .as_deref()
+        .filter(|value| value.len() == 4 && value.bytes().all(|byte| byte.is_ascii_digit()));
+    vec![
+        time("Attempt started", event.attempt_started_at),
+        time("Attempt finished", event.attempt_finished_at),
+        line("Run", event.run_reference.as_deref()),
+        line("Last four digits", digits),
+        line("Customer name", event.name.value().map(String::as_str)),
+        line(
+            "Customer type",
+            event.customer_type.value().map(String::as_str),
+        ),
+    ]
 }
 
 fn event_summary(ui: &mut Ui, event: &Event) {
     crate::theme::strong(ui, event.state.label());
     if let Some(reason) = event.hold_text() {
-        ui.label(reason);
+        crate::theme::prose(ui, reason);
     }
-    ui.columns(if ui.available_width() >= 600. { 2 } else { 1 }, |cols| {
-        let last = cols.len() - 1;
-        let ui = &mut cols[0];
-        time(ui, "Attempt started", event.attempt_started_at);
-        time(ui, "Attempt finished", event.attempt_finished_at);
-        line(ui, "Run", event.run_reference.as_deref());
-        let ui = &mut cols[last];
-        line(
-            ui,
-            "Last four digits",
-            event.last_four_digits.as_deref().filter(|value| {
-                value.len() == 4 && value.bytes().all(|byte| byte.is_ascii_digit())
-            }),
-        );
-        line(ui, "Customer name", event.name.value().map(String::as_str));
-        line(
-            ui,
-            "Customer type",
-            event.customer_type.value().map(String::as_str),
-        );
-    });
+    facts::show(ui, &event_facts(event));
 }
 
 fn detail_card(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
-    ui.heading("Event evidence");
-    if ui.button("Close event").clicked() {
-        intents.push(Intent::Recovery(Action::Back));
-    }
+    crate::theme::bar(ui, |ui| {
+        crate::theme::title(ui, "Event evidence", 20.);
+        if ui.button("Close event").clicked() {
+            intents.push(Intent::Recovery(Action::Back));
+        }
+        if ui.button("Recovery guide").clicked() {
+            intents.push(Intent::OpenDoc("guides/gui-user-guide.md"));
+        }
+    });
     ui.label("Only Rekap Penjualan for the correct operator settles what happened in the shop.");
     if let Some(problem) = state.detail_problem {
-        ui.label(format!("Event evidence unavailable. {}", problem.label()));
+        let words = format!("Event evidence unavailable. {}", problem.label());
+        sentence(ui, Tone::Failed, words);
     }
     if let Some(detail) = &state.detail {
         evidence(ui, detail, intents);
+    } else if state.detail_problem.is_none() {
+        crate::skeleton::lines(ui, 5);
     }
-    if let Some(number) = &state.number {
-        ui.label(format!("Customer number: {}", number.as_str()));
-        if ui.button("Hide number").clicked() {
-            intents.push(Intent::Recovery(Action::HideNumber));
+    crate::theme::bar(ui, |ui| {
+        if let Some(number) = &state.number {
+            ui.label(format!("Customer number: {}", number.as_str()));
+            if ui.button("Hide number").clicked() {
+                intents.push(Intent::Recovery(Action::HideNumber));
+            }
+        } else if (state.detail.is_some() || state.inventory_problem.is_some())
+            && ui
+                .add_enabled(state.loading.is_none(), egui::Button::new("Show number"))
+                .clicked()
+        {
+            intents.push(Intent::Recovery(Action::ShowNumber));
         }
-    } else if (state.detail.is_some() || state.inventory_problem.is_some())
-        && ui
-            .add_enabled(state.loading.is_none(), egui::Button::new("Show number"))
-            .clicked()
-    {
-        intents.push(Intent::Recovery(Action::ShowNumber));
-    }
-    if let Some(notice) = state.number_notice {
-        ui.label(notice);
-    }
+        if let Some(notice) = state.number_notice {
+            ui.label(notice);
+        }
+    });
     ui.separator();
+    crate::theme::title(ui, "Decision", 16.);
     recovery_controls(ui, state, intents);
-    if ui.button("Recovery guide").clicked() {
-        intents.push(Intent::OpenDoc("guides/gui-user-guide.md"));
-    }
 }
 
 fn recovery_controls(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
     let enabled = state.detail.as_ref().is_some_and(|d| d.actions_enabled);
-    if !enabled {
-        ui.label("Actions require event details and TASKBOT_API_RECOVERY_ACTIONS=1 on the API and worker.");
+    let wait = if !enabled {
+        Some(
+            "Actions require event details and TASKBOT_API_RECOVERY_ACTIONS=1 on the API and worker.",
+        )
     } else if state.detail.as_ref().is_some_and(|d| {
         d.operator_has_active_run.value() == Some(&true) && !d.event.finishes_itself()
     }) {
-        ui.label("This operator is selling now. Decide after its run. The other operators can keep selling.");
+        Some(
+            "This operator is selling now. Decide after its run. The other operators can keep selling.",
+        )
     } else if !state.can_decide() {
-        ui.label("Wait for recovery to finish, then refresh.");
+        Some("Wait for recovery to finish, then refresh.")
+    } else {
+        None
+    };
+    if let Some(wait) = wait {
+        crate::theme::prose(ui, wait);
     }
     if let Some(decision) = state.review {
         match decision {
             Decision::Sale(at) => {
-                ui.label(format!("Record a verified sale at {}?", wib(at)));
-                ui.label(
+                crate::theme::strong(ui, format!("Record a verified sale at {}?", wib(at)));
+                crate::theme::prose(
+                    ui,
                     "A queued run of this operator starts by itself after its last open sale.",
                 );
             }
             Decision::NoSale => {
-                ui.label("Record no sale? A queued run of this operator can then start at once and sell to this customer again.");
-                ui.label("Continue only if Rekap Penjualan shows no sale for this attempt.");
+                let again = "Record no sale? A queued run of this operator can then start at once and sell to this customer again.";
+                crate::theme::prose(ui, again);
+                sentence(
+                    ui,
+                    Tone::Warning,
+                    "Continue only if Rekap Penjualan shows no sale for this attempt.",
+                );
             }
             Decision::Drain(_) => {
-                ui.label("Deliver all recorded outcomes for this operator? Open attempts will stay open.");
+                crate::theme::prose(
+                    ui,
+                    "Deliver all recorded outcomes for this operator? Open attempts will stay open.",
+                );
             }
         }
-        if ui
-            .add_enabled(
-                state.allows(decision),
-                egui::Button::new("Confirm decision"),
-            )
-            .clicked()
-        {
-            intents.push(Intent::Recovery(Action::Confirm));
-        }
-        if ui.button("Cancel decision").clicked() {
-            intents.push(Intent::Recovery(Action::Cancel));
-        }
+        crate::theme::bar(ui, |ui| {
+            let confirm = egui::Button::new("Confirm decision");
+            if ui.add_enabled(state.allows(decision), confirm).clicked() {
+                intents.push(Intent::Recovery(Action::Confirm));
+            }
+            if ui.button("Cancel decision").clicked() {
+                intents.push(Intent::Recovery(Action::Cancel));
+            }
+        });
         return;
     }
     let drain = match state.detail.as_ref().map(|d| d.event.state) {
@@ -340,19 +368,29 @@ fn recovery_controls(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
             Some(EventState::NeedsReceiptCheck)
         )
     {
-        ui.label("Check this operator's Rekap Penjualan. For a sale enter receipt time in WIB (YYYY-MM-DD HH:MM:SS).");
-        if ui
-            .add(egui::TextEdit::singleline(&mut receipt).char_limit(19))
-            .changed()
-        {
-            intents.push(Intent::Recovery(Action::Receipt(receipt.clone())));
-        }
+        crate::theme::prose(
+            ui,
+            "Check this operator's Rekap Penjualan. For a sale enter receipt time in WIB (YYYY-MM-DD HH:MM:SS).",
+        );
+        crate::form::show(ui, |ui| {
+            crate::form::row(ui, "Receipt time (WIB)", |ui, label| {
+                let field = egui::TextEdit::singleline(&mut receipt)
+                    .char_limit(19)
+                    .hint_text("YYYY-MM-DD HH:MM:SS")
+                    .desired_width(190.);
+                if ui.add(field).labelled_by(label.id).changed() {
+                    intents.push(Intent::Recovery(Action::Receipt(receipt.clone())));
+                }
+            });
+        });
     }
     let sale = DateTime::parse_from_str(&format!("{receipt} +0700"), "%Y-%m-%d %H:%M:%S %z")
         .ok()
         .map(|v| Decision::Sale(v.to_utc()));
     if state.can_decide() && !receipt.is_empty() && !sale.is_some_and(|d| state.allows(d)) {
-        ui.label(
+        sentence(
+            ui,
+            Tone::Warning,
             "Check the WIB date, seconds and receipt window. Refresh to update the latest time.",
         );
     }
@@ -363,9 +401,13 @@ fn recovery_controls(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
                 .is_some_and(|row| row.status == "completed")
         })
     {
-        ui.label("The report shows a completed sale. Check the receipt before recording it.");
+        sentence(
+            ui,
+            Tone::Warning,
+            "The report shows a completed sale. Check the receipt before recording it.",
+        );
     }
-    ui.horizontal_wrapped(|ui| {
+    crate::theme::bar(ui, |ui| {
         for (label, decision) in [
             ("Record verified sale", sale),
             ("Record no sale", Some(Decision::NoSale)),
@@ -395,89 +437,110 @@ fn recovery_controls(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
 }
 
 fn evidence(ui: &mut Ui, detail: &Detail, intents: &mut Vec<Intent>) {
-    line(ui, "Operator", Some(&detail.operator_id));
-    event_summary(ui, &detail.event);
+    let mut event = vec![line("Operator", Some(&detail.operator_id))];
+    event.extend(event_facts(&detail.event));
+    facts::group(ui, detail.event.state.label(), &event);
+    if let Some(reason) = detail.event.hold_text() {
+        crate::theme::prose(ui, reason);
+    }
     if detail.event.attempt_started_at.is_none() {
-        ui.label("No valid start time. Leave this event open and review it with the owner. Never record no sale.");
+        sentence(
+            ui,
+            Tone::Warning,
+            "No valid start time. Leave this event open and review it with the owner. Never record no sale.",
+        );
     }
+    run_evidence(ui, detail, intents);
+    let mut customer = Vec::new();
+    if let Some(row) = detail.customer_row.value() {
+        customer.extend([
+            line("Current customer row", Some("Available")),
+            line("Current name", row.name.as_deref()),
+            line("Current type", row.customer_type.as_deref()),
+            line("Current status", row.status_description.as_deref()),
+            line(
+                "Current status code",
+                row.status_code.map(|code| code.to_string()).as_deref(),
+            ),
+            line(
+                "Current quota",
+                row.quota.map(|quota| quota.to_string()).as_deref(),
+            ),
+            time("Customer updated", row.updated_at),
+            time("Customer last sale", row.last_transaction_at),
+        ]);
+    } else {
+        customer.push(line("Current customer row", None));
+    }
+    facts::group(ui, "Customer now", &customer);
+    let mut receipt = Vec::new();
+    if let Some(window) = detail.receipt_window.value() {
+        let edges = if window.inclusive {
+            "Inclusive, to the second"
+        } else {
+            "Endpoints excluded, to the second"
+        };
+        receipt.extend([
+            line("Receipt window", Some(edges)),
+            time("Earliest receipt time", Some(window.earliest)),
+            time("Latest receipt time", Some(window.latest)),
+        ]);
+    } else {
+        receipt.push(line("Receipt window", None));
+    }
+    receipt.push(line(
+        "Delivery receipt",
+        (detail.delivery_receipt.policy == "checked_when_worker_acts")
+            .then_some("Unavailable here. Checked when the worker acts."),
+    ));
+    facts::group(ui, "Receipt", &receipt);
+}
+
+fn run_evidence(ui: &mut Ui, detail: &Detail, intents: &mut Vec<Intent>) {
+    let mut rows = Vec::new();
     if let Some(attempt) = detail.attempt_window.value() {
-        line(ui, "Attempt window", Some("Available"));
-        time(ui, "Window start", attempt.started_at);
-        time(ui, "Window finish", attempt.finished_at);
+        rows.extend([
+            line("Attempt window", Some("Available")),
+            time("Window start", attempt.started_at),
+            time("Window finish", attempt.finished_at),
+        ]);
     } else {
-        line(ui, "Attempt window", None);
+        rows.push(line("Attempt window", None));
     }
-    if let Some(run) = detail.run.value() {
-        line(ui, "Run evidence", Some(&run.reference));
-        line(ui, "Run status", run.status.value().map(String::as_str));
-        if let Some(id) = run
-            .link
-            .as_deref()
-            .and_then(|link| link.strip_prefix("/v1/runs/"))
-            .and_then(|id| Uuid::parse_str(id).ok())
-        {
-            run_button(ui, "evidence", id, intents);
-        }
+    let run = detail.run.value();
+    if let Some(run) = run {
+        rows.extend([
+            line("Run evidence", Some(&run.reference)),
+            line("Run status", run.status.value().map(String::as_str)),
+        ]);
     } else {
-        line(ui, "Run evidence", None);
+        rows.push(line("Run evidence", None));
     }
     if let Some(report) = detail.report_row.value() {
-        line(ui, "Matched report row", Some("Available"));
-        line(ui, "Report status", Some(&report.status));
-        time(ui, "Report started", Some(report.started_at));
-        time(ui, "Report finished", Some(report.finished_at));
+        rows.extend([
+            line("Matched report row", Some("Available")),
+            line("Report status", Some(&report.status)),
+            time("Report started", Some(report.started_at)),
+            time("Report finished", Some(report.finished_at)),
+        ]);
     } else {
-        line(ui, "Matched report row", None);
+        rows.push(line("Matched report row", None));
     }
-    if let Some(customer) = detail.customer_row.value() {
-        line(ui, "Current customer row", Some("Available"));
-        line(ui, "Current name", customer.name.as_deref());
-        line(ui, "Current type", customer.customer_type.as_deref());
-        line(ui, "Current status", customer.status_description.as_deref());
-        line(
-            ui,
-            "Current status code",
-            customer.status_code.map(|code| code.to_string()).as_deref(),
-        );
-        line(
-            ui,
-            "Current quota",
-            customer.quota.map(|quota| quota.to_string()).as_deref(),
-        );
-        time(ui, "Customer updated", customer.updated_at);
-        time(ui, "Customer last sale", customer.last_transaction_at);
-    } else {
-        line(ui, "Current customer row", None);
-    }
-    line(
-        ui,
+    rows.push(line(
         "Operator has an active run",
         detail
             .operator_has_active_run
             .value()
             .map(|active| if *active { "Yes" } else { "No" }),
-    );
-    if let Some(window) = detail.receipt_window.value() {
-        line(
-            ui,
-            "Receipt window",
-            Some(if window.inclusive {
-                "Inclusive, to the second"
-            } else {
-                "Endpoints excluded, to the second"
-            }),
-        );
-        time(ui, "Earliest receipt time", Some(window.earliest));
-        time(ui, "Latest receipt time", Some(window.latest));
-    } else {
-        line(ui, "Receipt window", None);
+    ));
+    facts::group(ui, "Run and report", &rows);
+    if let Some(id) = run
+        .and_then(|run| run.link.as_deref())
+        .and_then(|link| link.strip_prefix("/v1/runs/"))
+        .and_then(|id| Uuid::parse_str(id).ok())
+    {
+        run_button(ui, "evidence", id, intents);
     }
-    line(
-        ui,
-        "Delivery receipt",
-        (detail.delivery_receipt.policy == "checked_when_worker_acts")
-            .then_some("Unavailable here. Checked when the worker acts."),
-    );
 }
 
 fn run_button(ui: &mut Ui, context: &str, id: Uuid, intents: &mut Vec<Intent>) {

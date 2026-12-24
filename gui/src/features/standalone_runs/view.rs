@@ -4,8 +4,11 @@ use eframe::egui::{self, Ui};
 use crate::table;
 use crate::{
     controller::Intent,
-    standalone_runs::{Action, DAYS, Detail, List, Row, STATUSES, State, label, time},
-    status::{Tone, dot},
+    facts::{self, fact},
+    standalone_runs::{
+        Action, DAYS, Detail, List, OperatorTotals, Row, STATUSES, State, label, time,
+    },
+    status::{Tone, dot, sentence},
     theme::card,
 };
 
@@ -27,68 +30,73 @@ pub fn tabs(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
 }
 
 pub fn show(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
-    egui::ScrollArea::vertical()
-        .id_salt("standalone-runs")
-        .show(ui, |ui| {
-            card(ui, |ui| {
-                ui.heading("Runs started with main.py");
-                ui.label(
-                    "Runs started with main.py from this checkout, newest first. Only counts and \
-                     statuses are shown. TaskBot never deletes these report folders.",
-                );
-                ui.weak("Runs started from another checkout are not listed.");
-            });
-            controls(ui, state, intents);
-            if state.loading || (state.list.is_none() && state.list_problem.is_none()) {
-                ui.label("Reading report folders…");
+    let unread = state.list.is_none() && state.list_problem.is_none();
+    card(ui, |ui| {
+        controls(ui, state, state.loading && !unread, intents);
+        crate::theme::hint(
+            ui,
+            "Runs started with main.py from this checkout, newest first. Only counts and statuses \
+             are shown. TaskBot never deletes these report folders. Runs started from another \
+             checkout are not listed.",
+        );
+        if let Some(problem) = state.list_problem {
+            let words = format!("The list could not be read. {}", problem.label());
+            sentence(ui, Tone::Failed, words);
+            if state.list.is_some() {
+                ui.label("Showing the last list that was read.");
             }
-            if let Some(problem) = state.list_problem {
-                dot(
-                    ui,
-                    Tone::Failed,
-                    format!("The list could not be read. {}", problem.label()),
-                );
-                if state.list.is_some() {
-                    ui.label("Showing the last list that was read.");
-                }
-            }
-            if let Some(list) = &state.list {
-                summary(ui, list);
-                if state.selection.is_some() {
-                    card(ui, |ui| detail(ui, state, intents));
-                }
-                rows(ui, state, list, intents);
-                paging(ui, state, list, intents);
-            }
+        }
+    });
+    if unread {
+        crate::skeleton::table(ui, "Reading report folders…");
+    }
+    if let Some(list) = &state.list {
+        if state.selection.is_some() {
+            card(ui, |ui| detail(ui, state, intents));
+        }
+        card(ui, |ui| {
+            summary(ui, list);
+            rows(ui, state, list, intents);
+            paging(ui, state, list, intents);
         });
+    }
 }
 
-fn controls(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
-    ui.horizontal_wrapped(|ui| {
+fn controls(ui: &mut Ui, state: &State, reading: bool, intents: &mut Vec<Intent>) {
+    crate::theme::bar(ui, |ui| {
+        let caption = ui.label("Window");
         let mut days = state.days;
-        egui::ComboBox::from_label("Window")
+        egui::ComboBox::from_id_salt("standalone-window")
             .selected_text(window_text(state.days))
             .show_ui(ui, |ui| {
                 for choice in DAYS {
                     ui.selectable_value(&mut days, *choice, window_text(*choice));
                 }
-            });
+            })
+            .response
+            .labelled_by(caption.id);
         if days != state.days {
             intents.push(Intent::StandaloneRuns(Action::Days(days)));
         }
+        let caption = ui.label("Status");
         let mut status = state.status;
-        egui::ComboBox::from_label("Status")
+        egui::ComboBox::from_id_salt("standalone-status")
             .selected_text(crate::read::label(STATUSES, state.status))
             .show_ui(ui, |ui| {
                 for (key, name) in STATUSES {
                     ui.selectable_value(&mut status, *key, *name);
                 }
-            });
+            })
+            .response
+            .labelled_by(caption.id);
         if status != state.status {
             intents.push(Intent::StandaloneRuns(Action::Status(status)));
         }
         if ui.button("Refresh").clicked() {
             intents.push(Intent::StandaloneRuns(Action::Refresh));
+        }
+        if reading {
+            ui.weak("Reading report folders…");
         }
     });
 }
@@ -101,20 +109,17 @@ fn window_text(days: u32) -> String {
     }
 }
 
-fn metric(ui: &mut Ui, name: &str, value: u64) {
-    card(ui, |ui| {
-        ui.weak(name);
-        ui.heading(value.to_string());
-    });
-}
-
 fn summary(ui: &mut Ui, list: &List) {
-    ui.horizontal_wrapped(|ui| {
-        metric(ui, "Run folders in the window", list.total);
-        metric(ui, "Folders examined", list.folders_examined);
-    });
+    crate::theme::title(ui, "Runs started with main.py", 16.);
+    facts::counts(
+        ui,
+        &[
+            ("Run folders in the window", list.total.to_string()),
+            ("Folders examined", list.folders_examined.to_string()),
+        ],
+    );
     if list.truncated {
-        dot(
+        sentence(
             ui,
             Tone::Warning,
             "More than 1,000 run folders are in this window. Only the newest were examined; \
@@ -139,69 +144,67 @@ fn rows(ui: &mut Ui, state: &State, list: &List, intents: &mut Vec<Intent>) {
     if list.rows.is_empty() {
         return;
     }
-    card(ui, |ui| {
-        table::show(
-            ui,
-            "standalone-history",
-            &[
-                table::text("Action", 90.),
-                table::text("Status", 166.),
-                table::text("Run folder", 256.),
-                table::text("Started", 162.),
-                table::text("Ended", 162.),
-                table::text("Results", 290.),
-                table::text("Operators", 90.),
-            ],
-            list.rows.len(),
-            |ui, index, col| {
-                let row = &list.rows[index];
-                match col {
-                    0 => {
-                        let r = ui.button("Details");
-                        r.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
-                                true,
-                                format!("Details for {}", row.report_run_id),
-                            )
-                        });
-                        if r.clicked() {
-                            intents.push(Intent::StandaloneRuns(Action::Open(
-                                row.report_run_id.clone(),
-                            )));
-                        }
-                    }
-                    1 => dot(ui, row.status.tone(), row.status.label()),
-                    2 => {
-                        let r = ui.monospace(&row.report_run_id);
-                        r.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Label,
-                                true,
-                                format!("Run folder {}", row.report_run_id),
-                            )
-                        });
-                    }
-                    3 => {
-                        ui.label(time(row.started_at.as_deref()));
-                    }
-                    4 => {
-                        ui.label(if row.finished {
-                            time(row.ended_at.as_deref())
-                        } else {
-                            "Not finished".to_owned()
-                        });
-                    }
-                    5 => {
-                        ui.label(counts(row));
-                    }
-                    _ => {
-                        ui.monospace(row.operators.len().to_string());
+    table::show(
+        ui,
+        "standalone-history",
+        &[
+            table::text("Action", 90.),
+            table::text("Status", 184.),
+            table::text("Results", 262.),
+            table::text("Run folder", 190.),
+            table::text("Started", 162.),
+            table::text("Ended", 162.),
+            table::text("Operators", 90.),
+        ],
+        list.rows.len(),
+        |ui, index, col| {
+            let row = &list.rows[index];
+            match col {
+                0 => {
+                    let r = ui.button("Details");
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            format!("Details for {}", row.report_run_id),
+                        )
+                    });
+                    if r.clicked() {
+                        intents.push(Intent::StandaloneRuns(Action::Open(
+                            row.report_run_id.clone(),
+                        )));
                     }
                 }
-            },
-        );
-    });
+                1 => dot(ui, row.status.tone(), row.status.label()),
+                2 => {
+                    ui.label(counts(row));
+                }
+                3 => {
+                    let r = ui.monospace(&row.report_run_id);
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Label,
+                            true,
+                            format!("Run folder {}", row.report_run_id),
+                        )
+                    });
+                }
+                4 => {
+                    ui.label(time(row.started_at.as_deref()));
+                }
+                5 => {
+                    ui.label(if row.finished {
+                        time(row.ended_at.as_deref())
+                    } else {
+                        "Not finished".to_owned()
+                    });
+                }
+                _ => {
+                    ui.monospace(row.operators.len().to_string());
+                }
+            }
+        },
+    );
 }
 
 fn paging(ui: &mut Ui, state: &State, list: &List, intents: &mut Vec<Intent>) {
@@ -210,7 +213,7 @@ fn paging(ui: &mut Ui, state: &State, list: &List, intents: &mut Vec<Intent>) {
     }
     let first = state.offset + 1;
     let last = (state.offset + list.rows.len()).max(first.saturating_sub(1));
-    ui.horizontal(|ui| {
+    crate::theme::bar(ui, |ui| {
         if ui
             .add_enabled(state.offset > 0, egui::Button::new("Previous page"))
             .clicked()
@@ -228,73 +231,100 @@ fn paging(ui: &mut Ui, state: &State, list: &List, intents: &mut Vec<Intent>) {
 }
 
 fn detail(ui: &mut Ui, state: &State, intents: &mut Vec<Intent>) {
-    ui.heading("Run totals");
-    if ui.button("Close details").clicked() {
-        intents.push(Intent::StandaloneRuns(Action::Back));
-    }
+    crate::theme::bar(ui, |ui| {
+        crate::theme::title(ui, "Run totals", 16.);
+        if let Some(detail) = &state.detail {
+            dot(ui, detail.status.tone(), detail.status.label());
+        }
+        if ui.button("Close details").clicked() {
+            intents.push(Intent::StandaloneRuns(Action::Back));
+        }
+    });
     if let Some(problem) = state.detail_problem {
-        dot(
-            ui,
-            Tone::Failed,
-            format!("The run's details could not be read. {}", problem.label()),
-        );
+        let words = format!("The run's details could not be read. {}", problem.label());
+        sentence(ui, Tone::Failed, words);
     }
     if let Some(detail) = &state.detail {
         totals(ui, detail);
     } else if state.detail_problem.is_none() {
-        ui.label("Reading the run…");
+        ui.weak("Reading the run…");
+        crate::skeleton::lines(ui, 4);
     }
 }
 
 fn totals(ui: &mut Ui, detail: &Detail) {
-    dot(ui, detail.status.tone(), detail.status.label());
     if detail.status == crate::standalone_runs::RunState::Running {
         ui.weak(
             "Auto-refresh every 3 seconds while visible. Counts come from the operator reports.",
         );
     }
-    ui.label(format!("Run folder {}", detail.run_id));
-    ui.label(format!("Started {}", time(detail.started_at.as_deref())));
-    ui.label(if detail.finished {
-        format!("Ended {}", time(detail.ended_at.as_deref()))
+    let ended = if detail.finished {
+        time(detail.ended_at.as_deref())
     } else {
         "Not finished".to_owned()
-    });
-    ui.label(format!(
-        "Completed {} · Skipped {} · Failed {}",
-        detail.completed, detail.skipped, detail.failed
-    ));
-    for operator in &detail.operators {
-        ui.separator();
-        ui.label(label(&operator.operator_id));
-        if !operator.results_found {
-            ui.label("No results were found for this operator.");
-            continue;
-        }
-        ui.label(format!(
-            "Completed {} · Skipped {} · Failed {}",
-            operator.completed, operator.skipped, operator.failed
-        ));
-        if let (Some(processed), Some(requested)) = (operator.processed, operator.requested)
-            && requested > 0
-        {
-            ui.add(
-                egui::ProgressBar::new(processed as f32 / requested as f32)
-                    .desired_height(6.)
-                    .fill(crate::theme::accent(ui.visuals().dark_mode)),
-            )
-            .on_hover_text("Processed share");
-        }
-        let part = |name: &str, value: Option<u64>| {
-            value.map_or_else(|| format!("{name} unknown"), |n| format!("{name} {n}"))
-        };
-        ui.weak(format!(
-            "{} · {} · {}",
-            part("Requested", operator.requested),
-            part("Processed", operator.processed),
-            part("Remaining", operator.remaining)
-        ));
+    };
+    facts::list(
+        ui,
+        &[
+            fact("Run folder", &detail.run_id).code(),
+            fact("Started", time(detail.started_at.as_deref())),
+            fact("Ended", ended),
+        ],
+    );
+    facts::counts(
+        ui,
+        &[
+            ("Completed", detail.completed.to_string()),
+            ("Skipped", detail.skipped.to_string()),
+            ("Failed", detail.failed.to_string()),
+        ],
+    );
+    if !detail.operators.is_empty() {
+        operators(ui, &detail.operators);
     }
-    ui.separator();
     ui.weak("Report rows and customer numbers are not shown for these runs.");
+}
+
+/// One row for each operator. A run has a few operators, so the table shows them all.
+fn operators(ui: &mut Ui, operators: &[OperatorTotals]) {
+    let known = |value: Option<u64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
+    table::show_sized(
+        ui,
+        "standalone-operators",
+        &[
+            table::text("Operator", 160.),
+            table::number("Completed", 90.),
+            table::number("Skipped", 80.),
+            table::number("Failed", 70.),
+            table::number("Requested", 90.),
+            table::number("Processed", 90.),
+            table::number("Remaining", 90.),
+        ],
+        operators.len(),
+        operators.len().min(8) as f32 * 35.,
+        |ui, index, col| {
+            let operator = &operators[index];
+            if col == 0 {
+                ui.label(label(&operator.operator_id));
+                return;
+            }
+            // Without results a zero would say that nothing was sold.
+            let found = operator.results_found;
+            ui.monospace(match col {
+                1 => known(found.then_some(operator.completed)),
+                2 => known(found.then_some(operator.skipped)),
+                3 => known(found.then_some(operator.failed)),
+                4 => known(operator.requested),
+                5 => known(operator.processed),
+                _ => known(operator.remaining),
+            });
+        },
+    );
+    for operator in operators.iter().filter(|operator| !operator.results_found) {
+        let words = format!(
+            "No results were found for {}.",
+            label(&operator.operator_id)
+        );
+        sentence(ui, Tone::Warning, words);
+    }
 }

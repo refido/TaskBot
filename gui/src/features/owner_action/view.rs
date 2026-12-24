@@ -5,8 +5,9 @@ use eframe::egui::{self, Ui};
 use super::{Action, Dialog, MAX_PASSPHRASE, Step};
 use crate::{
     controller::Intent,
+    facts::{self, fact},
     status::sentence,
-    theme::{bar, strong},
+    theme::{bar, title},
 };
 
 pub const OFF: &str = "Owner actions are off, so nothing was started. Create the owner \
@@ -30,7 +31,7 @@ pub fn show(ui: &Ui, dialog: &mut Dialog, intents: &mut Vec<Intent>) {
         return;
     }
     let mut chosen = None;
-    let modal = crate::theme::modal(ui, "owner-action").show(ui.ctx(), |ui| {
+    let modal = crate::theme::modal(ui.style(), "owner-action").show(ui.ctx(), |ui| {
         let window = ui.ctx().content_rect().size();
         ui.set_width(WIDTH.min(window.x - MARGIN));
         let entered = egui::ScrollArea::vertical()
@@ -61,24 +62,15 @@ fn content(ui: &mut Ui, dialog: &mut Dialog) -> bool {
     let Some(ask) = &dialog.ask else {
         return false;
     };
-    ui.heading(ask.title);
+    title(ui, ask.title, 20.);
     for consequence in ask.effect.lines() {
         ui.label(consequence);
     }
-    egui::Grid::new("owner-action-target")
-        .num_columns(2)
-        .spacing([16., 6.])
-        .show(ui, |ui| {
-            let day = ask.day.map(|day| day.to_string());
-            let operator = Some(ask.operator.clone());
-            for (caption, value) in [("Operator", operator), ("Day", day)] {
-                if let Some(value) = value {
-                    strong(ui, caption);
-                    ui.add(egui::Label::new(value).wrap());
-                    ui.end_row();
-                }
-            }
-        });
+    let mut target = vec![fact("Operator", &ask.operator)];
+    if let Some(day) = ask.day {
+        target.push(fact("Day", day.to_string()));
+    }
+    facts::list(ui, &target);
     ui.add_space(4.);
     if let Some((tone, text)) = &dialog.message {
         sentence(ui, *tone, text);

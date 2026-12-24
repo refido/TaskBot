@@ -164,14 +164,16 @@ pub fn show_sorted(
     key: impl Fn(usize, usize) -> Key,
     cell: impl FnMut(&mut Ui, usize, usize),
 ) {
+    // Kept by title: a page may put its columns in another order in a small window.
     let sort_id = Id::new((id, "sort"));
     let before = ui
-        .data(|data| data.get_temp::<Option<Sort>>(sort_id))
+        .data(|data| data.get_temp::<Option<(String, bool)>>(sort_id))
         .flatten()
-        .filter(|sort| {
-            columns
-                .get(sort.column)
-                .is_some_and(|column| column.sortable)
+        .and_then(|(title, descending)| {
+            let column = columns
+                .iter()
+                .position(|column| column.sortable && column.title == title)?;
+            Some(Sort { column, descending })
         });
     let mut sort = before;
     let height = height.unwrap_or_else(|| page_height(ui, 122.));
@@ -212,7 +214,8 @@ pub fn show_sorted(
         });
     }
     if sort != before {
-        ui.data_mut(|data| data.insert_temp(sort_id, sort));
+        let kept = sort.map(|sort| (columns[sort.column].title.to_owned(), sort.descending));
+        ui.data_mut(|data| data.insert_temp(sort_id, kept));
         ui.ctx().request_repaint();
     }
 }
@@ -226,7 +229,13 @@ fn draw(
     mut sort: Option<&mut Option<Sort>>,
     mut cell: impl FnMut(&mut Ui, usize, usize),
 ) {
-    let widths_id = Id::new((id, "widths", columns.len()));
+    // The page says in words that nothing is there. Titles above nothing add no meaning.
+    if rows.is_empty() {
+        return;
+    }
+    // Dragged widths belong to the columns that are shown, in this order.
+    let titles: Vec<_> = columns.iter().map(|column| column.title).collect();
+    let widths_id = Id::new((id, "widths", titles));
     let mut added = ui
         .data(|data| data.get_temp::<Vec<f32>>(widths_id))
         .unwrap_or_else(|| vec![0.; columns.len()]);
@@ -411,7 +420,11 @@ fn header_sort(ui: &mut Ui, rect: Rect, details: &Column, column: usize, sort: &
             Side::Center => {
                 let width = ui
                     .painter()
-                    .layout_no_wrap(details.title.into(), title_font(ui), egui::Color32::WHITE)
+                    .layout_no_wrap(
+                        details.title.into(),
+                        title_font(ui),
+                        egui::Color32::PLACEHOLDER,
+                    )
                     .size()
                     .x
                     .min(space.width());
@@ -522,6 +535,49 @@ fn page_sort_reaches_the_right_row_from_the_keyboard_control() {
     h.get_by_label("Ani").click();
     h.run();
     assert_eq!(*h.state(), Some(1));
+}
+
+#[test]
+fn a_sort_follows_its_column_when_the_window_changes_their_order() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    // In run, done.
+    let rows = [("One", [1, 3]), ("Two", [2, 1]), ("Three", [3, 2])];
+    let mut h = Harness::new_ui_state(
+        |ui, order: &mut [usize; 2]| {
+            let columns = [
+                number("In run", 90.).sortable(),
+                number("Done", 90.).sortable(),
+            ];
+            show_sorted(
+                ui,
+                "ordered",
+                &order.map(|column| columns[column]),
+                rows.len(),
+                Some(200.),
+                |row, col| Key::number(Some(rows[row].1[order[col]])),
+                |ui, row, col| {
+                    if col == 0 {
+                        ui.label(rows[row].0);
+                    }
+                },
+            );
+        },
+        [0, 1],
+    );
+    h.get_by_label("Sort this page").click();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Done")
+        .click();
+    h.run();
+    for order in [[0, 1], [1, 0]] {
+        *h.state_mut() = order;
+        h.run();
+        let top = |name| h.get_by_label(name).rect().top();
+        assert!(
+            top("Two") < top("Three") && top("Three") < top("One"),
+            "{order:?}"
+        );
+    }
 }
 
 #[test]

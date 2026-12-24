@@ -1,24 +1,16 @@
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
 
 use crate::{
     controller::Intent,
+    facts::{self, fact},
     model::{DayTotals, Model, OperatorRow, Page, Problem, RunStatus, Snapshot, wib},
     status::{Tone, dot, tone_color},
     table, theme,
     theme::card,
 };
 
-fn metric(ui: &mut Ui, label: &str, value: impl ToString) {
-    ui.horizontal(|ui| {
-        ui.weak(label);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            theme::strong(ui, value.to_string());
-        });
-    });
-}
-
 fn activity(ui: &mut Ui, day: &DayTotals) {
-    metric(ui, "Finished runs", day.finished);
+    facts::list(ui, &[fact("Finished runs", day.finished.to_string())]);
     let peak = day.hourly.iter().copied().max().unwrap_or(0);
     if peak == 0 {
         ui.weak("No recorded endings today");
@@ -72,14 +64,7 @@ fn meter(ui: &mut Ui, pending: u128, total: u128) {
         return;
     }
     let fraction = (total - pending) as f64 / total as f64;
-    let (track, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(track, 4., theme::border(ui.visuals().dark_mode));
-    let mut fill = track;
-    fill.set_width(track.width() * fraction as f32);
-    ui.painter()
-        .rect_filled(fill, 4., theme::accent(ui.visuals().dark_mode));
+    theme::meter(ui, fraction as f32);
     ui.weak(format!("{:.1}% processed", fraction * 100.));
 }
 
@@ -154,7 +139,7 @@ fn overview(ui: &mut Ui, model: &Model) {
                 let index = start + i;
                 card(col, |ui| {
                     if columns > 1 {
-                        ui.set_min_height(168.);
+                        ui.set_min_height(188.);
                     }
                     theme::title(
                         ui,
@@ -171,7 +156,12 @@ fn overview(ui: &mut Ui, model: &Model) {
                         return;
                     }
                     let Some(s) = &model.snapshot else {
-                        ui.weak("Waiting for dashboard data.");
+                        if model.problem.is_some() {
+                            ui.weak("No data available");
+                        } else {
+                            ui.weak("Waiting for dashboard data.");
+                            crate::skeleton::lines(ui, 4);
+                        }
                         return;
                     };
                     let day = &s.totals;
@@ -239,8 +229,13 @@ fn overview(ui: &mut Ui, model: &Model) {
                                 s.batches.iter().fold((0u128, 0u128), |(p, t), b| {
                                     (p + b.pending as u128, t + b.total as u128)
                                 });
-                            metric(ui, "Pending", pending);
-                            metric(ui, "Total items", total);
+                            facts::list(
+                                ui,
+                                &[
+                                    fact("Pending", pending.to_string()),
+                                    fact("Total items", total.to_string()),
+                                ],
+                            );
                             meter(ui, pending, total);
                             if s.batches_capped {
                                 ui.weak("Loaded batches only");
@@ -421,11 +416,10 @@ fn batches(ui: &mut Ui, s: &Snapshot) {
         .show(ui, |ui| {
             for row in &s.batches {
                 card(ui, |ui| {
-                    metric(
-                        ui,
-                        &row.operator,
-                        format!("{}/{} pending", row.pending, row.total),
-                    );
+                    ui.horizontal_wrapped(|ui| {
+                        theme::strong(ui, &row.operator);
+                        ui.label(format!("{}/{} pending", row.pending, row.total));
+                    });
                     meter(ui, row.pending.into(), row.total.into());
                     ui.monospace(row.id.to_string());
                 });
@@ -447,7 +441,7 @@ fn recent(ui: &mut Ui, s: &Snapshot, stale: bool, intents: &mut Vec<Intent>) {
                 table::text("Ended · WIB", 160.),
                 table::text("Operator", 106.),
                 table::text("Status", 165.),
-                table::text("Run ID", 298.),
+                table::text("Run ID", 276.),
                 table::text("Action", 92.),
             ],
             s.recent.len(),
@@ -483,13 +477,11 @@ fn recent(ui: &mut Ui, s: &Snapshot, stale: bool, intents: &mut Vec<Intent>) {
 }
 
 pub(crate) fn dashboard(ui: &mut Ui, model: &Model, intents: &mut Vec<Intent>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.heading(RichText::new("Dashboard").size(26.));
+    theme::page_title(ui, "Dashboard", |ui| {
         if ui.button("View all runs").clicked() {
             intents.push(Intent::Navigate(Page::Runs));
         }
     });
-
     if let Some(snapshot) = &model.snapshot {
         current(ui, snapshot, model.stale, intents);
     }
