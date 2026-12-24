@@ -36,6 +36,7 @@
 - **Dijawab 2026-12-23.** Database Q27 tidak (DEC-101): riwayat bulanan tidak diisi mundur. Database Q29 ya (DEC-102): perintah `sync-report` ikut diamankan. [Database Q27](#database-q27--pengisian-mundur-riwayat-bulanan-sebelum-arsip-1-januari) · [Database Q29](#database-q29--mengamankan-perintah-sync-report-yang-lama) · [Perubahan](../activities/2026-12-23-sync-report-command.md)
 - **Ditambahkan 2026-12-24.** Parity Q23 (nomor kustomer di profil browser saat penjualan). Tidak menahan apa pun. [Parity Q23](#parity-q23--nomor-kustomer-di-profil-browser-saat-penjualan) · [Rekap pilot Q11](#rekap-pilot-q11--bukti-detail-rekap-lebih-dari-satu-halaman) mendapat koreksi: capture dengan pencarian belum bisa menjadi buktinya.
 - **Dijawab 2026-12-24.** Rekap pilot Q7: recovery tetap tanpa login otomatis, dengan fallback manual (DEC-105). Q5, Q6, Q9 dan Q10 tetap belum dijawab. [Rekap pilot Q7](#rekap-pilot-q7--login-otomatis-khusus-untuk-recovery) · [Prioritas berikutnya](../handoff/2026-12-24-handoff.md#prioritas-berikutnya)
+- **Ditambahkan 2026-12-24, waktu tunggu.** Waits Q1–Q3 (empat waktu tunggu yang bisa diatur, #25). Belum dijawab, dan tidak ada yang dibangun sebelum dijawab. [Waits Q1–Q3](#wait-time-questions) · [Usulan](../activities/2026-12-24-configurable-waits.md)
 
 ### Confirmations
 
@@ -1435,6 +1436,36 @@ existing row; the customer waits until the next day. Keep both? Added 2026-12-16
 **S:** Keep both, and add the count of such results to the run report so they stay visible.
 None appeared in the runs of December 14 and 15.\
 **A:** Approved as suggested on 2026-12-16 (DEC-090). Built in the [status rules change](../activities/2026-12-16-status-rules.md).
+
+### Wait time questions
+
+Dari [inventaris waktu tunggu](../activities/2026-12-24-configurable-waits.md) 2026-12-24 untuk [#25](https://github.com/refido/TaskBot/issues/25). Koordinator sudah menyampaikan ketiganya kepada owner. Belum ada setelan yang dibangun.
+
+#### Waits Q1 · Empat waktu tunggu yang bisa diatur
+
+**Q:** Bolehkah empat waktu tunggu ini bisa diatur, dengan nilai bawaan dan batas berikut? Bila tidak diisi, tidak ada yang berubah. Nilainya hanya bisa diperpanjang, tidak bisa dipersingkat. Ditambahkan 2026-12-24.
+
+| Yang ditunggu | Bawaan | Paling lama |
+| --- | --- | --- |
+| Puzzle hilang setelah slider dilepas | 3,5 detik | 10 detik |
+| Dua gambar puzzle pertama setelah **PROSES PENJUALAN** | 5 detik | 20 detik |
+| Tombol kembali ke beranda setelah puzzle | 10 detik | 30 detik |
+| Angka stok setelah login pertama | 5 detik | 30 detik |
+
+**S:** Ya, keempatnya. Risikonya: satu kustomer bisa 82,5 detik lebih lama, sehingga stop lebih mungkin dipaksa. Seberapa sering, belum diukur. Manfaatnya baru terlihat di toko dummy. Waktu tunggu yang lebih lama juga tidak menjamin bahwa penjualan tidak terjadi ([F836](../activities/2026-12-24-configurable-waits.md#f836--verified--a-late-puzzle-result-is-recorded-as-a-failed-puzzle)).\
+**A:**
+
+#### Waits Q2 · Tempat mengaturnya
+
+**Q:** Cukup di `.env`, atau juga di GUI? Ditambahkan 2026-12-24.\
+**S:** `.env` saja. GUI memerlukan migrasi database baru, perubahan API dan bangun ulang GUI, untuk nilai yang jarang diubah.\
+**A:**
+
+#### Waits Q3 · Nilai di luar batas
+
+**Q:** Bila nilainya di luar batas atau bukan angka, bolehkah TaskBot menolak mulai dengan pesan yang jelas? Ditambahkan 2026-12-24.\
+**S:** Ya, sebelum login. Memakai nilai bawaan diam-diam akan membuat Anda mengira setelannya berlaku.\
+**A:**
 
 ### Publication and privacy questions
 

@@ -3,12 +3,13 @@
 [Issue #25](https://github.com/refido/TaskBot/issues/25) (W37). Branch `feature/configurable-wait-times` from
 `forge` `2523d10`. Nothing ran against the real shop, the real database, real reports or a real dotenv file.
 
-**Status:** the inventory and the shortlist are done. The settings are built only after the owner has answered.
+**Status:** the inventory and the proposal are done. No setting has been built and no code has changed. The owner has
+[Waits Q1 to Q3](../plans/2026-11-26-plan-owner-questions-and-answers.md#wait-time-questions) and has not answered yet, so issue #25 stays open.
 
 ## Proposed shortlist
 
-Four settings in `.env`, for the CLI and the API worker. Without them nothing changes. The lowest allowed value is
-today's value, so a wait can be made longer but never shorter.
+Four settings in `.env`, for the CLI and the API worker. Without them nothing would change. The lowest allowed value
+would be today's value, so a wait could be made longer but never shorter.
 
 | Setting | Default and range | What it waits for | When it is too short today |
 | --- | --- | --- | --- |
@@ -22,6 +23,9 @@ today's value, so a wait can be made longer but never shorter.
 A throwaway probe ran the real account runner, page objects, slider code and headless Firefox against a loopback
 shop that draws its pages in the browser. One step at a time answered late. Only the image matching was replaced,
 and the pause before a new login was shortened. One run per case.
+
+**This holds for the synthetic shop only.** It does not show how often the real shop is this slow, or that a longer wait
+would save a sale there.
 
 | Late step | Delay | Recorded today | With the highest values |
 | --- | --- | --- | --- |
@@ -44,8 +48,8 @@ the checks between them take.
 
 ## Why these maximums
 
-A stop is forced after 170 s, and Rekap settlement accepts at most 300 s for one customer (DEC-088). The real puzzle
-and picture loops ran on a fake clock, with everything arriving just inside its limit.
+A stop is forced after 170 s, and Rekap settlement accepts at most 300 s from the start to the end of one attempt
+(DEC-088). TaskBot's own puzzle and picture loops ran on a fake clock, with everything arriving just inside its limit.
 
 | Highest values | Added before the sale result |
 | --- | --- |
@@ -58,10 +62,15 @@ and picture loops ran on a fake clock, with everything arriving just inside its 
   so a longer wait everywhere would break both limits.
 - **At most 82.5 s per customer:** 30 s, 32.5 s and 20 s for the sale result. It counts once, because a customer is not
   tried again in the same run after the sale click. The login setting adds up to 25 s once per run, before any sale.
-- **Against the limits.** Of the [46,042 customers measured](2026-12-21-lifecycle-gui-shutdown.md#stop-limit-from-the-live-logs),
-  99% need up to 64.3 s and 99.9% up to 193.3 s. With 82.5 s added that is 146.8 s and 275.8 s. The second is over the stop
-  limit. The chance of a forced stop is 0.74% today, and would lie between 1.6% and 7.8% if every sale used all of
-  the extra time.
+- **Against the settlement limit.** An attempt that takes up to 217.5 s today still fits in 300 s with all 82.5 s added. A
+  longer one would not be settled automatically.
+- **Against the stop limit.** A customer that takes up to 87.5 s today still fits in 170 s with all 82.5 s added, even when
+  the stop comes at the very start. A longer one may be forced, depending on when the stop comes.
+- **How often a stop would be forced is not measured for longer waits.** The only figure is today's 0.741% from
+  [F798](2026-12-21-lifecycle-gui-shutdown.md#f798--verified--a-stop-finds-a-customer-needing-more-than-170-seconds-074-of-the-time).
+  It is the chance that a stop at a random moment, while an operator sells, finds a customer who needs more than 170 *more*
+  seconds. It counts per selling operator, and only for the console or after the GUI that started the backend has
+  closed. Longer waits change both the time left and the total selling time, so no new figure can be derived from it.
 
 ## Inventory
 
@@ -102,6 +111,6 @@ default were searched separately. "Ends early" means that the wait stops as soon
   the puzzle disappears, and whether it ever happened. That a failed puzzle also closes the quota event is taken from the
   [note of 3 December](2026-12-03-unconfirmed-sale-keeps-event.md), which left this case open. The probe had no
   quota journal.
-- **Remaining risk.** A longer wait makes the case rarer. It cannot prove that no sale happened, so the risk stays with
-  every value. Treating a puzzle without any answer as an unconfirmed sale would close it. That changes the sale rules
+- **Remaining risk.** On the synthetic shop, a longer wait avoided the case at a delay of 7 s. No wait can prove that no
+  sale happened, so the risk stays with every value. Treating a puzzle without any answer as an unconfirmed sale would close it. That changes the sale rules
   and is not part of this issue.
