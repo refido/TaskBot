@@ -3,6 +3,9 @@
 These replace six `.env` values (`URL_APPLICATION`, `HEADLESS`, `MASK`,
 `MAX_CONCURRENT_ACCOUNTS` and the two pacing values) plus the API's own limits. A change
 raises `version` and writes its old and new values to `runtime_setting_history`.
+
+The four wait times are columns of migration 013. Without it they read as None, runs keep
+the default waits and only a change of a wait is refused (`WaitSettingsNotInstalledError`).
 """
 
 from __future__ import annotations
@@ -15,11 +18,12 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from src.database.app_store.run_store import cancel_disabled_database_runs
+from src.shared.wait_times import WAIT_FIELDS
 
 if TYPE_CHECKING:
     from src.database.app_store.connection import Cursor
 
-SETTING_FIELDS = (
+_BASE_FIELDS = (
     "url_application",
     "headless",
     "mask_nik",
@@ -31,6 +35,11 @@ SETTING_FIELDS = (
     "max_attempts",
     "database_queue_enabled",
 )
+SETTING_FIELDS = (*_BASE_FIELDS, *WAIT_FIELDS)
+
+
+class WaitSettingsNotInstalledError(RuntimeError):
+    """The wait time columns of migration 013 are not in this database."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,20 +56,31 @@ class RuntimeSettings:
     database_queue_enabled: bool
     version: int
     updated_at: datetime
+    # None until migration 013 is installed. The page code then keeps its defaults.
+    wait_puzzle_result_seconds: float | None = None
+    wait_puzzle_image_seconds: float | None = None
+    wait_sale_result_seconds: float | None = None
+    wait_login_stock_seconds: float | None = None
 
     def values(self) -> dict[str, object]:
         return {field: getattr(self, field) for field in SETTING_FIELDS}
 
 
-# Column names come from the fixed SETTING_FIELDS, never from a request.
+# Column names come from the fixed SETTING_FIELDS, never from a request. The waits are read
+# from the row as a document, so one statement works with and without migration 013.
 _SELECT = (
-    f"SELECT {', '.join(SETTING_FIELDS)}, version, updated_at "
-    "FROM taskbot_app.runtime_setting"
+    f"SELECT {', '.join(_BASE_FIELDS)}, version, updated_at, "
+    + ", ".join(
+        f"(to_jsonb(runtime_setting) ->> '{field}')::double precision"
+        for field in WAIT_FIELDS
+    )
+    + " FROM taskbot_app.runtime_setting"
 )
 
 
 def _from_row(row: tuple[object, ...]) -> RuntimeSettings:
-    values = dict(zip((*SETTING_FIELDS, "version", "updated_at"), row, strict=True))
+    fields = (*_BASE_FIELDS, "version", "updated_at", *WAIT_FIELDS)
+    values = dict(zip(fields, row, strict=True))
     for key in (
         "customer_update_min_interval_seconds",
         "customer_update_jitter_seconds",
@@ -93,6 +113,10 @@ def update_settings(
     if current.version != expected_version:
         return None
     before = current.values()
+    if any(before[field] is None for field in WAIT_FIELDS if field in changes):
+        raise WaitSettingsNotInstalledError(
+            "Apply db_query/migrations/013-wait-times.sql to change a wait time."
+        )
     effective = {key: value for key, value in changes.items() if before[key] != value}
     if not effective:
         return current

@@ -8,16 +8,46 @@ from typing import TypeIs
 from urllib.parse import urlsplit
 
 from src.controllers.context import ControllerContext
-from src.controllers.errors import InvalidInputError, PreconditionFailedError
+from src.controllers.errors import (
+    ConflictError,
+    InvalidInputError,
+    PreconditionFailedError,
+)
 from src.database.app_store import settings_store
-from src.database.app_store.settings_store import SETTING_FIELDS, RuntimeSettings
+from src.database.app_store.settings_store import (
+    SETTING_FIELDS,
+    RuntimeSettings,
+    WaitSettingsNotInstalledError,
+)
+from src.shared.wait_times import WAIT_TIMES, WaitWarning
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_WAITS = {wait.field: wait for wait in WAIT_TIMES}
 
 
 def get_settings(context: ControllerContext) -> RuntimeSettings:
     with context.transaction() as cursor:
         return settings_store.read_settings(cursor)
+
+
+def with_default_waits(
+    changes: Mapping[str, object],
+) -> tuple[dict[str, object], list[WaitWarning]]:
+    """Replace each supplied invalid wait time by its default, with a warning (DEC-107).
+
+    Every other field stays as it was sent, so `update_settings` still refuses a bad one
+    and then saves nothing at all.
+    """
+    accepted = dict(changes)
+    warnings = []
+    for wait in WAIT_TIMES:
+        if wait.field not in accepted:
+            continue
+        reason = wait.problem(accepted[wait.field])
+        if reason is not None:
+            accepted[wait.field] = wait.default_seconds
+            warnings.append(WaitWarning(wait, reason))
+    return accepted, warnings
 
 
 def update_settings(
@@ -34,10 +64,17 @@ def update_settings(
             code="invalid_settings",
             items=problems,
         )
-    with context.transaction() as cursor:
-        updated = settings_store.update_settings(
-            cursor, changes, expected_version=expected_version
-        )
+    try:
+        with context.transaction() as cursor:
+            updated = settings_store.update_settings(
+                cursor, changes, expected_version=expected_version
+            )
+    except WaitSettingsNotInstalledError:
+        raise ConflictError(
+            "The database has no wait time settings yet. Apply "
+            "db_query/migrations/013-wait-times.sql first. Nothing was saved.",
+            code="wait_settings_not_installed",
+        ) from None
     if updated is None:
         raise PreconditionFailedError(
             "The settings changed since they were read. Read them again and retry."
@@ -69,6 +106,8 @@ def validate_url(value: str) -> str | None:
 def _problem(field: str, value: object) -> str | None:
     if field not in SETTING_FIELDS:
         return "unknown_setting"
+    if (wait := _WAITS.get(field)) is not None:
+        return wait.problem(value)
     if field == "url_application":
         return "not_a_url" if not isinstance(value, str) else validate_url(value)
     if field in {"headless", "mask_nik", "database_queue_enabled"}:

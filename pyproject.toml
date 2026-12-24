@@ -246,6 +246,7 @@ module = [
     "src.shared.settings",
     "src.shared.status_rules",
     "src.shared.transaction_outcome",
+    "src.shared.wait_times",
     "src.web_automation",
     "src.web_automation.browser_session",
     "src.web_automation.browser_session.playwright_session",

@@ -1,4 +1,5 @@
 pub(crate) mod view;
+pub(crate) mod waits;
 
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -23,6 +24,8 @@ pub struct Editor {
     pub conflict: Option<read::Settings>,
     pub issues: Vec<FieldIssue>,
     pub notice: Option<&'static str>,
+    /// Beside "Settings saved.": the waits that were saved as their default instead.
+    pub replaced: Vec<(read::WaitTime, f64)>,
     pub batch_result: Option<BatchResult>,
     pub batch_ambiguous: bool,
     pub batch_confirm: bool,
@@ -141,6 +144,7 @@ pub struct SettingsDraft {
     pub max_batch_size: usize,
     pub retention_days: u64,
     pub max_attempts: u64,
+    pub waits: Vec<waits::WaitDraft>,
 }
 
 impl From<&read::Settings> for SettingsDraft {
@@ -156,6 +160,7 @@ impl From<&read::Settings> for SettingsDraft {
             max_batch_size: settings.max_batch_size,
             retention_days: settings.retention_days,
             max_attempts: settings.max_attempts,
+            waits: waits::WaitDraft::of(&settings.waits),
         }
     }
 }

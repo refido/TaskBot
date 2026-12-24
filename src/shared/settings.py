@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.shared.environment import load_environment
+from src.shared.wait_times import WaitTimes
 
 _OPERATOR_ID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 
@@ -31,6 +32,7 @@ class AppSettings:
     max_concurrent_accounts: int | None = None
     use_database_customers: bool = False
     database_first_processing_day: bool = False
+    waits: WaitTimes = field(default_factory=WaitTimes)
 
     def __post_init__(self) -> None:
         limit = self.max_concurrent_accounts
@@ -66,6 +68,7 @@ class AppSettings:
                 use_database_customers
                 and cls._parse_opt_in(source, "DB_PREVIEW_FIRST_PROCESSING_DAY")
             ),
+            waits=WaitTimes.from_env(source),
         )
 
     def primary_account(self) -> AccountSettings | None:
@@ -82,6 +85,7 @@ class AppSettings:
             max_concurrent_accounts=self.max_concurrent_accounts,
             use_database_customers=self.use_database_customers,
             database_first_processing_day=self.database_first_processing_day,
+            waits=self.waits,
         )
 
     @staticmethod

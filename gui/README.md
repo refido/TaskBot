@@ -102,7 +102,9 @@ field is obscured.
 
 ## Confirming edits and batch intake
 
-Open **Edit settings**, preview the changed fields, and use **Save settings**.
+Open **Edit settings**, preview the changed fields, and use **Save settings**. The four
+[wait times](../docs/guides/operator-api-guide.md#wait-times) show their default, suggestion and
+maximum; an invalid one is saved as the default, with a warning before and after saving.
 On a version conflict, compare the server and draft side by side, use
 **Reapply changed fields**, then preview and save explicitly. Database-queue
 enablement remains read-only. **Settings history rows** chooses how many

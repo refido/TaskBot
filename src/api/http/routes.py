@@ -49,6 +49,7 @@ from src.api.http.models import (
     SettingsChange,
     SettingsOut,
     SettingsPatch,
+    SettingWarning,
     SummaryCustomersOut,
     WorkerStatusOut,
     parse_wib_day,
@@ -196,9 +197,16 @@ def read_settings(context: Context, response: Response) -> SettingsOut:
     tags=["settings"],
     summary="Change settings",
     description=ACTS_ON_REAL_SHOP
-    + "\n\nSend the `version` you read in `If-Match`. A stale version returns 412.",
+    + "\n\nSend the `version` you read in `If-Match`. A stale version returns 412."
+    "\n\nRead `warnings` in the answer: it names each invalid wait time that was saved as "
+    "its default.",
     responses={
-        412: {"model": ErrorResponse, "description": "The settings changed meanwhile."}
+        409: {
+            "model": ErrorResponse,
+            "description": "The change holds a wait time and migration 013 is not "
+            "installed. Nothing was saved.",
+        },
+        412: {"model": ErrorResponse, "description": "The settings changed meanwhile."},
     },
 )
 def change_settings(
@@ -207,12 +215,23 @@ def change_settings(
     response: Response,
     if_match: Annotated[str, Header(alias="If-Match", pattern=r'^"?[0-9]{1,9}"?$')],
 ) -> SettingsOut:
-    changes = body.model_dump(exclude_unset=True)
+    changes, warnings = setting_cases.with_default_waits(
+        body.model_dump(exclude_unset=True)
+    )
     updated = setting_cases.update_settings(
         context, changes, expected_version=int(if_match.strip('"'))
     )
     response.headers["ETag"] = f'"{updated.version}"'
-    return SettingsOut.model_validate(updated, from_attributes=True)
+    answer = SettingsOut.model_validate(updated, from_attributes=True)
+    answer.warnings = [
+        SettingWarning(
+            field=warning.wait.field,
+            reason=warning.reason,
+            used_seconds=warning.wait.default_seconds,
+        )
+        for warning in warnings
+    ]
+    return answer
 
 
 @router.get(

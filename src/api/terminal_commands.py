@@ -42,6 +42,7 @@ from src.api.terminal_client import (
     request_digest,
     segment,
 )
+from src.shared.wait_times import WAIT_FIELDS, WAIT_TIMES
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -61,6 +62,7 @@ SETTINGS_FIELDS = (
     "batch_retention_days",
     "max_attempts",
     "database_queue_enabled",
+    *WAIT_FIELDS,
 )
 _FULL_NUMBER = re.compile(r"(?<!\d)(\d{6})\d{4}(\d{6})(?!\d)")
 _QUOTED_VALUE = re.compile(r"(invalid [\w ]*?: )'[^']*'")
@@ -414,6 +416,17 @@ def _parse_change(text: str) -> tuple[str, object]:
     return name, value
 
 
+def _default_wait(name: str, value: object) -> str | None:
+    """What the API saves instead of an invalid wait time, or None for any other value."""
+    for wait in WAIT_TIMES:
+        if wait.field == name and wait.problem(value) is not None:
+            return (
+                f"{wait.default_seconds:g} (the default, because the value given is not a "
+                f"number from {wait.default_seconds:g} to {wait.maximum_seconds:g})"
+            )
+    return None
+
+
 def _settings_get(session: _Session, _: argparse.Namespace) -> int:
     return _read(session, "GET", "/v1/settings")
 
@@ -437,7 +450,8 @@ def _settings_set(session: _Session, args: argparse.Namespace) -> int:
         if state.get(name) != value or type(state.get(name)) is not type(value)
     }
     review = [
-        f"{name}: {json.dumps(state.get(name))} -> {json.dumps(value)}"
+        f"{name}: {json.dumps(state.get(name))} -> "
+        + (_default_wait(name, value) or json.dumps(value))
         for name, value in changed.items()
     ]
     if not review:

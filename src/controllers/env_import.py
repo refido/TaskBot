@@ -4,6 +4,9 @@ Runtime settings, operators (ID, display name, table) and their credentials move
 `taskbot_app`; with `include_customer_lists`, each `NIK_n` list becomes a batch. The values
 are parsed by the same code the CLI uses (`AppSettings`, `OperatorTargets`), so the result
 matches what a CLI run would do. The summary holds counts only, never values.
+
+A wait time is copied only when its line is in the file; a wait set in the GUI is otherwise
+kept. An invalid line becomes the default, with a warning in the summary, as in a CLI run.
 """
 
 from __future__ import annotations
@@ -43,6 +46,14 @@ def import_environment(
     if app.url_application:
         changes["url_application"] = app.url_application
     current = settings.get_settings(context)
+    waits: dict[str, float] = {
+        field: milliseconds / 1000 for field, milliseconds in app.waits.chosen
+    }
+    for warning in app.waits.warnings:
+        waits[warning.wait.field] = warning.wait.default_seconds
+    waits_installed = current.wait_sale_result_seconds is not None
+    if waits_installed:
+        changes.update(waits)
     settings.update_settings(context, changes, expected_version=current.version)
 
     summary: dict[str, Any] = {
@@ -50,6 +61,15 @@ def import_environment(
         "operators_updated": 0,
         "batches": [],
     }
+    if waits:
+        summary["wait_times"] = {
+            "copied": len(waits) if waits_installed else 0,
+            "needs_migration_013": not waits_installed,
+            "defaults_used": [
+                {"setting": warning.wait.field, "reason": warning.reason}
+                for warning in app.waits.warnings
+            ],
+        }
     for account in app.accounts:
         target = targets.resolve(account.operator_id)
         with context.transaction() as cursor:

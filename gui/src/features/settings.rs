@@ -3,6 +3,7 @@ use eframe::egui::{self, Ui};
 use crate::{
     action::blocked,
     controller::Intent,
+    edit::waits::{seconds, when_slow},
     facts::{self, fact},
     model::{Drafts, Model},
     page::{time, waiting_record},
@@ -124,6 +125,7 @@ fn show_settings(ui: &mut Ui, model: &Model, settings: &read::Settings, intents:
             if settings.concurrency.is_none() {
                 ui.weak("The worker can claim up to 1,000 runs per group.");
             }
+            waits(ui, &settings.waits);
         });
         card(&mut cols[last], |ui| {
             crate::theme::title(ui, "Settings history", 16.);
@@ -134,6 +136,40 @@ fn show_settings(ui: &mut Ui, model: &Model, settings: &read::Settings, intents:
             crate::edit::view::history_limit(ui, model, settings.history.len(), intents);
         });
     });
+}
+
+fn waits(ui: &mut Ui, waits: &read::Waits) {
+    if *waits == read::Waits::Unknown {
+        return;
+    }
+    ui.add_space(8.);
+    crate::theme::strong(ui, "Wait times");
+    let read::Waits::Known(waits) = waits else {
+        ui.weak(
+            "Runs use the defaults. To change them, apply the database migration \
+             013-wait-times.sql first.",
+        );
+        return;
+    };
+    let facts: Vec<_> = waits
+        .iter()
+        .map(|wait| {
+            let default = if wait.seconds == wait.default {
+                " (default)"
+            } else {
+                ""
+            };
+            fact(
+                wait.time.label(),
+                format!(
+                    "{}{default}. Suggested when slow: {}",
+                    seconds(wait.seconds),
+                    when_slow(wait)
+                ),
+            )
+        })
+        .collect();
+    facts::list(ui, &facts);
 }
 
 /// The newest change first, as the API returns them.

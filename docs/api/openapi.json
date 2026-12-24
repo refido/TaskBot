@@ -97,7 +97,7 @@
           "settings"
         ],
         "summary": "Change settings",
-        "description": "**Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.\n\nSend the `version` you read in `If-Match`. A stale version returns 412.",
+        "description": "**Warning: Execute acts on the configured shop and database.** Use Try it out only against the local dummy shop.\n\nSend the `version` you read in `If-Match`. A stale version returns 412.\n\nRead `warnings` in the answer: it names each invalid wait time that was saved as its default.",
         "operationId": "change_settings_v1_settings_patch",
         "security": [
           {
@@ -159,6 +159,16 @@
           },
           "503": {
             "description": "The database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change holds a wait time and migration 013 is not installed. Nothing was saved.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8840,6 +8850,38 @@
           "max_quota_asc"
         ]
       },
+      "SettingWarning": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "examples": [
+              "wait_sale_result_seconds"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_a_number",
+              "out_of_range"
+            ],
+            "title": "Reason"
+          },
+          "used_seconds": {
+            "type": "number",
+            "title": "Used Seconds",
+            "description": "The default, which was saved instead."
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "reason",
+          "used_seconds"
+        ],
+        "title": "SettingWarning",
+        "description": "A value that was replaced. The value that was sent is never repeated."
+      },
       "SettingsChange": {
         "properties": {
           "version": {
@@ -8924,6 +8966,70 @@
             "title": "Database Queue Enabled",
             "description": "Off until the DB6 cutover is approved."
           },
+          "wait_puzzle_result_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Puzzle Result Seconds",
+            "description": "How long the puzzle may take to disappear after the slider is released, on every attempt. null until migration 013 is installed; runs then keep the default. A longer wait does not prove that no sale happened."
+          },
+          "wait_puzzle_image_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Puzzle Image Seconds",
+            "description": "How long each of the first two puzzle pictures may take after the sale click. Later attempts keep the default. null until migration 013 is installed; runs then keep the default."
+          },
+          "wait_sale_result_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Sale Result Seconds",
+            "description": "How long the return-home button may take after the puzzle. null until migration 013 is installed; runs then keep the default."
+          },
+          "wait_login_stock_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Login Stock Seconds",
+            "description": "How long the stock figure may take after a run's first login. null until migration 013 is installed; runs then keep the default."
+          },
+          "wait_ranges": {
+            "items": {
+              "$ref": "#/components/schemas/WaitRangeOut"
+            },
+            "type": "array",
+            "title": "Wait Ranges",
+            "description": "The default, the suggestion for a slow connection or shop, and the maximum of each wait time."
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/SettingWarning"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Only after a change: the wait times whose value was invalid and was replaced by the default."
+          },
           "version": {
             "type": "integer",
             "title": "Version",
@@ -8947,6 +9053,10 @@
           "batch_retention_days",
           "max_attempts",
           "database_queue_enabled",
+          "wait_puzzle_result_seconds",
+          "wait_puzzle_image_seconds",
+          "wait_sale_result_seconds",
+          "wait_login_stock_seconds",
           "version",
           "updated_at"
         ],
@@ -9072,12 +9182,68 @@
               }
             ],
             "title": "Database Queue Enabled"
+          },
+          "wait_puzzle_result_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10.0,
+                "minimum": 3.5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Puzzle Result Seconds",
+            "description": "Seconds. Default 3.5. Suggested for a slow connection or shop: 6 to 8. null, or anything else that is sent here, saves the default instead and is named in `warnings`."
+          },
+          "wait_puzzle_image_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 20.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Puzzle Image Seconds",
+            "description": "Seconds. Default 5. Suggested for a slow connection or shop: 10 to 15. null, or anything else that is sent here, saves the default instead and is named in `warnings`."
+          },
+          "wait_sale_result_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Sale Result Seconds",
+            "description": "Seconds. Default 10. Suggested for a slow connection or shop: 15 to 20. null, or anything else that is sent here, saves the default instead and is named in `warnings`."
+          },
+          "wait_login_stock_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Login Stock Seconds",
+            "description": "Seconds. Default 5. Suggested for a slow connection or shop: 10 to 20. null, or anything else that is sent here, saves the default instead and is named in `warnings`."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "SettingsPatch",
-        "description": "Only the fields to change; `max_concurrent_accounts: null` removes the cap.\n\nChanges apply to runs that start afterwards."
+        "description": "Only the fields to change; `max_concurrent_accounts: null` removes the cap.\n\nChanges apply to runs that start afterwards. An invalid wait time (`wait_*`) is not\nrefused: its default is saved and `warnings` in the answer says so. Every other invalid\nfield refuses the whole change."
       },
       "SummaryCustomersOut": {
         "properties": {
@@ -9130,6 +9296,46 @@
           "customers"
         ],
         "title": "SummaryCustomersOut"
+      },
+      "WaitRangeOut": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "examples": [
+              "wait_sale_result_seconds"
+            ]
+          },
+          "default_seconds": {
+            "type": "number",
+            "title": "Default Seconds",
+            "description": "Also the lowest allowed value."
+          },
+          "slow_from_seconds": {
+            "type": "number",
+            "title": "Slow From Seconds",
+            "description": "Suggested from here when the connection or the shop is slow."
+          },
+          "slow_to_seconds": {
+            "type": "number",
+            "title": "Slow To Seconds",
+            "description": "Suggested up to here."
+          },
+          "maximum_seconds": {
+            "type": "number",
+            "title": "Maximum Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "default_seconds",
+          "slow_from_seconds",
+          "slow_to_seconds",
+          "maximum_seconds"
+        ],
+        "title": "WaitRangeOut",
+        "description": "What one wait time may be. All values are seconds."
       },
       "WibDay": {
         "anyOf": [

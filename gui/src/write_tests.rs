@@ -17,7 +17,7 @@ use crate::{
     edit::{FieldIssue, Form},
     fixture::{self, Scenario},
     model::{Page, Problem},
-    read::Data,
+    read::{Data, WaitTime, Waits},
     shell, transport, wire, write_transport,
 };
 
@@ -515,6 +515,293 @@ async fn settings_validation_uses_the_exact_field() {
     assert_eq!(flow.controller.drafts.settings.shop_url, "not a url");
 }
 
+// --- Wait times (#25, DEC-107) -----------------------------------------------------------
+
+async fn open_settings(scenario: Scenario) -> Flow {
+    let mut flow = Flow::fixture(scenario).await;
+    flow.send(Intent::Navigate(Page::Settings));
+    flow.refresh().await;
+    flow
+}
+
+/// Draws the page as the app does, at the smallest window or a larger one.
+fn drawn(flow: Flow, size: [f32; 2]) -> Harness<'static, Controller> {
+    let mut harness = Harness::builder().with_size(size).build_state(
+        |ctx, controller: &mut Controller| {
+            let _ = shell::render(ctx, &controller.model, &mut controller.drafts, None);
+        },
+        flow.controller,
+    );
+    harness.run();
+    harness
+}
+
+fn typed(flow: &mut Flow, texts: [&str; 4]) {
+    for (draft, text) in flow.controller.drafts.settings.waits.iter_mut().zip(texts) {
+        draft.text = text.into();
+    }
+}
+
+#[tokio::test]
+async fn an_invalid_wait_is_announced_before_it_is_saved_as_the_default() {
+    let mut flow = open_settings(Scenario::Populated).await;
+    flow.edit(EditIntent::Open(Form::Settings));
+    flow.edit(EditIntent::Preview);
+    assert!(flow.controller.model.editor.review.is_empty());
+
+    typed(&mut flow, ["7.5", "synthetic-secret", "99", "5.0"]);
+    flow.controller.drafts.settings.headless = false;
+    flow.edit(EditIntent::Preview);
+    let review: Vec<_> = flow
+        .controller
+        .model
+        .editor
+        .review
+        .iter()
+        .map(|change| (change.field, &*change.before, &*change.after))
+        .collect();
+    assert_eq!(
+        review,
+        [
+            ("Headless", "true", "false"),
+            ("Puzzle result wait", "3.5 s", "7.5 s"),
+            (
+                "Puzzle picture wait",
+                "5 s",
+                "5 s (the default, because the value typed is not allowed)"
+            ),
+            (
+                "Sale result wait",
+                "17.5 s",
+                "10 s (the default, because the value typed is not allowed)"
+            ),
+        ]
+    );
+    flow.edit(EditIntent::Confirm);
+    let job = flow.controller.take_write().unwrap();
+    let WriteAction::Settings(_, patch) = &job.action else {
+        panic!("expected a settings patch");
+    };
+    assert_eq!(
+        serde_json::to_value(patch).unwrap(),
+        serde_json::json!({
+            "headless": false,
+            "wait_puzzle_result_seconds": 7.5,
+            "wait_puzzle_image_seconds": null,
+            "wait_sale_result_seconds": 99.0,
+        })
+    );
+    flow.do_write(job).await;
+    assert_eq!(flow.controller.model.editor.notice, Some("Settings saved."));
+    // The next read has no warnings any more, but the owner still needs them.
+    flow.refresh().await;
+    let Some(Data::Settings(saved)) = &flow.controller.model.read else {
+        panic!("expected the saved settings");
+    };
+    let Waits::Known(waits) = &saved.waits else {
+        panic!("expected the wait times");
+    };
+    let seconds: Vec<_> = waits.iter().map(|wait| wait.seconds).collect();
+    assert_eq!(seconds, [7.5, 5., 10., 5.]);
+    let page = drawn(flow, [1100., 760.]);
+    for words in [
+        "Settings saved.",
+        "Puzzle picture wait: that value is not allowed, so the default of 5 s was saved.",
+        "Sale result wait: that value is not allowed, so the default of 10 s was saved.",
+        "7.5 s. Suggested when slow: 6 to 8 s",
+        "10 s (default). Suggested when slow: 15 to 20 s",
+    ] {
+        page.get_by_label(words);
+    }
+    assert!(page.query(By::new().label_contains("synthetic")).is_none());
+
+    // The next change starts without the old warnings.
+    let mut flow = open_settings(Scenario::Populated).await;
+    flow.edit(EditIntent::Open(Form::Settings));
+    typed(&mut flow, ["", "5", "17.5", "5"]);
+    flow.edit(EditIntent::Preview);
+    flow.confirm().await;
+    assert_eq!(flow.controller.model.editor.replaced.len(), 1);
+    flow.refresh().await;
+    flow.edit(EditIntent::Open(Form::Settings));
+    typed(&mut flow, ["8", "5", "17.5", "5"]);
+    flow.edit(EditIntent::Preview);
+    flow.confirm().await;
+    assert!(flow.controller.model.editor.replaced.is_empty());
+}
+
+/// Also run against the real API by `isolated_gui_api_rehearsal`.
+async fn wait_round_trip(flow: &mut Flow, step: impl Fn(&'static str)) {
+    flow.send(Intent::Navigate(Page::Settings));
+    flow.refresh().await;
+    flow.edit(EditIntent::Open(Form::Settings));
+    typed(flow, ["7.5", "7,5", "99", "12"]);
+    flow.edit(EditIntent::Preview);
+    flow.confirm().await;
+    assert_eq!(flow.controller.model.editor.notice, Some("Settings saved."));
+    assert_eq!(
+        flow.controller.model.editor.replaced,
+        [(WaitTime::PuzzlePicture, 5.), (WaitTime::SaleResult, 10.)]
+    );
+    flow.refresh().await;
+    let Some(Data::Settings(saved)) = &flow.controller.model.read else {
+        panic!("expected the saved settings");
+    };
+    let Waits::Known(waits) = &saved.waits else {
+        panic!("expected the wait times");
+    };
+    let read: Vec<_> = waits.iter().map(|wait| (wait.time, wait.seconds)).collect();
+    assert_eq!(
+        read,
+        [
+            (WaitTime::PuzzleResult, 7.5),
+            (WaitTime::PuzzlePicture, 5.),
+            (WaitTime::SaleResult, 10.),
+            (WaitTime::LoginStock, 12.),
+        ]
+    );
+    step("waitTimes");
+}
+
+#[tokio::test]
+async fn waits_are_saved_and_read_again() {
+    wait_round_trip(&mut Flow::fixture(Scenario::Populated).await, |_| {}).await;
+}
+
+#[tokio::test]
+async fn the_wait_fields_show_their_range_and_follow_the_keyboard() {
+    for size in [[1100., 760.], [720., 520.]] {
+        let mut flow = open_settings(Scenario::Populated).await;
+        flow.edit(EditIntent::Open(Form::Settings));
+        let mut form = drawn(flow, size);
+        for words in [
+            "Default 3.5 s. Suggested for a slow connection or shop: 6 to 8 s. At most 10 s.",
+            "Default 5 s. Suggested for a slow connection or shop: 10 to 15 s. At most 20 s.",
+            "Default 10 s. Suggested for a slow connection or shop: 15 to 20 s. At most 30 s.",
+            "Default 5 s. Suggested for a slow connection or shop: 10 to 20 s. At most 30 s.",
+        ] {
+            form.get_by_label(words);
+        }
+        form.get_by_label_contains("A longer wait does not prove that no sale happened.");
+        assert!(form.query_by_label_contains("Enter a number").is_none());
+
+        let field = |name| By::new().label(name).role(Role::TextInput);
+        form.get(field("Puzzle result wait")).focus();
+        form.run();
+        for name in ["Puzzle picture wait", "Sale result wait"] {
+            form.key_press(egui::Key::Tab);
+            form.run();
+            assert!(form.get(field(name)).is_focused(), "{name} at {size:?}");
+        }
+        form.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        form.get(field("Sale result wait")).type_text("7,5");
+        form.run();
+        assert_eq!(form.state().drafts.settings.waits[2].text, "7,5");
+        form.get_by_label(
+            "Enter a number from 10 to 30, with a point for decimals. Otherwise the default of 10 s is saved.",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_conflict_keeps_the_waits_that_were_typed() {
+    let mut flow = open_settings(Scenario::Populated).await;
+    flow.edit(EditIntent::Open(Form::Settings));
+    let (_, etag) = flow.api.settings(fixture::TOKEN).await.ok().unwrap();
+    let elsewhere = wire::SettingsPatch {
+        wait_login_stock_seconds: Some(Some(12.)),
+        wait_sale_result_seconds: Some(Some(20.)),
+        ..Default::default()
+    };
+    let baseline = SettingsBaseline::capture(etag);
+    let answer = flow
+        .api
+        .patch_settings(fixture::TOKEN, &baseline, &elsewhere)
+        .await;
+    assert!(answer.is_ok());
+    typed(&mut flow, ["6", "5", "wrong", "5"]);
+    flow.edit(EditIntent::Preview);
+    flow.confirm().await;
+    assert!(flow.controller.model.editor.conflict.is_some());
+    assert!(flow.controller.model.editor.replaced.is_empty());
+    flow.edit(EditIntent::ReapplySettings);
+    let texts: Vec<_> = flow
+        .controller
+        .drafts
+        .settings
+        .waits
+        .iter()
+        .map(|draft| draft.text.clone())
+        .collect();
+    assert_eq!(texts, ["6", "5", "wrong", "12"]);
+    flow.edit(EditIntent::Preview);
+    flow.confirm().await;
+    let Some(Data::Settings(saved)) = &flow.controller.model.read else {
+        panic!("expected the saved settings");
+    };
+    let Waits::Known(waits) = &saved.waits else {
+        panic!("expected the wait times");
+    };
+    let seconds: Vec<_> = waits.iter().map(|wait| wait.seconds).collect();
+    assert_eq!(seconds, [6., 5., 10., 12.]);
+    assert_eq!(saved.version, 3);
+}
+
+#[tokio::test]
+async fn without_the_migration_the_page_says_what_to_do() {
+    let mut flow = open_settings(Scenario::ReadOnly).await;
+    let (_, etag) = flow.api.settings(fixture::TOKEN).await.ok().unwrap();
+    let patch = wire::SettingsPatch {
+        wait_sale_result_seconds: Some(Some(20.)),
+        ..Default::default()
+    };
+    // The columns can also be removed while the form is open.
+    flow.edit(EditIntent::Open(Form::Settings));
+    assert!(flow.controller.drafts.settings.waits.is_empty());
+    flow.controller.model.editor.busy = true;
+    let job = WriteJob {
+        session: flow.controller.session(),
+        token: std::sync::Arc::new(Zeroizing::new(fixture::TOKEN.into())),
+        action: WriteAction::Settings(SettingsBaseline::capture(etag), Box::new(patch)),
+    };
+    flow.do_write(job).await;
+    assert!(
+        flow.controller
+            .model
+            .editor
+            .notice
+            .is_some_and(|notice| notice.contains("013-wait-times.sql"))
+    );
+    flow.edit(EditIntent::Dismiss);
+    flow.refresh().await;
+    let page = drawn(flow, [720., 520.]);
+    page.get_by_label(
+        "Runs use the defaults. To change them, apply the database migration 013-wait-times.sql first.",
+    );
+    assert!(page.query_by_label("Sale result wait").is_none());
+}
+
+#[tokio::test]
+async fn an_api_from_before_the_waits_shows_none() {
+    let flow = open_settings(Scenario::Populated).await;
+    let (settings, _) = flow.api.settings(fixture::TOKEN).await.ok().unwrap();
+    let mut older = serde_json::to_value(settings).unwrap();
+    older
+        .as_object_mut()
+        .unwrap()
+        .retain(|field, _| !field.starts_with("wait_") && field != "warnings");
+    let older = serde_json::from_value(older).unwrap();
+    let mut flow = flow;
+    flow.controller.model.read = Some(Data::Settings(crate::read_transport::settings_view(
+        older,
+        "\"1\"".into(),
+        vec![],
+    )));
+    let page = drawn(flow, [1100., 760.]);
+    page.get_by_label("Pacing interval");
+    assert!(page.query_by_label("Wait times").is_none());
+}
+
 #[test]
 fn credential_and_settings_forms_expose_named_controls_without_raw_pin() {
     let pin = "synthetic-pin-probe";
@@ -597,6 +884,7 @@ async fn isolated_gui_api_rehearsal() {
     );
     let mut flow = Flow::new(&origin);
     settings_conflict(&mut flow, step).await;
+    wait_round_trip(&mut flow, step).await;
     let operator = "operator_gui_probe";
     create_and_credential(&mut flow, operator, step).await;
     let job = submit(&mut flow, operator).await;
@@ -1249,6 +1537,8 @@ mod queue_switch {
             concurrency: None,
             database_queue: enabled,
             max_batch_size: 100,
+            waits: crate::read::Waits::Unknown,
+            replaced: vec![],
             history: vec![],
         }));
         model

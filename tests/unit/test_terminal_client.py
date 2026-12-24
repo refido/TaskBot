@@ -405,6 +405,34 @@ def test_settings_set_refuses_unknown_or_malformed_changes(
     assert cli.transport.sent == []
 
 
+@pytest.mark.parametrize("raw", ["99", "9", "synthetic-secret", "null", "true", "NaN"])
+def test_settings_set_says_that_an_invalid_wait_becomes_the_default(
+    cli: Harness, raw: str
+) -> None:
+    waits = {"wait_sale_result_seconds": 15.0, "wait_puzzle_image_seconds": 5.0}
+    cli.transport.routes[("GET", "/v1/settings")] = ok(SETTINGS | waits, ETag='"7"')
+    warning = {
+        "field": "wait_sale_result_seconds",
+        "reason": "not_a_number",
+        "used_seconds": 10.0,
+    }
+    cli.transport.routes[("PATCH", "/v1/settings")] = ok(
+        SETTINGS | waits | {"warnings": [warning], "version": 8}, ETag='"8"'
+    )
+    code = cli(
+        "--origin", ORIGIN, "--yes", "settings", "set",
+        f"wait_sale_result_seconds={raw}", "wait_puzzle_image_seconds=12.5",
+    )  # fmt: skip
+    assert code == 0
+    assert (
+        "wait_sale_result_seconds: 15.0 -> 10 (the default, because the value given is "
+        "not a number from 10 to 30)"
+    ) in cli.err
+    assert "wait_puzzle_image_seconds: 5.0 -> 12.5" in cli.err
+    assert "synthetic-secret" not in cli.err + cli.out
+    assert json.loads(cli.out)["warnings"] == [warning]
+
+
 def test_settings_set_without_change_is_refused(cli: Harness) -> None:
     cli.transport.routes[("GET", "/v1/settings")] = ok(SETTINGS, ETag='"7"')
     assert cli("--origin", ORIGIN, "--yes", "settings", "set", "headless=true") == 2

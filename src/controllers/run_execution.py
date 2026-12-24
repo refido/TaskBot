@@ -56,6 +56,7 @@ from src.shared.transaction_outcome import (
     SALE_UNCONFIRMED,
     STOPPED_BY_OWNER,
 )
+from src.shared.wait_times import WAIT_TIMES
 
 NO_LIMIT = 1_000
 
@@ -253,6 +254,11 @@ def run_environment(
             "TRUE" if runs and runs[0].run.first_processing_day else "FALSE"
         ),
     }
+    for wait in WAIT_TIMES:
+        # None: the database has no wait settings yet, so the run keeps the defaults.
+        seconds = getattr(settings, wait.field)
+        if seconds is not None:
+            environment[wait.variable] = repr(seconds)
     for prepared in runs:
         slot = prepared.slot
         environment[f"EMAIL_{slot}"] = prepared.email

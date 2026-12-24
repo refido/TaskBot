@@ -266,6 +266,9 @@ fn issue(error: Error) -> WriteIssue {
                 "idempotency_key_reused" => {
                     "The server already used this key for different data. Review open batches."
                 }
+                "wait_settings_not_installed" => {
+                    "The database has no wait times yet, so nothing was saved. Apply migration 013-wait-times.sql first."
+                }
                 _ => "The resource changed or is in use. Its current state is being refreshed.",
             }),
             code if code >= 500 => WriteIssue::Uncertain(problem(Error::Http { status, body })),
@@ -292,7 +295,9 @@ fn field(path: &str) -> &'static str {
         "email" => "Email",
         "pin" => "PIN",
         "customer_numbers" => "Customer numbers",
-        _ => "Request",
+        name => {
+            crate::read::WaitTime::from_field(name).map_or("Request", crate::read::WaitTime::label)
+        }
     }
 }
 

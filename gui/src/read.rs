@@ -138,7 +138,62 @@ pub struct Settings {
     pub concurrency: Option<u64>,
     pub database_queue: bool,
     pub max_batch_size: usize,
+    pub waits: Waits,
+    /// After a change: the waits that were saved as their default instead.
+    pub replaced: Vec<(WaitTime, f64)>,
     pub history: Vec<History>,
+}
+
+/// How long a run waits for one thing in the shop's pages (DEC-107).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitTime {
+    PuzzleResult,
+    PuzzlePicture,
+    SaleResult,
+    LoginStock,
+}
+
+impl WaitTime {
+    pub fn from_field(field: &str) -> Option<Self> {
+        Some(match field {
+            "wait_puzzle_result_seconds" => Self::PuzzleResult,
+            "wait_puzzle_image_seconds" => Self::PuzzlePicture,
+            "wait_sale_result_seconds" => Self::SaleResult,
+            "wait_login_stock_seconds" => Self::LoginStock,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PuzzleResult => "Puzzle result wait",
+            Self::PuzzlePicture => "Puzzle picture wait",
+            Self::SaleResult => "Sale result wait",
+            Self::LoginStock => "Login stock wait",
+        }
+    }
+}
+
+/// One wait in seconds, with the numbers that the API gives for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wait {
+    pub time: WaitTime,
+    pub seconds: f64,
+    /// Also the shortest allowed wait.
+    pub default: f64,
+    /// Suggested for a slow connection or a slow shop.
+    pub slow: [f64; 2],
+    pub longest: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Waits {
+    /// An API from before the wait times.
+    #[default]
+    Unknown,
+    /// The database has no place for them yet. Runs use the defaults.
+    NotInstalled,
+    Known(Vec<Wait>),
 }
 
 pub struct History {

@@ -41,6 +41,7 @@ from src.shared.environment import load_environment
 from src.shared.logging_utils import configure_logging, log_print, logger
 from src.shared.privacy import nik_masking_enabled
 from src.shared.rekap_settlement_projection import settlement_enabled
+from src.shared.wait_times import log_wait_warnings, waits_of
 from src.web_automation.browser_session.playwright_session import BrowserSession
 
 
@@ -316,6 +317,7 @@ def main() -> None:
             json_log_path=logging_meta["json_log_path"],
             db_json_log_path=logging_meta.get("db_json_log_path"),
         ).info("TaskBot started")
+        log_wait_warnings(waits_of(config), logger)
 
         account_configs = config.account_configs()
 

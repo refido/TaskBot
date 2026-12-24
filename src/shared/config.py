@@ -59,6 +59,7 @@ class Config:
         self.database_first_processing_day = (
             self._settings.database_first_processing_day
         )
+        self.waits = self._settings.waits
         self.max_concurrent_accounts: int | None = (
             self._settings.max_concurrent_accounts
         )

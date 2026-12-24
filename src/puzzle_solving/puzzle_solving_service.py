@@ -46,6 +46,7 @@ class PuzzleService:
         retry_process: str,
         write_debug_artifacts: bool = False,
         log_func: Callable[..., None] = log_print,
+        first_image_timeout_ms: int | None = None,
     ) -> None:
         self.page = page
         self.dashboard = dashboard
@@ -61,6 +62,9 @@ class PuzzleService:
         self.retry_process = retry_process
         self.write_debug_artifacts = write_debug_artifacts
         self.log_func = log_func
+        # Only for the pictures of the first attempt. The loop asks for both pictures twice
+        # per attempt, so a longer wait on every one could add minutes to one customer.
+        self.first_image_timeout_ms = first_image_timeout_ms
 
     def solve(self, nik: str) -> PuzzleSolveOutcome:
         attempts_used = 0
@@ -73,7 +77,13 @@ class PuzzleService:
             capture_images = getattr(helpers, "capture_puzzle_images", None)
             image_arrays = None
             if callable(capture_images):
-                bundle = capture_images(nik)
+                bundle = (
+                    capture_images(nik)
+                    if attempt_number > 1 or self.first_image_timeout_ms is None
+                    else capture_images(
+                        nik, attach_timeout_ms=self.first_image_timeout_ms
+                    )
+                )
                 bg_src, piece_src = bundle.background_src, bundle.piece_src
                 bg_path = bundle.background_path
                 piece_path = bundle.piece_path
