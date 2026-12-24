@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import swagger_assets
 from isolation import PROJECT, check_dotenv, disposable_database
 
 MODULES = (
@@ -44,6 +45,8 @@ def run(root: Path, cluster: Path) -> None:
                 APPDATA=str(profile),
                 USERPROFILE=str(profile),
             )
+            # The scratch profile above has no test files of this PC.
+            env[swagger_assets.FOLDER] = str(swagger_assets.folder())
             result = subprocess.run(
                 [
                     sys.executable,

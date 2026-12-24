@@ -84,6 +84,7 @@ module = [
     "settlement_crash",
     "shop",
     "socket_retention",
+    "swagger_assets",
     "switch_cases",
     "test_disposable_cluster",
     "test_joint_startup",
