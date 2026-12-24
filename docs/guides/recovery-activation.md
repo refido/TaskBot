@@ -61,8 +61,9 @@ Jika gagal, tinjau pesan PostgreSQL bersama pengelola database.
 
 Di sesi PowerShell yang sama, pilih folder privat yang sudah ada.
 Simpan dump di luar checkout dan folder sinkronisasi publik.
-Periksa juga prosedur restore Anda. Pemeriksaan daftar isi hanya memastikan
-arsip dapat dibaca sebagian.
+`pg_restore` di bawah membaca seluruh arsip tanpa menyentuh database, jadi berkas
+yang terpotong ditolak. Itu belum membuktikan restore, jadi periksa juga prosedur
+restore Anda.
 
 ```powershell
 $backupReady = $false
@@ -71,7 +72,7 @@ if (!(Test-Path -LiteralPath $vault -PathType Container)) { throw 'Folder tidak 
 $dump = Join-Path $vault ("taskbot-before-recovery-" + [guid]::NewGuid() + ".dump")
 & "$bin\pg_dump.exe" @target -Fc -f $dump
 if ($LASTEXITCODE -ne 0) { throw 'Backup gagal. Jangan lanjut.' }
-& "$bin\pg_restore.exe" --list $dump | Out-Null
+& "$bin\pg_restore.exe" --file=NUL $dump
 if ($LASTEXITCODE -ne 0) { throw 'Arsip tidak terbaca. Jangan lanjut.' }
 $backupReady = $true
 ```
