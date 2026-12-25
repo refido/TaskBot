@@ -9,10 +9,10 @@ and TaskBot itself is not changed. Nothing else should be busy on the PC meanwhi
 - `runs`: start, rest, one run, two operators at the same time, stop. Five times.
 - `day`: two operators with 100 customers each, to see whether memory grows. 20 minutes.
 - `reports`: `GET /v1/runs/{id}/items` for three sizes, and the GUI with the largest one.
-- `cold`: the GUI's start with its files out of the memory of Windows, and right after it.
-  This is not the start after a restart of the PC, which needs a person.
+- `starts`: how long the GUI needs to its first window and to its dashboard, in four cases.
+  None of them is the first start after a restart of the PC. That needs a person.
 
-`reports` and `cold` need the GUI built with its `bench` feature, and `cold` its fixture:
+`reports` and `starts` need the GUI built with its `bench` feature, and `starts` its fixture:
 see "Benchmark" in `gui/README.md`. The folder keeps `summary.json`, also after a failure.
 """
 
@@ -479,8 +479,8 @@ def disk_reads() -> int:
 def forget_files(folder: Path) -> None:
     """Read so much of an empty file that Windows drops the other files from memory.
 
-    It takes only memory that Windows counts as available, and changes no setting. Afterwards
-    other programs find their files on the disk again, as after a restart.
+    It takes only memory that Windows counts as available, and changes no setting. What a
+    running program uses stays in memory, so this is less than a restart of the PC.
     """
     empty = folder / "empty"
     available = _available()
@@ -555,22 +555,34 @@ def fixture(folder: Path, scenario: str) -> Iterator[str]:
             program.kill()
 
 
-def cold(folder: Path) -> dict[str, Any]:
-    """`first`: a program Windows has never seen, as after an update. `cold`: one it knows."""
-    rows: dict[str, list[dict[str, Any]]] = {"first": [], "cold": [], "warm": []}
+def starts(folder: Path) -> dict[str, Any]:
+    """A `new_file` is a copy that Windows has never started, as after an update of the GUI.
+
+    `from_disk` means that Windows had to read the files again. `relaunch` is the start right
+    after another one.
+    """
+    rows: dict[str, list[dict[str, Any]]] = {
+        "new_file_from_disk": [],
+        "known_file_from_disk": [],
+        "relaunch": [],
+        "new_file": [],
+    }
     with fixture(folder / "fixture", "populated") as origin:
         launch(folder / "known", origin)
         for turn in range(ROUNDS):
-            new = folder / f"new-{turn}" / GUI.name
-            new.parent.mkdir()
-            shutil.copyfile(GUI, new)
-            for name, program in {"first": new, "cold": GUI, "warm": GUI}.items():
-                if name != "warm":
+            for name, launches in rows.items():
+                program = GUI
+                if name.startswith("new_file"):
+                    program = folder / f"program-{name}-{turn}" / GUI.name
+                    program.parent.mkdir()
+                    shutil.copyfile(GUI, program)
+                if name.endswith("from_disk"):
                     forget_files(folder)
-                rows[name].append(
+                launches.append(
                     launch(folder / f"{name}-{turn}", origin, program=program)
                 )
-            shutil.rmtree(new.parent)
+                if program != GUI:
+                    shutil.rmtree(program.parent)
     return {
         name: {"summary": summarize(launches), "launches": launches}
         for name, launches in rows.items()
@@ -651,7 +663,10 @@ def main() -> int:
     parser.add_argument("folder", type=Path, help="a new folder for the evidence")
     parser.add_argument("archive", type=Path, help="the ZIP of the backend package")
     parser.add_argument(
-        "--parts", nargs="+", required=True, choices=("runs", "day", "reports", "cold")
+        "--parts",
+        nargs="+",
+        required=True,
+        choices=("runs", "day", "reports", "starts"),
     )
     parser.add_argument(
         "--postgres",
@@ -667,9 +682,9 @@ def main() -> int:
     seen.facts.update(package=chosen.archive.name, **revision(), programs=programs())
     passed = False
     try:
-        if "cold" in chosen.parts:
-            results["cold"] = cold(folder)
-        if backend := [part for part in chosen.parts if part != "cold"]:
+        if "starts" in chosen.parts:
+            results["starts"] = starts(folder)
+        if backend := [part for part in chosen.parts if part != "starts"]:
             job = contain()
             archive = chosen.archive.resolve()
             with deployed(folder, archive, chosen.postgres, seen, job) as (pilot, shop):
