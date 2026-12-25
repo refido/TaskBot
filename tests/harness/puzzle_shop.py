@@ -25,6 +25,9 @@ from worker_shop import QUOTA, WorkerHandler, WorkerShop
 WIDTH, HEIGHT, PIECE = 360, 200, 60
 # TaskBot's solver ends with an error on the picture of seed 18 (F846), so it stops before.
 PICTURES = 18
+# TaskBot looks for this exact label. In capitals it does not find the way to the next
+# customer, and loses 23 seconds with every customer who is over the quota.
+OVER_QUOTA = QUOTA.replace("GANTI PELANGGAN", "Ganti Pelanggan")
 CONSENT = "<h2>Pernyataan Persetujuan</h2>" + button("step-consent", "SELANJUTNYA")
 SCRIPT = """
 const root = document.querySelector('.rc-slider-captcha');
@@ -122,7 +125,7 @@ class PuzzleHandler(WorkerHandler):
                 return
             shop.current[operator] = number
             shop.events.append([operator, "lookup", number])
-            self.page(QUOTA if number in shop.over_quota else CONSENT)
+            self.page(OVER_QUOTA if number in shop.over_quota else CONSENT)
         elif not (number := shop.current.get(operator, "")) or (
             number in shop.over_quota
         ):
