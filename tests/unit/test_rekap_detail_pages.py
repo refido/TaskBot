@@ -236,6 +236,17 @@ def test_two_sales_that_cannot_be_told_apart_prove_nothing() -> None:
         sale_on_pages(shop.pages(shop.rows[2]), shop.rows[2], shop.rows)
 
 
+def test_one_listed_sale_never_proves_two_rows() -> None:
+    """Two rows that look the same, and a list that ends too early: both rows match the
+    one listed sale, and nothing says which of them it is."""
+    shop = Shop(1, minutes=(0,))
+    shop.ledger.add(OPERATOR, CUSTOMER, when=NOW - timedelta(milliseconds=400))
+    for row in shop.rows:
+        only = replace(next(shop.pages(row)), last=True)
+        with pytest.raises(PagesUnproven, match="sales_differ"):
+            sale_on_pages([only], row, shop.rows)
+
+
 def test_a_row_that_the_search_did_not_find_is_not_proved() -> None:
     shop = Shop(1)
     row, *others = shop.rows
