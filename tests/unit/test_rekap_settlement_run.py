@@ -557,6 +557,9 @@ def test_a_sale_that_the_page_cannot_select_leaves_the_others_to_settle(
     assert world.batch == [(listed_twice, "unverified_hold"), (sold, "sold")]
     assert [row["nik"] for row in world.quota] == [SECOND]
     assert world.acknowledged == [sold]
+    stored = read_effects(world.run.folder)
+    assert stored is not None
+    assert stored.records[listed_twice].effect.reason == "insufficient_evidence"
 
 
 def _late_puzzle_result(world: World, number: str, *, second: int) -> datetime:
