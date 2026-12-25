@@ -288,7 +288,7 @@ def run_pilot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[..., SimpleNamespace]:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "harness"))
-    from rekap_fixture import WIB, RekapLedger
+    from rekap_fixture import CounterSaleLedger, RekapLedger
     from worker_shop import OPERATORS, QUEUES, STOCK_OUT, WorkerShop
 
     launch = BrowserType.launch
@@ -360,7 +360,7 @@ def run_pilot(
             "_solve_puzzle",
             lambda *_: PuzzleSolveOutcome(solved=True, attempts=puzzle_attempts),
         )
-        ledger = RekapLedger(
+        ledger = (CounterSaleLedger if counter_sale else RekapLedger)(
             outcome=case,
             products=products,
             broken_read=broken_read,
@@ -372,10 +372,6 @@ def run_pilot(
             paginated=paginated,
         )
         operator = OPERATORS[0]
-        if counter_sale:
-            # The same customer bought at the counter just before the run.
-            a_minute_ago = datetime.now(WIB) - timedelta(minutes=1)
-            ledger.add(operator, QUEUES[0][0], when=a_minute_ago)
         outcome: dict = {}
         logger = Mock()
         listeners: list[str] = []

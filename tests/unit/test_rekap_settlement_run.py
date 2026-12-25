@@ -25,7 +25,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
-from rekap_fixture import CUSTOMER_NAME, TYPES, WIB, RekapLedger
+from rekap_fixture import CUSTOMER_NAME, TYPES, WIB, CounterSaleLedger, RekapLedger
 from settlement_run import (
     OPERATOR,
     LedgerReader,
@@ -46,6 +46,7 @@ from src.business_workflow.operator_run.rekap_in_run import (
     receipt_evidence,
 )
 from src.business_workflow.operator_run.rekap_matching import (
+    Attempt,
     RekapError,
     RekapRow,
     SaleNotSelectable,
@@ -560,6 +561,36 @@ def test_a_sale_that_the_page_cannot_select_leaves_the_others_to_settle(
     stored = read_effects(world.run.folder)
     assert stored is not None
     assert stored.records[listed_twice].effect.reason == "insufficient_evidence"
+
+
+@pytest.mark.parametrize(
+    "sold",
+    [
+        "2026-12-31T12:00:00",
+        "2026-12-31T23:59:59.999999",
+        "2027-01-01T00:00:00",
+        "2027-01-01T00:00:30",
+        "2027-01-01T00:59:59.999999",
+        "2027-01-01T01:00:00",
+    ],
+)
+def test_a_counter_sale_stays_on_the_day_of_the_sale(sold: str) -> None:
+    """The browser test of F845 needs both rows on one day and only one in the attempt,
+    whenever it runs. The sale is added as the dummy shop adds a browser sale."""
+    when = datetime.fromisoformat(sold).replace(tzinfo=WIB)
+    ledger = CounterSaleLedger()
+    sale = ledger.add(OPERATOR, FIRST, when=when)
+    reader = LedgerReader(ledger)
+    days = [when.date() + timedelta(days=n) for n in (-1, 0, 1)]
+    assert [len(reader.search(day, FIRST)) for day in days] == [0, 2, 0]
+    skew, limit = 60, 900  # The highest values that the settings accept.
+    longest = timedelta(seconds=limit)
+    for started, finished in ((when - longest, when), (when, when + longest)):
+        attempt = Attempt(
+            None, FIRST, CUSTOMER_NAME, TYPES[0], started, when, finished, False
+        )
+        (owned,) = attempt.candidates(reader.search(when.date(), FIRST), skew, limit)
+        assert owned.report_id == sale.report_id
 
 
 def _late_puzzle_result(world: World, number: str, *, second: int) -> datetime:

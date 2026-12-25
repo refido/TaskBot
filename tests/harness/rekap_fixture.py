@@ -356,6 +356,31 @@ class RekapLedger:
         }
 
 
+class CounterSaleLedger(RekapLedger):
+    """The customer of every sale also buys at the counter, an hour apart on the same day.
+
+    An hour is more than the longest attempt that TaskBot accepts (15 minutes), so no
+    attempt owns the counter sale. Its time comes from the sale itself, so the start and
+    the length of a test do not matter, and neither does midnight.
+    """
+
+    def add(
+        self,
+        operator: str,
+        number: str,
+        name: str = CUSTOMER_NAME,
+        *,
+        when: datetime | None = None,
+        lag: float | None = None,
+    ) -> Sale:
+        sale = super().add(operator, number, name, when=when, lag=lag)
+        counter = sale.when - timedelta(hours=1)
+        if counter.date() != sale.when.date():
+            counter = sale.when + timedelta(hours=1)
+        super().add(operator, number, name, when=counter, lag=lag)
+        return sale
+
+
 SCRIPT = """
 const report = '/merchant/app/transaction-report';
 const detail = '/merchant/app/transaction-detail';

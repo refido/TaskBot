@@ -222,6 +222,8 @@ def test_a_customer_with_two_rows_on_the_day_keeps_only_that_sale_held(
         "unconfirmed_present", quota_syncer=settled.syncer, counter_sale=True
     )
     assert (run.submit_count, run.login_count, run.ledger.forbidden) == (1, 1, 0)
+    days = [sale.when.date() for sale in run.ledger.sales[OPERATOR]]
+    assert len(days) == 2 and days[0] == days[1]
     assert "shadow_failed" not in run.payload["reasons"], run.payload
     (attempt,) = run.payload["attempts"]
     assert (attempt["verdict"], attempt["reason"]) == (
