@@ -138,8 +138,8 @@ All on `5f8c6b4`, the last commit with code. After it only this documentation ch
 
 | Check | Result |
 | --- | --- |
-| Whole suite (6,159 tests), in parallel parts that each have their own database | 6,152 passed, 7 skipped. One test needed a shorter folder, see below |
-| Skipped | 3 need the GUI test program and 4 need a symbolic link. This work changes nothing in the GUI |
+| Whole suite (6,159 tests), in parallel parts that each have their own database | 6,155 passed, 4 skipped because this PC cannot make a symbolic link. One test needed a shorter folder, see below |
+| Of these, the 3 tests of the GUI's own program against the real API: the owner's decisions and the manual correction in Recovery, and the privacy mode | Passed with a program built from this branch in its own target folder. The harness case `gui_recovery` passes too. The GUI code is unchanged |
 | The dummy-shop cases `api_settle_stop`, `api_settle_kill`, `api_hold_limit`, `api_hold_stop`, `api_direct`, `api_db_settlement`, `api_input_settlement` | 7 of 7 pass |
 | External golden master | 7 pairs and 56 file comparisons pass |
 | ruff format, ruff check, `mypy .` (497 files), markdownlint | Clean |
