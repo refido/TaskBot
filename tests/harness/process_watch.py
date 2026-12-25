@@ -212,7 +212,7 @@ class Watch:
     job: int
     known: set[int]
     apart: Path  # Programs in this folder are not looked at.
-    files: dict[Path, str] = field(default_factory=dict)
+    files: set[tuple[Path, Path]] = field(default_factory=set)  # Program, loaded file.
     programs: dict[Path, int] = field(default_factory=dict)
     unreadable: dict[int, str] = field(default_factory=dict)
     looks: dict[str, int] = field(default_factory=dict)
@@ -244,8 +244,7 @@ class Watch:
             files = loaded_files(process)
             if files:
                 self.unreadable.pop(process, None)
-            for file in files:
-                self.files.setdefault(file, program.name)
+            self.files.update((program, file) for file in files)
 
     def look_at_connections(self) -> None:
         now = members(self.job) - self.known

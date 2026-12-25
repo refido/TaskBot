@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import file_digest
@@ -331,20 +331,34 @@ def stop(pilot: Pilot, known: set[int], claim: str = "") -> None:
     )
 
 
-def check_what_ran(pilot: Pilot, watch: Watch, version: str, firefox: bool) -> None:
-    """Every program and DLL is the package's or Windows' own. Every address is this PC."""
-    package = pilot.version(version).resolve()
+def check_what_ran(
+    pilot: Pilot, watch: Watch, version: str, firefox: bool, typed: str = ""
+) -> None:
+    """Every program and DLL is the package's or Windows' own. Every address is this PC.
 
-    def outside_of(files: Iterable[Path], *more: Path) -> list[str]:
-        roots = (package, WINDOWS, *more)
-        return sorted(
-            str(file)
-            for file in files
-            if not any(file.resolve().is_relative_to(root.resolve()) for root in roots)
+    `typed` is another version whose command was typed meanwhile. Only its Python may run.
+    """
+    package = pilot.version(version)
+    command = pilot.version(typed) / "runtime/python.exe" if typed else None
+
+    def is_in(file: Path, *folders: Path) -> bool:
+        return any(
+            file.resolve().is_relative_to(folder.resolve()) for folder in folders
         )
 
-    names = {program.name for program in watch.programs}
-    own = sum(file.resolve().is_relative_to(package) for file in watch.files)
+    def is_strange(program: Path, file: Path) -> bool:
+        own = pilot.version(typed) if program == command else package
+        return not is_in(file, WINDOWS, *([own] if is_in(program, own) else []))
+
+    strangers = sorted(
+        str(program)
+        for program in watch.programs
+        if program != command and not is_in(program, WINDOWS, package)
+    )
+    loaded = {file for program, file in watch.files if is_strange(program, file)}
+    foreign = sorted(str(file) for file in loaded if not is_in(file, *pilot.others))
+    own = {file for _, file in watch.files if is_in(file, package)}
+    names = {program.name for program in watch.programs if is_in(program, package)}
     outside = sorted(
         connection
         for connection in watch.connections
@@ -356,20 +370,21 @@ def check_what_ran(pilot: Pilot, watch: Watch, version: str, firefox: bool) -> N
         expected.add(("firefox.exe", HOST, pilot.shop.server_port))
     pilot.seen.check(
         f"only programs of {version} and of Windows ran",
-        not outside_of(watch.programs)
-        and "python.exe" in names
-        and ("firefox.exe" in names) == firefox,
-        programs={program.name: count for program, count in watch.programs.items()},
-        foreign=outside_of(watch.programs),
+        not strangers and "python.exe" in names and ("firefox.exe" in names) == firefox,
+        programs={
+            f"{program.name}{' (typed command)' if program == command else ''}": count
+            for program, count in watch.programs.items()
+        },
+        foreign=strangers,
     )
     pilot.seen.check(
-        "and they loaded only DLLs of the package, of Windows and of what loads itself"
-        " into every program here",
-        not outside_of(watch.files, *pilot.others) and own > 0,
-        package_files=own,
-        all_files=len(watch.files),
-        foreign=outside_of(watch.files, *pilot.others),
-        loaded_into_every_program=outside_of(watch.files),
+        "and each loaded only DLLs of its own version, of Windows and of what loads"
+        " itself into every program here",
+        not foreign and bool(own),
+        package_files=len(own),
+        all_files=len({file for _, file in watch.files}),
+        foreign=foreign,
+        loaded_into_every_program=sorted(map(str, loaded)),
         ended_before_a_look=sorted(watch.unreadable.values()),
     )
     pilot.seen.check(
@@ -577,7 +592,7 @@ def update(pilot: Pilot, earlier: dict[str, Any]) -> dict[str, Any]:
         [(answer.code, answer.text) for answer in answers] == [(0, "Stopped.")]
         and not wait_until_gone(pilot.job, known, 10),
     )
-    check_what_ran(pilot, watch, newer, firefox=True)
+    check_what_ran(pilot, watch, newer, firefox=True, typed=older)
     unchanged(pilot, newer, "by a run that was stopped")
     ((status, report),) = pilot.trial.sql(
         "SELECT status, report_run_id FROM taskbot_app.run WHERE run_id = %s", run_id
