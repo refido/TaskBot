@@ -375,7 +375,8 @@ def launch(
 ) -> dict[str, Any]:
     """One start of the GUI up to its dashboard, and with `report` also the largest report.
 
-    The address in the environment keeps it off the user's preferences and saved token.
+    The address in the environment keeps it off the user's preferences and saved token, and
+    its own profile folder off the rest: `gui/src/backend/view.rs` reads a folder name there.
     """
     folder.mkdir()
     markers, signal = folder / "markers", folder / "signal"
@@ -386,6 +387,7 @@ def launch(
     }
     variables |= {
         "TASKBOT_GUI_API_ORIGIN": origin,
+        "LOCALAPPDATA": str(folder),
         "TASKBOT_GUI_BENCH_MARKERS": str(markers),
         "TASKBOT_GUI_BENCH_TOKEN": TOKEN,
         "TASKBOT_GUI_BENCH_ACTION": "report",
