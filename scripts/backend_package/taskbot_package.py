@@ -5,6 +5,10 @@ This file ships inside the package and runs with the package's own Python, throu
 survive an update lies beside the versions in `<home>`: `config`, `reports`, `profile` and
 `logs`. `selection.txt` names the active version, then the one before it.
 
+Two lock files keep commands apart. `command.lock` belongs to one command while it reads or
+changes the home, so what it has read is still true when it acts. `run.lock` belongs to a
+running backend and to nothing else.
+
 This is a pilot. It starts only against a disposable test database on this PC, and the
 backend gets a Windows profile folder of its own, so the installed TaskBot stays untouched.
 """
@@ -21,9 +25,9 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from http.client import HTTPConnection, HTTPException
@@ -58,12 +62,24 @@ SYSTEM_VARIABLES = (
 START_SECONDS = 60.0
 # As long as taskbot_serve.py gives a customer that is being sold to.
 STOP_SECONDS = 180.0
+# Another command may look at a lock for a moment, or a virus scanner.
+PATIENCE_SECONDS = 1.0
 SHARING_VIOLATION = 32
+OPEN_ALWAYS = 4  # Creates the file when it is missing, in one step.
 LONGEST_PATH = 259
 
 
 class Refused(Exception):
     """Nothing was started or changed, and the message says why."""
+
+
+@dataclass(frozen=True)
+class Run:
+    """One start of the backend: its folder in `logs`, its version and its port."""
+
+    control: str
+    version: str
+    port: int
 
 
 @dataclass(frozen=True)
@@ -92,19 +108,23 @@ class Home:
     def logs(self) -> Path:
         return self.path / "logs"
 
-    @property
-    def lock(self) -> Path:
-        return self.path / "run.lock"
+    def last_run(self) -> Run:
+        """The last start. Whether it still runs is only known from `run.lock`."""
+        path = self.path / "last-run.txt"
+        try:
+            control, version, port = _read(path)
+            return Run(control, version, int(port))
+        except (OSError, ValueError) as error:
+            raise Refused(f"{path} is missing or damaged.") from error
 
-    @property
-    def last_start(self) -> Path:
-        """Names the folder in `logs` that the last start uses for its stop file."""
-        return self.path / "last-start.txt"
+    def record(self, run: Run) -> None:
+        text = f"{run.control}\n{run.version}\n{run.port}\n"
+        _replace(self.path / "last-run.txt", text)
 
     def selection(self) -> list[str]:
         """The active version and the one before it, as far as they are chosen."""
         try:
-            chosen = (self.path / "selection.txt").read_text(encoding="ascii").split()
+            chosen = _read(self.path / "selection.txt")
         except FileNotFoundError:
             return []
         if len(chosen) > 2 or not all(map(PACKAGE_ID.fullmatch, chosen)):
@@ -115,11 +135,27 @@ class Home:
         _replace(self.path / "selection.txt", "".join(f"{name}\n" for name in chosen))
 
 
+def _patiently[T](action: Callable[[], T]) -> T:
+    """Windows refuses to replace a file while another command reads it, or to read it."""
+    deadline = time.monotonic() + PATIENCE_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(0.02)
+
+
 def _replace(path: Path, text: str) -> None:
     """Write the whole file or leave the old one."""
     new = path.with_name(path.name + ".new")
     new.write_text(text, encoding="ascii", newline="\r\n")
-    new.replace(path)
+    _patiently(lambda: new.replace(path))
+
+
+def _read(path: Path) -> list[str]:
+    return _patiently(lambda: path.read_text(encoding="ascii")).split()
 
 
 def in_checkout(path: Path) -> bool:
@@ -220,48 +256,74 @@ def require_sound(package: Path, home: Home | None = None) -> None:
 # --- One user at a time ------------------------------------------------------------------
 
 
-@contextmanager
-def alone(home: Home) -> Iterator[int]:
-    """Open the lock file for this process only. Yields the Windows handle.
-
-    `start` hands the open file to the launcher, which keeps it until everything it
-    started has ended. So nobody changes the version while a sale is being finished,
-    also when the program that started it is gone.
-    """
+def _open_alone(path: Path, patience: float) -> int | None:
+    """A Windows handle that shares the file with nobody, or None while it is in use."""
     if sys.platform != "win32":
         raise Refused("The package runs on Windows only.")
-    home.path.mkdir(parents=True, exist_ok=True)
-    if not home.lock.exists():
-        home.lock.touch()
-    try:
-        handle = _winapi.CreateFile(
-            str(home.lock),
-            _winapi.GENERIC_READ,
-            0,  # Shared with nobody.
-            _winapi.NULL,
-            _winapi.OPEN_EXISTING,
-            0,
-            _winapi.NULL,
-        )
-    except OSError as error:
-        if error.winerror != SHARING_VIOLATION:
-            raise
-        raise Refused(
-            "TaskBot is running, or another command is at work. Nothing was changed. "
-            "To stop TaskBot: taskbot.cmd stop"
-        ) from None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            return _winapi.CreateFile(
+                str(path),
+                _winapi.GENERIC_READ,
+                0,  # Shared with nobody.
+                _winapi.NULL,
+                OPEN_ALWAYS,
+                0,
+                _winapi.NULL,
+            )
+        except OSError as error:
+            if error.winerror != SHARING_VIOLATION:
+                raise
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.02)
+
+
+@contextmanager
+def _alone(path: Path, otherwise: str) -> Iterator[int]:
+    handle = _open_alone(path, PATIENCE_SECONDS)
+    if handle is None:
+        raise Refused(otherwise)
     try:
         yield handle
     finally:
+        if sys.platform == "win32":
+            _winapi.CloseHandle(handle)
+
+
+def one_command(home: Home) -> AbstractContextManager[int]:
+    """Only this command reads and changes the home. Decide nothing before it."""
+    return _alone(
+        home.path / "command.lock",
+        "Another command is at work. Nothing was changed. Try again when it is done.",
+    )
+
+
+def not_running(home: Home) -> AbstractContextManager[int]:
+    """No backend of this home runs. Only within `one_command`.
+
+    `start` hands this open file to the launcher, which keeps it until everything it
+    started has ended. So nobody changes the version while a sale is being finished,
+    also when the program that started it is gone.
+    """
+    return _alone(
+        home.path / "run.lock",
+        "TaskBot is running. Nothing was changed. To stop it: taskbot.cmd stop",
+    )
+
+
+def _has_ended(home: Home, patience: float = 0) -> bool:
+    handle = _open_alone(home.path / "run.lock", patience)
+    if handle is not None and sys.platform == "win32":
         _winapi.CloseHandle(handle)
+    return handle is not None
 
 
-def is_busy(home: Home) -> bool:
-    try:
-        with alone(home):
-            return False
-    except Refused:
-        return True
+def running(home: Home) -> Run | None:
+    """The run of the backend. Only within `one_command`: then no start is halfway."""
+    return None if _has_ended(home, PATIENCE_SECONDS) else home.last_run()
 
 
 # --- The backend's settings --------------------------------------------------------------
@@ -341,38 +403,56 @@ def make_folders(home: Home) -> None:
         folder.mkdir(parents=True, exist_ok=True)
 
 
+def require_usable(home: Home, package: Path) -> None:
+    manifest = read_manifest(package)
+    longest = max(map(len, manifest["files"]))
+    if len(str(package)) + 1 + longest > LONGEST_PATH:
+        raise Refused(f"{home.path} is too long. Choose a shorter folder.")
+    require_sound(package, home)
+
+
+def _choose(home: Home, package: Path) -> None:
+    """Make it the active version. The one that was active becomes the previous one."""
+    chosen = home.selection()
+    if chosen[:1] != [package.name]:
+        home.select([package.name, *chosen[:1]])
+    print(f"Active: {package.name}")
+
+
+def require_active(home: Home, package: Path) -> list[str]:
+    """The selection, whose first version this package must be. Within `one_command`."""
+    chosen = home.selection()
+    if chosen[:1] != [package.name]:
+        raise Refused(f"{package.name} is not the active version.")
+    return chosen
+
+
 def activate(package: Path) -> int:
     """Make this package the active version. The old one stays, for a rollback."""
     home = home_of(package)
-    with alone(home):
-        manifest = read_manifest(package)
-        longest = max(map(len, manifest["files"]))
-        if len(str(package)) + 1 + longest > LONGEST_PATH:
-            raise Refused(f"{home.path} is too long. Choose a shorter folder.")
-        require_sound(package, home)
+    with one_command(home), not_running(home):
+        require_usable(home, package)
         make_folders(home)
         shortcut = home.path / "taskbot.cmd"
         if not shortcut.exists():
             shutil.copyfile(package / "home.cmd", shortcut)
-        chosen = home.selection()
-        if chosen[:1] != [package.name]:
-            home.select([package.name, *chosen[:1]])
-    print(f"Active: {package.name}")
+        _choose(home, package)
     return 0
 
 
 def rollback(package: Path) -> int:
-    """Let the version before this one make itself active again."""
+    """Go back from this active version to the one before it."""
     home = home_of(package)
-    chosen = home.selection()
-    if len(chosen) < 2:
-        raise Refused("There is no version to go back to.")
-    before = home.versions / chosen[1]
-    if not before.is_dir():
-        raise Refused(f"{before} is gone.")
-    return subprocess.call(
-        [before / "runtime/python.exe", before / Path(__file__).name, "activate"]
-    )
+    with one_command(home), not_running(home):
+        chosen = require_active(home, package)
+        if len(chosen) < 2:
+            raise Refused("There is no version to go back to.")
+        before = home.versions / chosen[1]
+        if not before.is_dir():
+            raise Refused(f"{before} is gone.")
+        require_usable(home, before)
+        _choose(home, before)
+    return 0
 
 
 def _link_reports(package: Path, home: Home) -> None:
@@ -432,9 +512,8 @@ def _port_in_use(port: int) -> bool:
 def start(package: Path) -> int:
     """Check the package, start the backend and wait until it is healthy."""
     home = home_of(package)
-    if home.selection()[:1] != [package.name]:
-        raise Refused(f"{package.name} is not the active version.")
-    with alone(home) as lock:
+    with one_command(home), not_running(home) as lock:
+        require_active(home, package)
         settings = read_settings(home)
         port = int(settings["TASKBOT_API_PORT"])
         if _port_in_use(port):
@@ -444,12 +523,14 @@ def start(package: Path) -> int:
         _link_reports(package, home)
         control = home.logs / f"{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
         control.mkdir()
-        _replace(home.last_start, f"{control.name}\n")
+        # Before the launch: whoever finds the backend running finds its own record.
+        home.record(Run(control.name, package.name, port))
         variables = environment(package, home, settings)
         began = time.monotonic()
         launcher = _launch(package, control, variables, lock)
     while launcher.poll() is None:
-        if is_healthy(port):
+        # Asked again after the answer, so that it came while this very run was alive.
+        if is_healthy(port) and launcher.poll() is None:
             seconds = time.monotonic() - began
             print(f"Healthy after {seconds:.1f} s: http://{LOOPBACK}:{port}")
             return 0
@@ -458,23 +539,33 @@ def start(package: Path) -> int:
             print(f"Not healthy in time, stopping. Read {control}", file=sys.stderr)
             return 1
         time.sleep(0.1)
-    print(f"The backend ended by itself. Read {control}", file=sys.stderr)
+    how = "was stopped" if (control / "stop").exists() else "ended by itself"
+    print(f"The backend {how}. Read {control}", file=sys.stderr)
     return 1
 
 
 def stop(package: Path, *, force: bool = False) -> int:
-    """Ask the backend to stop. A customer that is being sold to is finished first."""
+    """Ask the backend to stop. A customer that is being sold to is finished first.
+
+    Any version of the home may ask, also when the running one is damaged by now.
+    """
     home = home_of(package)
-    if not is_busy(home):
-        print("TaskBot is not running.")
-        return 0
-    control = home.logs / home.last_start.read_text(encoding="ascii").strip()
-    (control / "stop").touch()
-    if force:
-        (control / "force").touch()
+    with one_command(home):
+        run = running(home)
+        if run is None:
+            print("TaskBot is not running.")
+            return 0
+        control = home.logs / run.control
+        if force:
+            (control / "force").touch()
+        (control / "stop").touch()
+    # Without the command lock, so that somebody can still ask for a stop by force. A
+    # later run changes the record, so this never waits for it or speaks about it.
     deadline = time.monotonic() + STOP_SECONDS
-    while is_busy(home):
+    while not _has_ended(home) and home.last_run() == run:
         if time.monotonic() > deadline:
+            if (control / "finished").exists():
+                break
             print(
                 "TaskBot is still finishing a customer. Run stop again to keep waiting. "
                 "stop --force cuts it short, and that sale then needs your review.",
@@ -492,17 +583,22 @@ def stop(package: Path, *, force: bool = False) -> int:
 
 
 def status(package: Path) -> int:
+    """Show the chosen versions, and whether the backend runs and is healthy."""
     home = home_of(package)
-    names = [*home.selection(), None, None]
-    for label, name in zip(("Active", "Previous"), names, strict=False):
-        commit = ""
-        if name is not None and (home.versions / name).is_dir():
-            commit = f" (commit {read_manifest(home.versions / name)['commit']})"
-        print(f"{label}: {name or 'none'}{commit}")
-    busy = is_busy(home)
-    healthy = busy and is_healthy(int(read_settings(home)["TASKBOT_API_PORT"]))
-    print(f"Running: {'yes' if busy else 'no'}. Healthy: {'yes' if healthy else 'no'}.")
-    return 0 if healthy or not busy else 1
+    with one_command(home):
+        names = [*home.selection(), None, None]
+        for label, name in zip(("Active", "Previous"), names, strict=False):
+            commit = ""
+            if name is not None and (home.versions / name).is_dir():
+                commit = f" (commit {read_manifest(home.versions / name)['commit']})"
+            print(f"{label}: {name or 'none'}{commit}")
+        run = running(home)
+        if run is None:
+            print("Running: no.")
+            return 0
+        healthy = is_healthy(run.port) and not _has_ended(home)
+        print(f"Running: {run.version}. Healthy: {'yes' if healthy else 'no'}.")
+        return 0 if healthy else 1
 
 
 def verify(package: Path) -> int:

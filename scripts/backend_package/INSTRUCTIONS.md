@@ -67,6 +67,9 @@ looks at every new file once.
 
 `stop --force` cuts a customer short. That sale then needs your review.
 
+Only one command works at a time. A second one is refused and changes nothing, so type it again a moment later. If the
+active version cannot run a command any more, `stop` also works from the folder of another version.
+
 ## Update and go back
 
 - **Update:** stop, extract the new package beside the old one, then run `activate` from the

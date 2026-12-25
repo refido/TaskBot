@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import file_digest
@@ -202,7 +203,7 @@ class Pilot:
         return found
 
     def last_log(self) -> Path:
-        name = (self.home / "last-start.txt").read_text(encoding="ascii").strip()
+        name, _, _ = (self.home / "last-run.txt").read_text(encoding="ascii").split()
         return self.home / "logs" / name
 
     def kept(self) -> dict[str, str]:
@@ -540,6 +541,60 @@ def damaged(package: Path, how: str) -> Iterator[None]:
             aside.rename(library)
 
 
+def is_locked(path: Path) -> bool:
+    try:
+        path.open("rb").close()
+    except PermissionError:
+        return True
+    return False
+
+
+def activate_among_others(pilot: Pilot) -> None:
+    """Type every other command while the update is being checked and chosen.
+
+    An earlier run is on record, stopped. Nobody may take the busy `activate` for it.
+    """
+    older, newer = pilot.older, pilot.newer
+    lock, control = pilot.home / "command.lock", pilot.last_log()
+
+    def traces() -> dict[str, int]:
+        return {path.name: path.stat().st_mtime_ns for path in control.iterdir()}
+
+    before, logs = traces(), len(list((pilot.home / "logs").iterdir()))
+    with ThreadPoolExecutor(5) as typing:
+        updating = typing.submit(pilot.type, "activate", version=newer)
+        wait_for(lambda: is_locked(lock) or None, "activate")
+        others = {
+            command: typing.submit(pilot.type, command, version=older)
+            for command in ("stop", "status", "rollback")
+        }
+        starts = []
+        while not updating.done():
+            starts.append(pilot.type("start", version=older))
+        refused = {command: answer.result() for command, answer in others.items()}
+    pilot.expect("the update is activated", updating.result(), 0, newer)
+    pilot.seen.check(
+        "stop, status and rollback are refused while a version is being activated",
+        all(
+            answer.code == REFUSED and "Another command is at work" in answer.text
+            for answer in refused.values()
+        ),
+        said={command: answer.text for command, answer in refused.items()},
+    )
+    pilot.seen.check(
+        "and they left the record of the run before alone", traces() == before
+    )
+    starts.append(pilot.type("start", version=older))
+    pilot.seen.check(
+        "the older version never starts, before or after it is replaced",
+        all(answer.code == REFUSED for answer in starts)
+        and f"{older} is not the active version" in starts[-1].text
+        and len(list((pilot.home / "logs").iterdir())) == logs,
+        attempts=len(starts),
+        said=sorted({answer.text for answer in starts}),
+    )
+
+
 def update(pilot: Pilot, earlier: dict[str, Any]) -> dict[str, Any]:
     older, newer, known = pilot.older, pilot.newer, members(pilot.job)
     for how in ("one changed byte", "a missing file", "an added file"):
@@ -547,13 +602,13 @@ def update(pilot: Pilot, earlier: dict[str, Any]) -> dict[str, Any]:
             answer = pilot.type("activate", version=newer)
         pilot.expect(f"activate refuses a package with {how}", answer, REFUSED)
     pilot.seen.check("and the older version stays", pilot.selected() == [older])
-    pilot.expect("the update is activated", pilot.type("activate", version=newer), 0)
+    activate_among_others(pilot)
     pilot.seen.check(
         "the older version is kept as the previous one",
         pilot.selected() == [newer, older],
     )
-    old = pilot.type("start", version=older)
-    pilot.expect("the older version no longer starts", old, REFUSED, "not the active")
+    answer = pilot.type("status")
+    pilot.expect("status does not call the old run running", answer, 0, "Running: no.")
 
     arrived, leave = threading.Event(), threading.Event()
 
@@ -563,6 +618,8 @@ def update(pilot: Pilot, earlier: dict[str, Any]) -> dict[str, Any]:
 
     with watching(pilot.job, pilot.postgres) as watch:
         start(pilot, "the newer version starts and passes the health check")
+        answer, words = pilot.type("status"), f"Running: {newer}. Healthy: yes."
+        pilot.expect("status names the version that runs", answer, 0, words)
         pilot.seen.check(
             "it shows the run of the older version",
             pilot.get(f"/runs/{earlier['run_id']}") == earlier,
@@ -639,7 +696,14 @@ def go_back(pilot: Pilot, runs: list[dict[str, Any]]) -> None:
 def broken_version(pilot: Pilot) -> None:
     """The active version cannot even run a command, and the older one still can."""
     older, newer, known = pilot.older, pilot.newer, members(pilot.job)
-    pilot.expect("rollback goes forward again", pilot.type("rollback"), 0, newer)
+    with ThreadPoolExecutor(2) as typing:
+        both = list(typing.map(pilot.type, ("rollback", "rollback")))
+    pilot.seen.check(
+        "two rollbacks at the same moment change the version once",
+        sorted(answer.code for answer in both) == [0, REFUSED]
+        and pilot.selected() == [newer, older],
+        said=[answer.text for answer in both],
+    )
     library = pilot.version(newer) / "runtime/python314.dll"
     library.rename(library.with_suffix(".gone"))
     try:

@@ -41,6 +41,7 @@ in_checkout = tool.in_checkout
 def _a_folder_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
     """pytest may be told to keep its folders inside the checkout."""
     monkeypatch.setattr(tool, "in_checkout", lambda _: False)
+    monkeypatch.setattr(tool, "PATIENCE_SECONDS", 0.2)
 
 
 @pytest.fixture
@@ -213,6 +214,18 @@ def test_activate_refuses_a_damaged_package_and_keeps_the_choice(
     assert home.selection() == [OLDER]
 
 
+def test_a_refused_package_leaves_nothing_in_a_new_home(
+    package: Path, home: tool.Home
+) -> None:
+    (package / "app/json.py").touch()
+
+    with pytest.raises(tool.Refused, match="added"):
+        tool.activate(package)
+
+    names = {path.name for path in home.path.iterdir()}
+    assert names == {"versions", "command.lock", "run.lock"}
+
+
 def test_activate_refuses_a_folder_that_windows_programs_cannot_reach(
     package: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -230,46 +243,269 @@ def test_a_damaged_selection_is_refused(home: tool.Home, text: str) -> None:
         home.selection()
 
 
-def test_rollback_lets_the_older_version_activate_itself(
-    package: Path, make: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+def test_rollback_goes_back_from_the_active_version_only(
+    package: Path, home: tool.Home, make: Callable[[str], Path]
 ) -> None:
-    calls: list[list[Path | str]] = []
-
-    def call(command: list[Path | str]) -> int:
-        calls.append(command)
-        return 0
-
-    monkeypatch.setattr(subprocess, "call", call)
+    tool.activate(package)
     with pytest.raises(tool.Refused, match="no version to go back to"):
         tool.rollback(package)
-    tool.activate(package)
     newer = make(NEWER)
     tool.activate(newer)
+    with pytest.raises(tool.Refused, match=f"{OLDER} is not the active version"):
+        tool.rollback(package)
 
     assert tool.rollback(newer) == 0
-
-    python, program = package / "runtime/python.exe", package / "taskbot_package.py"
-    assert calls == [[python, program, "activate"]]
-    shutil.rmtree(package)
-    with pytest.raises(tool.Refused, match="is gone"):
-        tool.rollback(newer)
+    assert home.selection() == [OLDER, NEWER]
+    assert tool.rollback(package) == 0
+    assert home.selection() == [NEWER, OLDER]
 
 
-def test_nothing_changes_the_version_while_another_command_is_at_work(
+def test_rollback_refuses_a_damaged_or_missing_older_version(
     package: Path, home: tool.Home, make: Callable[[str], Path]
 ) -> None:
     tool.activate(package)
     newer = make(NEWER)
-    assert not tool.is_busy(home)
+    tool.activate(newer)
+    (package / "app/json.py").touch()
+    with pytest.raises(tool.Refused, match="added: app/json.py"):
+        tool.rollback(newer)
+    shutil.rmtree(package)
+    with pytest.raises(tool.Refused, match="is gone"):
+        tool.rollback(newer)
 
-    with tool.alone(home):
-        assert tool.is_busy(home)
-        for command in (tool.activate, tool.start):
-            with pytest.raises(tool.Refused, match="another command is at work"):
-                command(newer if command is tool.activate else package)
+    assert home.selection() == [NEWER, OLDER]
+
+
+# --- Commands that meet each other -----------------------------------------------------------
+
+
+@pytest.fixture
+def just_before(
+    home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[Callable[[], None]], None]:
+    """Let another command finish in the last moment before the next one gets its lock."""
+    open_alone = tool._open_alone
+
+    def arrange(change: Callable[[], None]) -> None:
+        def late(path: Path, patience: float) -> int | None:
+            monkeypatch.setattr(tool, "_open_alone", open_alone)
+            change()
+            return open_alone(path, patience)
+
+        monkeypatch.setattr(tool, "_open_alone", late)
+
+    return arrange
+
+
+@pytest.fixture
+def held(home: tool.Home) -> Iterator[Callable[[tool.Run], Callable[[], None]]]:
+    """A backend that runs: its record and its lock. Call the answer to end it."""
+    import _winapi
+
+    handles: list[int] = []
+
+    def hold(run: tool.Run) -> Callable[[], None]:
+        (home.logs / run.control).mkdir(parents=True)
+        home.record(run)
+        handle = tool._open_alone(home.path / "run.lock", 0)
+        assert handle is not None
+        handles.append(handle)
+        return lambda: _winapi.CloseHandle(handles.pop())
+
+    yield hold
+    for handle in handles:
+        _winapi.CloseHandle(handle)
+
+
+def earlier_run(home: tool.Home) -> Path:
+    """What a run that was stopped long ago has left."""
+    control = home.logs / "earlier"
+    control.mkdir(parents=True)
+    (control / "finished").write_text("stopped", encoding="ascii")
+    home.record(tool.Run("earlier", OLDER, 10901))
+    return control
+
+
+def test_start_refuses_a_version_that_was_replaced_in_the_last_moment(
+    ready: Path, home: tool.Home, just_before: Callable[[Callable[[], None]], None]
+) -> None:
+    just_before(lambda: home.select([NEWER, OLDER]))
+
+    with pytest.raises(tool.Refused, match=f"{OLDER} is not the active version"):
+        tool.start(ready)
+
+
+def test_rollback_uses_the_pair_that_is_true_once_it_has_the_lock(
+    package: Path,
+    home: tool.Home,
+    make: Callable[[str], Path],
+    just_before: Callable[[Callable[[], None]], None],
+) -> None:
+    newer = make(NEWER)
+    make(THIRD)
+    home.select([NEWER, OLDER])
+    just_before(lambda: home.select([THIRD, NEWER]))
+    with pytest.raises(tool.Refused, match=f"{NEWER} is not the active version"):
+        tool.rollback(newer)
+    assert home.selection() == [THIRD, NEWER]
+
+    home.select([NEWER, OLDER])
+    just_before(lambda: home.select([NEWER, THIRD]))
+    assert tool.rollback(newer) == 0
+    assert home.selection() == [THIRD, NEWER]
+
+
+def test_every_command_is_refused_while_another_one_is_at_work(
+    ready: Path, home: tool.Home, make: Callable[[str], Path]
+) -> None:
+    """Also `stop` and `status`: they must not take that command for a running backend."""
+    newer, control = make(NEWER), earlier_run(home)
+
+    with tool.one_command(home):
+        for command, version in (
+            (tool.activate, newer),
+            (tool.rollback, ready),
+            (tool.start, ready),
+            (tool.stop, ready),
+            (tool.status, ready),
+        ):
+            with pytest.raises(tool.Refused, match="Another command is at work"):
+                command(version)
 
     assert home.selection() == [OLDER]
-    assert not tool.is_busy(home)
+    assert [path.name for path in control.iterdir()] == ["finished"]
+
+
+def test_an_earlier_run_is_not_called_running(
+    ready: Path, home: tool.Home, capsys: pytest.CaptureFixture[str]
+) -> None:
+    control = earlier_run(home)
+
+    assert tool.stop(ready) == 0
+    assert tool.status(ready) == 0
+
+    said = capsys.readouterr().out
+    assert "TaskBot is not running." in said and said.endswith("Running: no.\n")
+    assert "Stopped" not in said
+    assert [path.name for path in control.iterdir()] == ["finished"]
+
+
+def test_nothing_changes_the_version_while_the_backend_runs(
+    ready: Path,
+    home: tool.Home,
+    make: Callable[[str], Path],
+    held: Callable[[tool.Run], Callable[[], None]],
+) -> None:
+    newer = make(NEWER)
+    end = held(tool.Run("now", OLDER, 10901))
+    for command, version in (
+        (tool.activate, newer),
+        (tool.rollback, ready),
+        (tool.start, ready),
+    ):
+        with pytest.raises(tool.Refused, match="TaskBot is running"):
+            command(version)
+    assert home.selection() == [OLDER]
+
+    end()
+    assert tool.activate(newer) == 0
+
+
+def test_stop_speaks_only_about_the_run_that_it_asked(
+    ready: Path,
+    home: tool.Home,
+    held: Callable[[tool.Run], Callable[[], None]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """That run ends, and somebody starts the next one before `stop` looks again."""
+    end = held(tool.Run("first", OLDER, 10901))
+
+    def go_on() -> None:
+        # A start needs the command lock, so it can only come after the request.
+        while not (home.logs / "first/stop").exists():
+            time.sleep(0.01)
+        with tool.one_command(home):
+            (home.logs / "first/finished").write_text("stopped", encoding="ascii")
+            end()
+            held(tool.Run("second", OLDER, 10901))
+
+    following = Thread(target=go_on)
+    following.start()
+    assert tool.stop(ready) == 0
+    following.join()
+
+    assert capsys.readouterr().out.endswith("Stopped.\n")
+    assert (home.logs / "first/stop").exists()
+    assert not any((home.logs / "second").iterdir())
+    assert not tool._has_ended(home)
+
+
+def test_every_version_can_stop_the_one_that_runs(
+    ready: Path,
+    home: tool.Home,
+    make: Callable[[str], Path],
+    held: Callable[[tool.Run], Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The way out when the running version is damaged and cannot run a command."""
+    held(tool.Run("now", OLDER, 10901))
+    monkeypatch.setattr(tool, "STOP_SECONDS", 0)
+
+    tool.stop(make(NEWER), force=True)
+
+    assert {path.name for path in (home.logs / "now").iterdir()} == {"stop", "force"}
+
+
+def test_an_answer_that_came_as_the_run_ended_is_not_healthy(
+    ready: Path,
+    home: tool.Home,
+    held: Callable[[tool.Run], Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    end = held(tool.Run("now", OLDER, 10901))
+    asked: list[int] = []
+
+    def answer(port: int) -> bool:
+        asked.append(port)
+        return True
+
+    monkeypatch.setattr(tool, "is_healthy", answer)
+    assert tool.status(ready) == 0
+    assert capsys.readouterr().out.endswith(f"Running: {OLDER}. Healthy: yes.\n")
+    assert asked == [10901]
+
+    def answer_and_end(_: int) -> bool:
+        end()
+        return True
+
+    monkeypatch.setattr(tool, "is_healthy", answer_and_end)
+    assert tool.status(ready) == 1
+    assert capsys.readouterr().out.endswith("Healthy: no.\n")
+
+
+def test_a_running_backend_without_its_record_is_a_refusal(
+    ready: Path, home: tool.Home, held: Callable[[tool.Run], Callable[[], None]]
+) -> None:
+    held(tool.Run("now", OLDER, 10901))
+    (home.path / "last-run.txt").write_text("damaged", encoding="ascii")
+
+    for command in (tool.stop, tool.status):
+        with pytest.raises(tool.Refused, match="missing or damaged"):
+            command(ready)
+
+
+def test_a_file_that_somebody_reads_right_now_is_replaced_a_moment_later(
+    home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool, "PATIENCE_SECONDS", 5)
+    home.record(tool.Run("first", OLDER, 10901))
+    reader = (home.path / "last-run.txt").open(encoding="ascii")
+    Timer(0.2, reader.close).start()
+
+    home.record(tool.Run("second", NEWER, 10902))
+
+    assert home.last_run() == tool.Run("second", NEWER, 10902)
 
 
 # --- Settings ------------------------------------------------------------------------------
@@ -422,14 +658,15 @@ def test_stop_waits_for_the_backend_that_start_left_running(
     monkeypatch.setattr(tool, "is_healthy", lambda _: True)
     assert tool.start(ready) == 0
     try:
-        assert tool.is_busy(home)
+        assert not tool._has_ended(home)
+        assert home.last_run().version == OLDER
         with pytest.raises(tool.Refused, match="is running"):
             tool.start(ready)
     finally:
         assert tool.stop(ready, force=force) == 0
 
     assert capsys.readouterr().out.endswith(f"{said}\n")
-    assert not tool.is_busy(home)
+    assert tool._has_ended(home)
     assert tool.stop(ready) == 0
     assert capsys.readouterr().out == "TaskBot is not running.\n"
 
@@ -441,7 +678,23 @@ def test_start_reports_a_backend_that_ends_by_itself(
     monkeypatch.setattr(tool, "_launch", pretend("raise SystemExit(3)"))
 
     assert tool.start(ready) == 1
-    assert not tool.is_busy(home)
+    assert tool._has_ended(home)
+
+
+def test_start_does_not_take_an_answer_for_its_run_that_has_just_ended(
+    ready: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def answer_and_end(_: int) -> bool:
+        (home.logs / home.last_run().control / "stop").touch()
+        while not tool._has_ended(home):
+            time.sleep(0.02)
+        time.sleep(0.2)
+        return True
+
+    monkeypatch.setattr(tool, "is_healthy", answer_and_end)
+    monkeypatch.setattr(tool, "_launch", pretend(UNTIL_STOPPED))
+
+    assert tool.start(ready) == 1
 
 
 def test_start_stops_a_backend_that_never_gets_healthy(
@@ -453,28 +706,31 @@ def test_start_stops_a_backend_that_never_gets_healthy(
     assert tool.start(ready) == 1
 
     deadline = time.monotonic() + 10
-    while tool.is_busy(home) and time.monotonic() < deadline:
+    while not tool._has_ended(home) and time.monotonic() < deadline:
         time.sleep(0.05)
-    left_running = tool.is_busy(home)
+    left_running = not tool._has_ended(home)
     tool.stop(ready)  # Only in case it was.
     assert not left_running
 
 
 def test_stop_does_not_claim_an_end_that_it_did_not_see(
-    ready: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
+    ready: Path,
+    home: tool.Home,
+    held: Callable[[tool.Run], Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    control = home.logs / "earlier"
-    control.mkdir()
-    home.last_start.write_text("earlier\n", encoding="ascii")
+    end = held(tool.Run("now", OLDER, 10901))
+    control = home.logs / "now"
     monkeypatch.setattr(tool, "STOP_SECONDS", 0.3)
-    with tool.alone(home):
-        assert tool.stop(ready) == 1
+    assert tool.stop(ready) == 1
     assert (control / "stop").exists() and not (control / "force").exists()
 
+    (control / "finished").write_text("stopped", encoding="ascii")
+    assert tool.stop(ready) == 0  # Only the launcher itself has not gone yet.
+    (control / "finished").unlink()
+
     monkeypatch.setattr(tool, "STOP_SECONDS", 30)
-    held = tool.alone(home)
-    held.__enter__()
-    Timer(0.3, held.__exit__, (None, None, None)).start()
+    Timer(0.4, end).start()
     assert tool.stop(ready) == 1  # It ended, but did not write `finished`.
 
 
