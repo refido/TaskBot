@@ -1,0 +1,657 @@
+"""The tool inside a backend package, and the program that builds the package (issue #28).
+
+`tests/harness/package_rehearsal.py` runs real packages. Here a package is a few small
+files, so that each refusal can be tried on its own.
+"""
+
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import tomllib
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from threading import Thread, Timer
+from typing import NoReturn
+from urllib.parse import urlsplit
+from zipfile import ZipFile
+
+import playwright
+import pytest
+
+from scripts.backend_package import build
+from scripts.backend_package import taskbot_package as tool
+
+ROOT = Path(__file__).resolve().parents[2]
+OLDER, NEWER, THIRD = (f"1.0.0-{digit * 12}" for digit in "abc")
+GOOD = {
+    "DB_HOST": "127.0.0.1",
+    "DB_PORT": "55432",
+    "DB_NAME": "taskbot_quota_test_cafe0000",
+    "TASKBOT_API_PORT": "10901",
+}
+in_checkout = tool.in_checkout
+
+
+@pytest.fixture(autouse=True)
+def _a_folder_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pytest may be told to keep its folders inside the checkout."""
+    monkeypatch.setattr(tool, "in_checkout", lambda _: False)
+
+
+@pytest.fixture
+def make(tmp_path: Path) -> Callable[[str], Path]:
+    def package(name: str) -> Path:
+        folder = tmp_path / "home/versions" / name
+        for file in ("app/api_server.py", "runtime/python.exe", "home.cmd"):
+            (folder / file).parent.mkdir(parents=True, exist_ok=True)
+            (folder / file).write_text(f"{file} of {name}", encoding="utf-8")
+        build.write_manifest(folder, {"commit": name})
+        return folder
+
+    return package
+
+
+@pytest.fixture
+def package(make: Callable[[str], Path]) -> Path:
+    return make(OLDER)
+
+
+@pytest.fixture
+def home(package: Path) -> tool.Home:
+    return tool.home_of(package)
+
+
+@pytest.fixture
+def ready(package: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An active package with settings, whose launcher must not run."""
+
+    def launch(*_: object) -> NoReturn:
+        raise AssertionError("The backend was started")
+
+    monkeypatch.setattr(tool, "_launch", launch)
+    monkeypatch.setattr(tool, "_port_in_use", lambda _: False)
+    tool.activate(package)
+    write_settings(home)
+    return package
+
+
+def write_settings(home: tool.Home, **changed: str) -> None:
+    text = "".join(f"{name}={value}\n" for name, value in {**GOOD, **changed}.items())
+    (home.config / "taskbot.env").write_text(text, encoding="utf-8")
+
+
+# --- The files of a package ----------------------------------------------------------------
+
+
+def test_a_package_as_it_was_built_has_no_problems(package: Path) -> None:
+    assert tool.problems(package) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (lambda file: file.write_bytes(b"x" * file.stat().st_size), "changed"),
+        (lambda file: file.write_bytes(file.read_bytes() + b" "), "changed"),
+        (lambda file: file.unlink(), "missing"),
+        (lambda file: file.with_name("json.py").touch(), "added"),
+    ],
+)
+def test_verify_names_every_difference(
+    package: Path, change: Callable[[Path], object], problem: str
+) -> None:
+    change(package / "app/api_server.py")
+
+    name = "json.py" if problem == "added" else "api_server.py"
+    assert tool.problems(package) == [f"{problem}: app/{name}"]
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "problems"),
+    [
+        ("browsers/firefox-1/DEPENDENCIES_VALIDATED", "", 0),
+        ("browsers/firefox-1/DEPENDENCIES_VALIDATED", "x", 1),
+        ("browsers/firefox-1/deeper/DEPENDENCIES_VALIDATED", "", 1),
+        ("app/DEPENDENCIES_VALIDATED", "", 1),
+    ],
+)
+def test_only_playwrights_empty_marker_may_be_added(
+    package: Path, name: str, content: str, problems: int
+) -> None:
+    (package / name).parent.mkdir(parents=True, exist_ok=True)
+    (package / name).write_text(content, encoding="utf-8")
+
+    assert len(tool.problems(package)) == problems
+
+
+def test_only_the_link_to_this_homes_reports_is_allowed(
+    package: Path, home: tool.Home, tmp_path: Path
+) -> None:
+    tool.make_folders(home)
+    tool._link_reports(package, home)
+    assert tool.problems(package, home) == []
+    assert tool.problems(package) == ["link: app/reports"]
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (package / "app/reports").rmdir()
+    subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", package / "app/reports", elsewhere],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    assert tool.problems(package, home) == ["link: app/reports"]
+
+
+@pytest.mark.parametrize(
+    "text", ["", "[]", '{"format": 1}', '{"format": 2, "id": "x"}']
+)
+def test_a_damaged_manifest_is_refused(package: Path, text: str) -> None:
+    (package / "package.json").write_text(text, encoding="utf-8")
+
+    with pytest.raises(tool.Refused, match="damaged|another package"):
+        tool.problems(package)
+
+
+def test_a_package_under_another_name_is_refused(package: Path) -> None:
+    renamed = package.rename(package.with_name(NEWER))
+
+    with pytest.raises(tool.Refused, match="another package"):
+        tool.problems(renamed)
+
+
+# --- The home ------------------------------------------------------------------------------
+
+
+def test_the_home_is_no_loose_folder_checkout_or_installed_taskbot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(tool.Refused, match="named versions"):
+        tool.home_of(tmp_path / OLDER)
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    with pytest.raises(tool.Refused, match="installed TaskBot"):
+        tool.home_of(tmp_path / "TaskBot/versions" / OLDER)
+
+    monkeypatch.setattr(tool, "in_checkout", in_checkout)
+    with pytest.raises(tool.Refused, match="Git checkout"):
+        tool.home_of(ROOT / "output/versions" / OLDER)
+
+
+def test_activate_chooses_the_package_and_keeps_the_one_before(
+    package: Path, home: tool.Home, make: Callable[[str], Path]
+) -> None:
+    tool.activate(package)
+    assert home.selection() == [OLDER]
+    assert (
+        (home.path / "taskbot.cmd").read_text(encoding="utf-8").startswith("home.cmd")
+    )
+    assert all(path.is_dir() for path in (home.config, home.reports, home.logs))
+
+    tool.activate(make(NEWER))
+    tool.activate(home.versions / NEWER)
+    assert home.selection() == [NEWER, OLDER]
+
+    tool.activate(make(THIRD))
+    assert home.selection() == [THIRD, NEWER]
+
+
+def test_activate_refuses_a_damaged_package_and_keeps_the_choice(
+    package: Path, home: tool.Home, make: Callable[[str], Path]
+) -> None:
+    tool.activate(package)
+    newer = make(NEWER)
+    (newer / "app/api_server.py").unlink()
+
+    with pytest.raises(tool.Refused, match="missing: app/api_server.py"):
+        tool.activate(newer)
+
+    assert home.selection() == [OLDER]
+
+
+def test_activate_refuses_a_folder_that_windows_programs_cannot_reach(
+    package: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool, "LONGEST_PATH", len(str(package)) + 10)
+
+    with pytest.raises(tool.Refused, match="too long"):
+        tool.activate(package)
+
+
+@pytest.mark.parametrize("text", [f"{OLDER}\n{NEWER}\n{THIRD}", "..\\..\\other"])
+def test_a_damaged_selection_is_refused(home: tool.Home, text: str) -> None:
+    (home.path / "selection.txt").write_text(text, encoding="ascii")
+
+    with pytest.raises(tool.Refused, match="damaged"):
+        home.selection()
+
+
+def test_rollback_lets_the_older_version_activate_itself(
+    package: Path, make: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[Path | str]] = []
+
+    def call(command: list[Path | str]) -> int:
+        calls.append(command)
+        return 0
+
+    monkeypatch.setattr(subprocess, "call", call)
+    with pytest.raises(tool.Refused, match="no version to go back to"):
+        tool.rollback(package)
+    tool.activate(package)
+    newer = make(NEWER)
+    tool.activate(newer)
+
+    assert tool.rollback(newer) == 0
+
+    python, program = package / "runtime/python.exe", package / "taskbot_package.py"
+    assert calls == [[python, program, "activate"]]
+    shutil.rmtree(package)
+    with pytest.raises(tool.Refused, match="is gone"):
+        tool.rollback(newer)
+
+
+def test_nothing_changes_the_version_while_another_command_is_at_work(
+    package: Path, home: tool.Home, make: Callable[[str], Path]
+) -> None:
+    tool.activate(package)
+    newer = make(NEWER)
+    assert not tool.is_busy(home)
+
+    with tool.alone(home):
+        assert tool.is_busy(home)
+        for command in (tool.activate, tool.start):
+            with pytest.raises(tool.Refused, match="another command is at work"):
+                command(newer if command is tool.activate else package)
+
+    assert home.selection() == [OLDER]
+    assert not tool.is_busy(home)
+
+
+# --- Settings ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DB_HOST", ""),
+        ("DB_HOST", "localhost"),
+        ("DB_HOST", "127.0.0.1,192.0.2.1"),
+        ("DB_HOST", "192.0.2.1"),
+        ("DB_PORT", ""),
+        ("DB_PORT", "5432"),
+        ("DB_PORT", "05432"),
+        ("DB_PORT", "55432,5432"),
+        ("DB_PORT", "80000"),
+        ("DB_NAME", "taskbot"),
+        ("DB_NAME", "taskbot_quota_test_"),
+        ("DB_NAME", "taskbot_quota_test_cafe0000 host=192.0.2.1"),
+        ("TASKBOT_API_HOST", "0.0.0.0"),
+        ("TASKBOT_API_PORT", ""),
+        ("TASKBOT_API_PORT", "8765"),
+        ("TASKBOT_API_PORT", "08765"),
+        ("TASKBOT_API_PORT", "80"),
+    ],
+)
+def test_only_a_disposable_target_on_this_pc_is_accepted(name: str, value: str) -> None:
+    tool.require_test_target(GOOD)
+
+    with pytest.raises(tool.Refused, match=f": {name}$"):
+        tool.require_test_target({**GOOD, name: value})
+
+
+@pytest.mark.parametrize(
+    "name", ["EMAIL_1", "PGHOST", "PGSERVICE", "PYTHONPATH", "PATH", "db_host"]
+)
+def test_settings_take_no_other_names(ready: Path, home: tool.Home, name: str) -> None:
+    write_settings(home, **{name: "x"})
+
+    with pytest.raises(tool.Refused, match=f"must not contain: {name}$"):
+        tool.start(ready)
+
+
+def test_settings_are_taken_literally(ready: Path, home: tool.Home) -> None:
+    write_settings(home, DB_PASSWORD="'${SYSTEMROOT}#$x'")
+
+    assert tool.read_settings(home)["DB_PASSWORD"] == "${SYSTEMROOT}#$x"
+
+
+def test_the_backend_gets_nothing_that_this_pcs_user_has_set(
+    package: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hostile = (
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PGHOST",
+        "DB_HOST",
+        "PLAYWRIGHT_BROWSERS_PATH",
+    )
+    for name in (*hostile, "LOCALAPPDATA", "USERPROFILE", "PATH", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "D:\\elsewhere")
+
+    found = tool.environment(package, home, GOOD)
+
+    assert "D:\\elsewhere" not in "".join(found.values())
+    assert found["DB_HOST"] == "127.0.0.1"
+    assert (
+        found["PATH"].lower().endswith("\\system32;" + os.environ["SYSTEMROOT"].lower())
+    )
+    for name in ("USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "PGPASSFILE"):
+        assert Path(found[name]).is_relative_to(home.path)
+    assert Path(found["PLAYWRIGHT_BROWSERS_PATH"]).is_relative_to(package)
+
+
+# --- Start and stop ------------------------------------------------------------------------
+
+
+def test_start_refuses_before_anything_runs(
+    ready: Path,
+    home: tool.Home,
+    make: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(tool.Refused, match="not the active version"):
+        tool.start(make(NEWER))
+    (home.config / "taskbot.env").unlink()
+    with pytest.raises(tool.Refused, match="is missing"):
+        tool.start(ready)
+    write_settings(home)
+    (ready / "app/json.py").touch()
+    with pytest.raises(tool.Refused, match="added: app/json.py"):
+        tool.start(ready)
+    monkeypatch.setattr(tool, "_port_in_use", lambda _: True)
+    with pytest.raises(tool.Refused, match="already listens on port 10901"):
+        tool.start(ready)
+
+    assert not any(home.logs.iterdir())
+
+
+def pretend(program: str) -> Callable[..., subprocess.Popen[bytes]]:
+    """A launcher that runs this program instead of TaskBot. It holds the lock file."""
+
+    def launch(
+        _: Path, control: Path, variables: dict[str, str], lock: int
+    ) -> subprocess.Popen[bytes]:
+        os.set_handle_inheritable(lock, True)
+        return subprocess.Popen(
+            [sys.executable, "-I", "-c", program, str(control)],
+            env=variables,
+            startupinfo=subprocess.STARTUPINFO(lpAttributeList={"handle_list": [lock]}),
+        )
+
+    return launch
+
+
+UNTIL_STOPPED = """
+import pathlib, sys, time
+control = pathlib.Path(sys.argv[1])
+while not (control / "stop").exists():
+    time.sleep(0.01)
+(control / "finished").write_text("forced" if (control / "force").exists() else "stopped")
+"""
+
+
+@pytest.mark.parametrize(
+    ("force", "said"), [(False, "Stopped."), (True, "Stopped by force.")]
+)
+def test_stop_waits_for_the_backend_that_start_left_running(
+    ready: Path,
+    home: tool.Home,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    force: bool,
+    said: str,
+) -> None:
+    monkeypatch.setattr(tool, "_launch", pretend(UNTIL_STOPPED))
+    monkeypatch.setattr(tool, "is_healthy", lambda _: True)
+    assert tool.start(ready) == 0
+    try:
+        assert tool.is_busy(home)
+        with pytest.raises(tool.Refused, match="is running"):
+            tool.start(ready)
+    finally:
+        assert tool.stop(ready, force=force) == 0
+
+    assert capsys.readouterr().out.endswith(f"{said}\n")
+    assert not tool.is_busy(home)
+    assert tool.stop(ready) == 0
+    assert capsys.readouterr().out == "TaskBot is not running.\n"
+
+
+def test_start_reports_a_backend_that_ends_by_itself(
+    ready: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool, "is_healthy", lambda _: False)
+    monkeypatch.setattr(tool, "_launch", pretend("raise SystemExit(3)"))
+
+    assert tool.start(ready) == 1
+    assert not tool.is_busy(home)
+
+
+def test_start_stops_a_backend_that_never_gets_healthy(
+    ready: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool, "is_healthy", lambda _: False)
+    monkeypatch.setattr(tool, "START_SECONDS", 0.2)
+    monkeypatch.setattr(tool, "_launch", pretend(UNTIL_STOPPED))
+    assert tool.start(ready) == 1
+    assert tool.stop(ready) == 0
+
+    control = home.logs / home.last_start.read_text(encoding="ascii").strip()
+    assert (control / "finished").read_text(encoding="ascii") == "stopped"
+
+
+def test_stop_does_not_claim_an_end_that_it_did_not_see(
+    ready: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    control = home.logs / "earlier"
+    control.mkdir()
+    home.last_start.write_text("earlier\n", encoding="ascii")
+    monkeypatch.setattr(tool, "STOP_SECONDS", 0.3)
+    with tool.alone(home):
+        assert tool.stop(ready) == 1
+    assert (control / "stop").exists() and not (control / "force").exists()
+
+    monkeypatch.setattr(tool, "STOP_SECONDS", 30)
+    held = tool.alone(home)
+    held.__enter__()
+    Timer(0.3, held.__exit__, (None, None, None)).start()
+    assert tool.stop(ready) == 1  # It ended, but did not write `finished`.
+
+
+def test_a_refusal_is_one_message_and_exit_code_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert tool.main(["activate"]) == 2  # This file lies in the checkout.
+    out, err = capsys.readouterr()
+    assert (out, "named versions" in err, "Traceback" in err) == ("", True, False)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "healthy"),
+    [
+        (200, b'{"status": "ok"}', True),
+        (200, b'{"status": "ok", "more": 1}', False),
+        (200, b"<html>", False),
+        (503, b'{"status": "ok"}', False),
+    ],
+)
+def test_healthy_is_only_taskbots_own_answer(
+    status: int, body: bytes, healthy: bool
+) -> None:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None: ...
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        answering = Thread(target=server.handle_request)
+        answering.start()
+        assert tool.is_healthy(server.server_port) is healthy
+        answering.join()
+
+
+def test_a_port_without_a_listener_is_not_healthy_and_costs_no_time() -> None:
+    with socket.socket() as unused:  # Bound, so nobody else gets it, but not listening.
+        unused.bind(("127.0.0.1", 0))
+        began = time.monotonic()
+        assert not tool.is_healthy(unused.getsockname()[1])
+    assert time.monotonic() - began < 1.5
+
+
+# --- Building ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pins() -> Iterator[dict[str, dict[str, str]]]:
+    yield build.pinned_inputs()
+
+
+def test_every_input_is_pinned_to_its_makers_server(
+    pins: dict[str, dict[str, str]],
+) -> None:
+    hosts = {urlsplit(pin["url"]).hostname for pin in pins.values()}
+    assert hosts == {"www.python.org", "cdn.playwright.dev"}
+    assert all(pin["url"].startswith("https://") for pin in pins.values())
+    assert all(re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]) for pin in pins.values())
+
+
+def test_the_pinned_browser_is_the_one_that_the_locked_playwright_starts(
+    pins: dict[str, dict[str, str]],
+) -> None:
+    """A new Playwright in uv.lock needs new pins in inputs.json."""
+    driver = Path(playwright.__file__).parent / "driver/package/browsers.json"
+    listed = json.loads(driver.read_text(encoding="utf-8"))["browsers"]
+    revisions = {entry["name"]: entry["revision"] for entry in listed}
+
+    for name in ("firefox", "ffmpeg", "winldd"):
+        assert pins[name]["version"] == revisions[name]
+        assert pins[name]["folder"] == f"browsers/{name}-{revisions[name]}"
+
+
+def test_the_pinned_python_is_the_projects(pins: dict[str, dict[str, str]]) -> None:
+    project = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+    assert pins["python"]["version"].rpartition(".")[0] == project
+    digits = project.replace(".", "")
+    assert build.SEARCH_PATH.startswith(f"python{digits}.zip\n")
+    assert "import site" not in build.SEARCH_PATH
+
+
+def test_a_missing_or_other_archive_is_refused(
+    tmp_path: Path, pins: dict[str, dict[str, str]]
+) -> None:
+    pin = pins["winldd"]
+    archive = build.archive_of(tmp_path, pin)
+    with pytest.raises(build.Refused, match="Run fetch first"):
+        build.require_pinned(archive, pin)
+
+    archive.write_bytes(b"another archive")
+    with pytest.raises(build.Refused, match="pinned SHA-256"):
+        build.require_pinned(archive, pin)
+
+
+def test_a_package_never_holds_uncommitted_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        build, "git", lambda *_: b" M scripts/backend_package/build.py\n"
+    )
+
+    with pytest.raises(build.Refused, match="uncommitted"):
+        build.package(tmp_path, tmp_path / "output", "HEAD")
+
+    assert not (tmp_path / "output").exists()
+
+
+def test_the_application_is_files_of_git_without_dotenv_or_migrations(
+    tmp_path: Path,
+) -> None:
+    build.unpack_commit(build.commit_of("HEAD"), build.APPLICATION, tmp_path)
+
+    names = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")}
+    assert {"api_server.py", "api_worker.py", "taskbot_serve.py", "main.py"} <= names
+    assert not [name for name in names if ".env" in name or "migrations" in name]
+
+
+def test_an_import_that_the_package_cannot_serve_is_found(tmp_path: Path) -> None:
+    """Also inside a function: a start would not notice it."""
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "here.py").write_text(
+        "import json\ndef later():\n    from absent.part import x\n    import fcntl\n",
+        encoding="utf-8",
+    )
+
+    found = subprocess.run(
+        [sys.executable, "-B", "-c", build.FIND_MISSING, str(app)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+
+    assert found == ["absent.part", "fcntl"]
+
+
+def test_the_same_files_give_the_same_zip(package: Path, tmp_path: Path) -> None:
+    moment = (2026, 12, 25, 1, 2, 4, 0, 0, 0)
+    first, second = tmp_path / "first.zip", tmp_path / "second.zip"
+    build.pack(package, first, time.struct_time(moment))
+    for path in package.rglob("*"):
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+    build.pack(package, second, time.struct_time(moment))
+
+    assert first.read_bytes() == second.read_bytes()
+    with ZipFile(first) as archive:
+        assert archive.namelist() == [
+            f"{OLDER}/{name}"
+            for name in (
+                "app/api_server.py",
+                "home.cmd",
+                "package.json",
+                "runtime/python.exe",
+            )
+        ]
+
+
+def test_the_manifest_lists_every_forward_migration() -> None:
+    listed = build.migrations_of(build.commit_of("HEAD"))
+
+    present = {path.name for path in (ROOT / "db_query/migrations").glob("*.sql")}
+    assert set(listed) == {name for name in present if not name.endswith(".undo.sql")}
+
+
+def test_the_tool_runs_without_anything_but_dotenv() -> None:
+    """It must still work when the packages of the application do not load."""
+    code = "import sys, runpy; runpy.run_path(sys.argv[1], run_name='tool')"
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", code, str(Path(tool.__file__))],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_instructions_name_only_commands_and_settings_that_exist() -> None:
+    text = (build.HERE / "INSTRUCTIONS.md").read_text(encoding="utf-8")
+    commands = set(re.findall(r"taskbot\.cmd ([a-z]+)", text))
+    assert commands <= {"verify", "activate", "rollback", "start", "status", "stop"}
+    assert {"activate", "rollback", "start", "stop"} <= commands
+    names = re.findall(r"^ +([A-Z_0-9]+)=", text, re.MULTILINE)
+    assert set(GOOD) <= set(names)
+    assert all(tool.SETTING.fullmatch(name) for name in names)
+
+
+def test_the_project_version_makes_a_valid_package_name() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    name = f"{project['project']['version']}-{build.commit_of('HEAD')[:12]}"
+    assert tool.PACKAGE_ID.fullmatch(name)
