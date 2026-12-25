@@ -305,6 +305,18 @@ def test_only_a_disposable_target_on_this_pc_is_accepted(name: str, value: str) 
 
 
 @pytest.mark.parametrize(
+    "wrong", [{"DB_HOST": "192.0.2.1"}, {"DB_NAME": "taskbot"}, {"DB_PORT": "5432"}]
+)
+def test_start_checks_its_target_itself(
+    ready: Path, home: tool.Home, wrong: dict[str, str]
+) -> None:
+    write_settings(home, **wrong)
+
+    with pytest.raises(tool.Refused, match="only against a disposable test database"):
+        tool.start(ready)
+
+
+@pytest.mark.parametrize(
     "name", ["EMAIL_1", "PGHOST", "PGSERVICE", "PYTHONPATH", "PATH", "db_host"]
 )
 def test_settings_take_no_other_names(ready: Path, home: tool.Home, name: str) -> None:
@@ -439,10 +451,13 @@ def test_start_stops_a_backend_that_never_gets_healthy(
     monkeypatch.setattr(tool, "START_SECONDS", 0.2)
     monkeypatch.setattr(tool, "_launch", pretend(UNTIL_STOPPED))
     assert tool.start(ready) == 1
-    assert tool.stop(ready) == 0
 
-    control = home.logs / home.last_start.read_text(encoding="ascii").strip()
-    assert (control / "finished").read_text(encoding="ascii") == "stopped"
+    deadline = time.monotonic() + 10
+    while tool.is_busy(home) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left_running = tool.is_busy(home)
+    tool.stop(ready)  # Only in case it was.
+    assert not left_running
 
 
 def test_stop_does_not_claim_an_end_that_it_did_not_see(
@@ -580,6 +595,37 @@ def test_the_application_is_files_of_git_without_dotenv_or_migrations(
     names = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")}
     assert {"api_server.py", "api_worker.py", "taskbot_serve.py", "main.py"} <= names
     assert not [name for name in names if ".env" in name or "migrations" in name]
+
+
+def test_the_package_has_every_module_that_the_application_imports(
+    tmp_path: Path,
+) -> None:
+    """A new import from another folder needs a line in APPLICATION."""
+    build.unpack_commit(build.commit_of("HEAD"), build.APPLICATION, tmp_path)
+
+    missing = subprocess.run(
+        [sys.executable, "-B", "-c", build.FIND_MISSING, "."],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+
+    assert set(missing) == build.UNIX_ONLY
+
+
+def test_a_package_that_lacks_an_import_is_not_built(
+    package: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def answer(printed: str) -> Callable[..., object]:
+        return lambda *_, **__: subprocess.CompletedProcess([], 0, stdout=printed)
+
+    monkeypatch.setattr(subprocess, "run", answer("fcntl pwd\n"))
+    build.require_complete(package)
+
+    monkeypatch.setattr(subprocess, "run", answer("absent.part fcntl pwd\n"))
+    with pytest.raises(build.Refused, match=r"lacks: absent\.part$"):
+        build.require_complete(package)
 
 
 def test_an_import_that_the_package_cannot_serve_is_found(tmp_path: Path) -> None:
