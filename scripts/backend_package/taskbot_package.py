@@ -56,9 +56,8 @@ SYSTEM_VARIABLES = (
     "PROCESSOR_ARCHITECTURE",
 )
 START_SECONDS = 60.0
-STOP_SECONDS = (
-    180.0  # As long as taskbot_serve.py gives a customer that is being sold to.
-)
+# As long as taskbot_serve.py gives a customer that is being sold to.
+STOP_SECONDS = 180.0
 SHARING_VIOLATION = 32
 LONGEST_PATH = 259
 
@@ -123,6 +122,10 @@ def _replace(path: Path, text: str) -> None:
     new.replace(path)
 
 
+def in_checkout(path: Path) -> bool:
+    return any((folder / ".git").exists() for folder in (path, *path.parents))
+
+
 def home_of(package: Path) -> Home:
     """The home of an extracted package. It is never a checkout or the installed TaskBot."""
     if package.parent.name != "versions":
@@ -131,7 +134,7 @@ def home_of(package: Path) -> Home:
             f"C:\\TaskBotPilot\\versions\\{package.name}."
         )
     path = package.parent.parent
-    if any((folder / ".git").exists() for folder in (path, *path.parents)):
+    if in_checkout(path):
         raise Refused(f"{path} is inside a Git checkout. Choose another folder.")
     local = os.environ.get("LOCALAPPDATA", "")
     if local and path.is_relative_to(Path(local).resolve() / "TaskBot"):
@@ -406,8 +409,11 @@ def _launch(
 
 def is_healthy(port: int) -> bool:
     """Whether the API answers and reaches its database."""
-    connection = HTTPConnection(LOOPBACK, port, timeout=5)
+    # Windows takes two seconds to say that nobody listens yet, so do not wait for it.
+    connection = HTTPConnection(LOOPBACK, port, timeout=0.5)
     try:
+        connection.connect()
+        connection.sock.settimeout(5)
         connection.request("GET", "/v1/health")
         answer = connection.getresponse()
         return answer.status == 200 and json.loads(answer.read()) == {"status": "ok"}

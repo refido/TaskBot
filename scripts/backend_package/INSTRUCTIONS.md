@@ -9,6 +9,10 @@ The package brings its own Python and Firefox. It needs no checkout, uv or netwo
 needs 64-bit Windows 10 or 11 with Media Feature Pack (only the Windows N editions lack
 it), and a PostgreSQL 18 server with a prepared test database.
 
+To see all of this at work without preparing anything, run the rehearsal from a checkout:
+`uv run --locked python tests/harness/package_rehearsal.py <new folder> <older ZIP> <newer
+ZIP>`. It makes a private database server and a dummy shop, and deletes them afterwards.
+
 ## Install
 
 1. Compare the checksum with the `.sha256` file. In PowerShell:
@@ -50,6 +54,9 @@ it), and a PostgreSQL 18 server with a prepared test database.
    `127.0.0.1:55432:taskbot_quota_test_example0:<login>:<password>`
 
 ## Use
+
+The first command after extracting takes 10 to 15 seconds longer, because Windows Defender
+looks at every new file once.
 
 | Command | What it does |
 | --- | --- |

@@ -24,6 +24,7 @@ import time
 import tomllib
 import urllib.request
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -33,10 +34,14 @@ from scripts.backend_package import taskbot_package as tool
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCES = HERE.relative_to(ROOT).as_posix()
-# What the API, the worker and their launcher need. The owner's commands in `scripts` and
-# the migrations stay in the checkout: a pilot changes no real database.
+# What the API, the worker and their launcher need. The owner's other commands and the
+# migrations stay in the checkout: a pilot changes no real database.
 APPLICATION = (
     "src",
+    "scripts/__init__.py",
+    "scripts/rekap_capture.py",
+    "scripts/rekap_capture_browser.py",
+    "scripts/rekap_capture_privacy.py",
     "db_query/queries",
     "api_server.py",
     "api_worker.py",
@@ -47,6 +52,26 @@ APPLICATION = (
 SHIPPED = ("taskbot_package.py", "taskbot.cmd", "home.cmd", "INSTRUCTIONS.md")
 # With this file Python ignores PYTHONPATH, PYTHONHOME, the registry and user packages.
 SEARCH_PATH = "python314.zip\n.\n..\\app\n..\\site-packages\n"
+PARTS = 8  # Processes that compile side by side.
+# Runs with the package's Python. Prints each import of the application that the package
+# cannot serve, also an import inside a function, which a start would not notice.
+FIND_MISSING = """
+import ast, importlib.util, pathlib, sys
+wanted = set()
+for path in pathlib.Path(sys.argv[1]).rglob("*.py"):
+    for node in ast.walk(ast.parse(path.read_bytes())):
+        if isinstance(node, ast.Import):
+            wanted.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            wanted.add(node.module)
+def missing(name):
+    try:
+        return importlib.util.find_spec(name) is None
+    except ModuleNotFoundError:
+        return True
+print(*sorted(filter(missing, wanted)))
+"""
+UNIX_ONLY = {"fcntl", "pwd"}  # The application imports them on other systems only.
 
 
 class Refused(Exception):
@@ -146,15 +171,40 @@ def add_tool(builder: str, package: Path) -> None:
         (package / name).write_bytes(content)
 
 
+def require_complete(package: Path) -> None:
+    """Everything that the application imports is in the package."""
+    python = str(package / "runtime/python.exe")
+    found = subprocess.run(
+        [python, "-B", "-c", FIND_MISSING, str(package / "app")],
+        check=True,
+        stdout=subprocess.PIPE,
+        encoding="utf-8",
+    ).stdout.split()
+    if missing := sorted(set(found) - UNIX_ONLY):
+        raise Refused(
+            f"The application imports what the package lacks: {', '.join(missing)}"
+        )
+
+
 def compile_all(package: Path) -> None:
     """Byte code for every module, so that a start writes nothing into the package.
 
-    One process and names from the package only: the result is the same on every build.
+    What Python compiled before can change a byte of what it compiles next. So each part
+    is a fixed list for one process, and the result is the same on every build.
     """
     command = [str(package / "runtime/python.exe"), "-m", "compileall", "-q"]
     command += ["--invalidation-mode", "unchecked-hash", "-s", str(package), "-p", "."]
-    command += [str(package / name) for name in ("app", "site-packages")]
-    subprocess.run(command, check=True)
+    folders = (package / "app", package / "site-packages")
+    modules = sorted(str(path) for name in folders for path in name.rglob("*.py"))
+
+    def compile_part(part: list[str]) -> None:
+        listed = "\n".join(part)
+        subprocess.run(
+            [*command, "-i", "-"], input=listed, encoding="utf-8", check=True
+        )
+
+    with ThreadPoolExecutor(PARTS) as pool:
+        list(pool.map(compile_part, (modules[start::PARTS] for start in range(PARTS))))
 
 
 def migrations_of(commit: str) -> list[str]:
@@ -215,6 +265,7 @@ def package(inputs: Path, output: Path, revision: str) -> Path:
         require_matching_browsers(folder)
         unpack_commit(commit, APPLICATION, folder / "app")
         add_tool(builder, folder)
+        require_complete(folder)
         compile_all(folder)
         write_manifest(
             folder,
