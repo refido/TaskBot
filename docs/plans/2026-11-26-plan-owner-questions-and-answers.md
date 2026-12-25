@@ -41,6 +41,7 @@
 - **Dijawab 2026-12-25.** Test migration Q4–Q11 (gerbang tes, Swagger offline, CI, tes lama, jam tetap, urutan jurnal dan tes 100 ms): pilihan 2, "Perkuat bukti lokal dan dukung Swagger offline" (DEC-109). Golden master eksternal tetap wajib. [Test migration Q4](#test-migration-q4--when-should-the-repo-harness-become-the-gate) · [Perubahan](../activities/2026-12-25-test-gate-evidence.md)
 - **Ditambahkan 2026-12-24, adopsi skema.** Database Q30 (adopsi skema dan penulis ternormalisasi, #20). Owner meminta gladinya lebih dulu (DEC-106), dan gladi itu selesai. Ya atau tidaknya belum dijawab dan tidak menahan apa pun. [Database Q30](#database-q30--adopsi-skema-dan-penulis-ternormalisasi) · [Gladi](../activities/2026-12-24-queue-adoption-rehearsal.md)
 - **Ditambahkan 2026-12-25, login worker.** Database Q31 (login berhak terbatas untuk `DB_USER`, #23). Tidak menahan apa pun. [Database Q31](#database-q31--login-worker-dengan-hak-terbatas) · [Bukti](../activities/2026-12-25-maintenance-least-privilege.md)
+- **Dijawab 2026-12-25, paket backend.** Packaging Q1, Q2 dan Q4 untuk pilot, dan Q3 untuk sekarang: paket uji lokal di PC ini, tanpa sertifikat dan tanpa dibagikan. Q5 ditunda dan rancangannya ada di plan (DEC-110). Yang masih terbuka: batas ukuran (Q2), dan jalur serta sertifikat untuk rilis (Q1, Q3). [Pertanyaan](#packaged-backend-plan-questions) · [Pilot](../activities/2026-12-25-packaged-backend-pilot.md)
 
 ### Confirmations
 
@@ -862,31 +863,32 @@ From the [packaged backend plan](2026-12-05-plan-packaged-backend.md#owner-decis
 
 **Q:** How should the backend be installed without a checkout? Options: (1) a signed installer with a private CPython and a pinned Firefox, (2) PyInstaller one-dir, (3) Nuitka standalone, or (4) stay on the checkout launcher for now. [Options compared](2026-12-05-plan-packaged-backend.md#options-compared)\
 **S:** Option 1, as Agent D recommends. Evaluate PyInstaller one-dir only if a frozen executable is required. Start with phase P1, an offline boot on a clean Windows VM.\
-**A:**
+**A:** For a pilot, answered on 2026-12-25 (DEC-110, reported by the coordinator): "Ya, lanjutkan paket uji lokal tanpa membeli sertifikat atau membagikan installer." So: a private CPython and a pinned Firefox, unsigned and only on this PC. [The pilot is built](../activities/2026-12-25-packaged-backend-pilot.md). Whether it becomes a release is open.
 
 #### Packaging Q2 · Target architecture and size budget
 
 **Q:** Which Windows architecture should the package support, and how large may the offline download be? Firefox alone measured 298.1 MiB of files. [Backend contents](2026-12-05-plan-packaged-backend.md#what-the-backend-contains)\
 **S:** The owner's PC architecture only. Set the budget after P1 measures the real download and installed size.\
-**A:**
+**A:** Architecture answered on 2026-12-25 (DEC-110): this PC's, 64-bit Windows. The size is measured before a limit is set.\
+**S (updated 2026-12-25):** Measured: the ZIP is 241 MiB, and each installed version takes 643 MiB, of which Firefox is 302. I suggest limits of 300 MiB for the download and 750 MiB for each installed version. **The limit is still open.** Nothing waits for it.
 
 #### Packaging Q3 · Code-signing certificate
 
 **Q:** A signed, timestamped installer needs a code-signing certificate, which is an external cost. GUI Q4 left this open for the GUI. Buy one for the packaged backend? [GUI Q4](#gui-q4--signed-distribution)\
 **S:** Decide together with GUI Q4. One certificate signs both the GUI and the backend package.\
-**A:**
+**A:** Not now (2026-12-25, DEC-110): no certificate is bought for the pilot. For a release the question stays open, together with GUI Q4.
 
 #### Packaging Q4 · Update policy
 
 **Q:** How should updates be installed? Options: (1) manual, owner-run updates that wait while any run is active, keeping the previous package for rollback, or (2) an automatic update channel later. [Safety](2026-12-05-plan-packaged-backend.md#safety)\
 **S:** Option 1. Approve any automatic channel separately after rollback has been rehearsed.\
-**A:**
+**A:** Option 1 (2026-12-25, DEC-110): updates by hand, with a way back. [Rehearsed](../activities/2026-12-25-packaged-backend-pilot.md#the-rehearsal). An automatic channel is not approved.
 
 #### Packaging Q5 · Show the backend revision in health and the GUI
 
 **Q:** `/v1/health` returns only the status and a database probe. May it also return the version and full commit, with the GUI showing them and turning off live controls when the package identity does not match? This is an API change. [Safety](2026-12-05-plan-packaged-backend.md#safety)\
 **S:** Yes. It is useful even before packaging, because today a merge into the project folder silently changes what the next start runs.\
-**A:**
+**A:** Postponed (2026-12-25, DEC-110, reported by the coordinator): "tunda perubahan api dan gui ini, masukan ke dalam plans dulu untuk penerapannya nanti". Nothing in the API or the GUI changed. [The design for later](2026-12-05-plan-packaged-backend.md#later-show-the-revision-packaging-q5)
 
 ### Test migration plan questions
 

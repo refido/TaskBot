@@ -1,5 +1,19 @@
 # TaskBot packaged backend plan
 
+**Status 2026-12-25.** An offline pilot is built and passes its rehearsal on this PC, with
+synthetic data only (DEC-110). It is not signed, not shared and not a release.
+[How it works, its evidence and its gaps](../activities/2026-12-25-packaged-backend-pilot.md)
+
+| Phase | State |
+| --- | --- |
+| P0 · Owner decisions | Decided for the pilot. The size budget, a certificate, distribution and P4 are open |
+| P1 · Offline boot | Done on this PC, isolated from its Python, uv, checkout and browser cache. **Open:** a clean Windows VM, and SmartScreen on a signed candidate |
+| P2 · Artifact parity | Partly: a run without a sale works, and native libraries and puzzle answers equal the checkout's. **Open:** a confirmed sale, the GUI starting a package, crash recovery and the golden master cases on a package |
+| P3 · Upgrade and rollback | Done with unsigned packages: refused during a run, damaged packages refused, back in one command. **Open:** signatures, and going back over a database migration |
+| P4 · Live cutover | Not started. It needs its own approval |
+
+Packaging Q5 is postponed by the owner. [Its design for later](#later-show-the-revision-packaging-q5)
+
 **Status 2026-12-22.** Nothing is built and Packaging Q1–Q5 are open. The
 [cross-plan audit](../activities/2026-12-22-plan-audit.md#butir-gui-lain) recommends
 building Packaging Q5 (revision in `/v1/health` and the GUI) first and on its own: today
@@ -64,7 +78,52 @@ Agent D recommends a **signed installer with a private CPython and a pinned Fire
 | **P3 · Upgrade and rollback rehearsal** | Rehearse duplicate launches on different ports, update deferral while a run is active and rollback to the previous package. Record signature, hashes, provenance and measurements. | Reinstall the previous signed package. |
 | **P4 · Live cutover** | Separate owner acceptance after P1–P3. Retire the checkout's live launch path at the same time. | Reinstall the previous package. Journals and transaction data stay as they are. |
 
+## Later: show the revision (Packaging Q5)
+
+**Postponed by the owner on 2026-12-25, and not built:** "tunda perubahan api dan gui ini, masukan ke dalam plans dulu
+untuk penerapannya nanti" (reported by the coordinator). Build it when the owner asks. Each step is a package of its own.
+
+| Step | Change | Done when |
+| --- | --- | --- |
+| **1 · API** | `/v1/health` also returns `version`, `commit` and `source` | The API of a package and of a checkout each name their own commit, also after a merge into the folder while they run |
+| **2 · Worker** | The worker reports the commit it runs beside its existing lock reading | A worker of another commit is visible on the Dashboard |
+| **3 · GUI shows it** | One line under **Service health**: version, short commit, source | An older API without the fields shows "Revision unknown" and works as before |
+| **4 · GUI refuses a mismatch** | Only in a packaged GUI: no change can be sent to another backend | Every changing control is off and says why. Reading and **Stop** still work |
+
+Details of step 1:
+
+- Read the identity **once, when the process starts**. A merge changes the folder of a running checkout, so a later look
+  would name code that does not run.
+- In a package, read `id` and `commit` from `package.json`, one folder above `app`. In a checkout, ask Git for `HEAD` and
+  whether tracked files are changed. Otherwise, or without Git, answer null. Never guess.
+- `source` is `package`, `checkout` or `changed checkout`. All three fields are optional, so an old GUI and a new API work
+  together, and the other way round.
+- `/v1/health` needs no token. So any program on this PC could then read the version. That reveals no data, and the API
+  listens on this PC only.
+- Regenerate both OpenAPI files, and extend `Health` in `gui/src/wire.rs` and the drift test in the same package.
+- The package's own tool accepts only `{"status": "ok"}` today. Extend `is_healthy` in
+  `scripts/backend_package/taskbot_package.py` in the same change, and let it compare the commit with its manifest.
+  Then a start can no longer be satisfied by another TaskBot on that port.
+
+Details of step 2: the API and the worker are separate processes, so the API cannot vouch for the worker. The least
+change is the name of the worker's database connection, which another login can probably read without extra rights. Check
+that first. A column in the database would need a migration. This step touches `api_worker.py`, so the external golden master must
+pass.
+
+Details of step 4:
+
+- The GUI package already has a manifest with its commit. Add the commit of the backend that it was tested with. A GUI built
+  by hand has none, so it only shows the revision and disables nothing.
+- Put the check into `Model::write_block` in `gui/src/controller/write.rs`. It already stops every change with a reason beside
+  the button. Prove with one test per changing page that none goes around it.
+- This prevents a mix-up. It is no security limit, because the API still accepts every client that has the token.
+
+**Going back:** no step needs a migration, and each can be undone alone.
+
 ## Owner decisions needed
+
+**2026-12-25:** Q1, Q2 and Q4 are answered for the pilot, Q3 for now and Q5 is postponed (DEC-110). Open: the size budget
+(Q2), and Q1 and Q3 for a release.
 
 Each item is registered in the [owner questions file](2026-11-26-plan-owner-questions-and-answers.md#packaged-backend-plan-questions).
 
