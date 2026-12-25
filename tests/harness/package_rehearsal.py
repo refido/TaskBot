@@ -52,6 +52,7 @@ OPERATOR = "operator_01"
 # Two customers that the dummy shop turns away before a sale, each for another reason.
 NEEDS_DATA, OUT_OF_STOCK = "3573050101000112", "3573050101000005"
 STARTS = 5  # Runs for a median.
+SLOW_PAGE = 0.2  # Seconds.
 REFUSED, FAILED = 2, 1
 
 
@@ -364,7 +365,7 @@ def check_what_ran(
         for connection in watch.connections
         if connection[1] not in {HOST, "0.0.0.0", "::1", "::"}
     )
-    # The control: this watch does see the short connections to the database and the shop.
+    # The control: this watch does see the database, and a page that takes a moment.
     expected = {("python.exe", HOST, PORT)}
     if firefox:
         expected.add(("firefox.exe", HOST, pilot.shop.server_port))
@@ -391,6 +392,7 @@ def check_what_ran(
         f"{version} connected to this PC only",
         not outside and expected <= watch.connections,
         outside=outside,
+        not_seen=sorted(expected - watch.connections),
         programs=sorted({name for name, _, _ in watch.connections}),
         different_remote_ends=len(watch.connections),
         looks=watch.looks,
@@ -500,7 +502,10 @@ def first_version(pilot: Pilot) -> dict[str, Any]:
         again = pilot.type("start")
         pilot.expect("a second start is refused", again, REFUSED, "is running")
         set_up_shop(pilot)
+        # The shop answers in a millisecond or two, too fast for the watch to be sure.
+        pilot.shop.on_lookup = lambda _: time.sleep(SLOW_PAGE)
         run = finished(pilot, queue(pilot, NEEDS_DATA))
+        pilot.shop.on_lookup = None
         pilot.seen.check(
             "the packaged worker and Firefox finish a run at the dummy shop",
             reported(pilot, run) == ["skipped_need updated customer data"]
