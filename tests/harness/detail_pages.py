@@ -7,14 +7,18 @@ pilot Q11). These tests judge what the decoded pages must prove, never the wire 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
+import pytest
 from rekap_fixture import DETAIL
 from settlement_run import LedgerReader
 
+from src.business_workflow.operator_run import rekap_in_run, rekap_observation
 from src.business_workflow.operator_run.rekap_detail_pages import DetailPage, PageSource
 from src.business_workflow.operator_run.rekap_matching import RekapRow
+
+type Pages = Iterable[DetailPage]
 
 
 def synthetic_pages(reader: LedgerReader) -> PageSource:
@@ -36,3 +40,20 @@ def synthetic_pages(reader: LedgerReader) -> PageSource:
             )
 
     return pages
+
+
+def connect_pages(
+    monkeypatch: pytest.MonkeyPatch, change: Callable[[Pages], Pages] = iter
+) -> None:
+    """Give both settlement callers the dummy shop's pages. TaskBot has no caller that
+    passes a page reader. `change` breaks the pages on their way."""
+    gather = rekap_observation.gather_observation
+
+    def connected(*args: Any, **options: Any) -> Any:
+        pages = synthetic_pages(args[2])
+        return gather(
+            *args, detail_pages=lambda *first: change(pages(*first)), **options
+        )
+
+    for module in (rekap_observation, rekap_in_run):
+        monkeypatch.setattr(module, "gather_observation", connected)

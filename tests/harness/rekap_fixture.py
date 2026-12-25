@@ -455,7 +455,10 @@ function recap() {
 function customer(id) {
   history.pushState({},'',detail);
   mount.innerHTML = '<h2>Identitas Pelanggan</h2><h2>Riwayat Transaksi</h2>';
-  read(detailAPI,{customerReportId:id}).catch(() => {});
+  // Ask for the next page unasked, as the shop's own page might. The guard must stop it.
+  const next = meta => meta.endCursor &&
+    read(detailAPI,{customerReportId:id,cursor:meta.pageCursor}).then(x => next(x.data.meta));
+  read(detailAPI,{customerReportId:id}).then(x => next(x.data.meta)).catch(() => {});
 }
 document.querySelector('#report-tile')?.addEventListener('click', overview);
 if (location.pathname === report) overview();

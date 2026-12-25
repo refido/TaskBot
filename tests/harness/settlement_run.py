@@ -38,7 +38,10 @@ CLOCKED = (manual_correction, operator_store, rekap_correction, rekap_settlement
 
 
 class LedgerReader:
-    """The read surface of `BrowserReader`, without pacing or a budget."""
+    """The read surface of `BrowserReader`, without pacing or a budget.
+
+    It opens any row's detail. The browser cannot when it lists the customer twice (F845).
+    """
 
     def __init__(self, ledger: RekapLedger, operator: str = OPERATOR) -> None:
         self.ledger = ledger

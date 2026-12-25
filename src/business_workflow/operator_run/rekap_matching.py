@@ -31,6 +31,13 @@ class RekapError(ValueError):
     """A fixed diagnostic code with no wire data."""
 
 
+class SaleNotSelectable(RekapError):
+    """The page lists the customer more than once, so this sale's detail was not opened.
+
+    It concerns one sale only: the reader can go on with the next one (F845).
+    """
+
+
 def normal_name(value: str) -> str:
     return unicodedata.normalize("NFC", " ".join(value.split()).casefold())
 

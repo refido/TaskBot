@@ -1,8 +1,8 @@
 """A held sale whose detail goes on after its first page, through both settlement callers.
 
 TaskBot has no reader for the later pages, because nobody has seen them (Rekap pilot Q11),
-so such a sale stays held. `connect` gives both callers the reader of the dummy shop. That
-shows what the proof does with real journal, store, report and history files, and that a
+so such a sale stays held. `connect_pages` gives both callers the reader of the dummy shop.
+That shows what the proof does with real journal, store, report and history files, and that a
 detail which does not add up still leaves the sale held.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import islice
@@ -21,40 +21,19 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
-from detail_pages import synthetic_pages
+from detail_pages import Pages, connect_pages
 from settlement_run import NOW, OPERATOR, LedgerReader, Run, Sale
 from test_rekap_settlement_run import FIRST, SETTINGS, World, _in_run, _record
 from test_rekap_settlement_run import world as world  # noqa: PLC0414 - a fixture
 
 from scripts import rekap_reconcile as command
-from src.business_workflow.operator_run import rekap_in_run, rekap_observation
 from src.business_workflow.operator_run.rekap_detail_pages import DetailPage
 from src.business_workflow.operator_run.rekap_in_run import SettlementResult
 from src.business_workflow.operator_run.rekap_matching import RekapError
 from src.shared.rekap_settlement_projection import read_effects
 
-type Pages = Iterable[DetailPage]
-
 CALLERS = pytest.mark.parametrize("caller", ["command", "run"])
 HELD = "detail_pagination_unverified"
-
-
-def unchanged(pages: Pages) -> Pages:
-    return pages
-
-
-def connect(world: World, change: Callable[[Pages], Pages] = unchanged) -> None:
-    """Give both callers the dummy shop's page reader. No caller has one in TaskBot."""
-    gather = rekap_observation.gather_observation
-
-    def connected(*args: Any, **options: Any) -> Any:
-        pages = synthetic_pages(args[2])
-        return gather(
-            *args, detail_pages=lambda *first: change(pages(*first)), **options
-        )
-
-    for module in (rekap_observation, rekap_in_run):
-        world.monkeypatch.setattr(module, "gather_observation", connected)
 
 
 def busy_day(world: World, page_size: int = 1) -> str:
@@ -110,7 +89,7 @@ def test_a_sale_on_a_later_page_is_settled_once(
     world: World, caller: str, page_size: int
 ) -> None:
     event = busy_day(world, page_size)
-    connect(world)
+    connect_pages(world.monkeypatch)
     assert settle(world, caller) == "sold"
     sale = world.run.sales[0]
     assert finished(world) == [(FIRST, sale.sold_at)]
@@ -136,7 +115,7 @@ def test_a_sale_that_taskbot_confirmed_is_not_taken_again(
     world.run.sales.append(confirmed)
     world.ledger.add(OPERATOR, FIRST, when=confirmed.sold_at)
     (event,) = world.stopped((FIRST, True))
-    connect(world)
+    connect_pages(world.monkeypatch)
     assert settle(world, caller) == "sold"
     assert world.acknowledged == [event]
     assert finished(world) == [(FIRST, world.run.sales[1].sold_at)]
@@ -214,7 +193,7 @@ def test_pages_that_do_not_add_up_keep_the_sale_held(
     world: World, caller: str, change: Callable[[Pages], Pages]
 ) -> None:
     event = busy_day(world)
-    connect(world, change)
+    connect_pages(world.monkeypatch, change)
     assert settle(world, caller) == "held"
     assert world.quota == [] and world.acknowledged == []
     assert world.batch == [(event, "unverified_hold")]
@@ -239,7 +218,7 @@ def test_a_failed_page_decides_nothing_and_a_later_session_starts_over(
     world: World, caller: str, code: str
 ) -> None:
     event = busy_day(world)
-    connect(world, failing(RekapError(code)))
+    connect_pages(world.monkeypatch, failing(RekapError(code)))
     assert settle(world, caller) == "held"
     # Not even a hold is stored: what was read before the error proves nothing.
     assert world.batch == [] and world.quota == [] and reasons(world) == {}
@@ -265,7 +244,9 @@ def test_the_one_retry_of_a_run_reads_every_page_again(
             return True
 
     busy_day(world)
-    connect(world, failing(RekapError("expected_read_missing"), failures))
+    connect_pages(
+        world.monkeypatch, failing(RekapError("expected_read_missing"), failures)
+    )
     reader = Restarting(world.ledger)
     assert settle(world, "run", reader) == outcome
     assert reader.restarts == 1
@@ -280,7 +261,7 @@ def test_a_sale_that_appears_while_reading_keeps_the_sale_held(
 ) -> None:
     """The search and the pages agree, but the day that was checked is older."""
     event = busy_day(world)
-    connect(world)
+    connect_pages(world.monkeypatch)
     read_day = LedgerReader.day_payloads
 
     def then_sold(reader: LedgerReader, day: Any) -> Any:

@@ -21,6 +21,7 @@ from src.business_workflow.operator_run.rekap_matching import (
     Attempt,
     RekapError,
     RekapRow,
+    SaleNotSelectable,
     detail_matches,
     items,
     obj,
@@ -63,6 +64,35 @@ def _on_later_pages(
         return sale_on_pages(source(first, row), row, found)
     except PagesUnproven:
         return None
+
+
+def _read_detail(
+    p1: Any,
+    reader: Any,
+    row: RekapRow,
+    matches: Callable[[object, RekapRow], bool],
+    later_pages: Callable[[object], str | None],
+) -> tuple[Any, str | None, str | None]:
+    """What the detail says, the ID of a matching sale, and the reason of a hold.
+
+    A sale that the page cannot select concerns only this sale. Any other error of the
+    reader propagates.
+    """
+    try:
+        payload = reader.detail(row.day, row)
+    except SaleNotSelectable:
+        return p1.Detail.UNAVAILABLE, None, None
+    try:
+        matched = matches(payload, row)
+    except RekapError as exc:
+        if str(exc) != "detail_pagination_unverified":
+            return p1.Detail.UNAVAILABLE, None, None
+        canonical = later_pages(payload)
+        if canonical is None:
+            return p1.Detail.UNAVAILABLE, None, str(exc)
+        return p1.Detail.MATCH, canonical, None
+    canonical = canonical_id(payload) if matched else None
+    return p1.Detail.MATCH if canonical else p1.Detail.CONFLICT, canonical, None
 
 
 def unavailable_observation(p1: Any) -> Any:
@@ -133,27 +163,16 @@ def gather_observation(
     elif owned:
         search = p1.Search.UNIQUE
         (row,) = owned
-        payload = reader.detail(row.day, row)
-        try:
-            matched = matches(payload, row)
-        except RekapError as exc:
-            detail = p1.Detail.UNAVAILABLE
-            if str(exc) == "detail_pagination_unverified":
-                canonical = _on_later_pages(
-                    detail_pages,
-                    payload,
-                    row,
-                    found[row.day],
-                    gate.results[row.day].rows,
-                )
-                if canonical is None:
-                    detail_reason = str(exc)
-                else:
-                    detail, shop_row = p1.Detail.MATCH, row
-        else:
-            canonical = canonical_id(payload) if matched else None
-            detail = p1.Detail.MATCH if canonical else p1.Detail.CONFLICT
-            shop_row = row if canonical else None
+        detail, canonical, detail_reason = _read_detail(
+            p1,
+            reader,
+            row,
+            matches,
+            lambda first: _on_later_pages(
+                detail_pages, first, row, found[row.day], gate.results[row.day].rows
+            ),
+        )
+        shop_row = row if canonical else None
     negative = None
     if search is p1.Search.EMPTY:
         rule = getattr(policy, "no_sale_rule", None)

@@ -24,6 +24,7 @@ from test_rekap_batch_fence_postgres import context  # noqa: F401 - fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
+from detail_pages import connect_pages
 from rekap_fixture import RekapLedger
 from settlement_run import (
     OPERATOR,
@@ -255,6 +256,44 @@ def test_the_command_settles_a_stopped_run_once(
             number(2): ("sold", True),
         }
     assert number(2) not in capsys.readouterr().out
+
+
+def test_a_sale_on_a_later_detail_page_needs_every_page(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """TaskBot cannot read a later page, so the sale stays held (Rekap pilot Q11). With
+    the dummy shop's pages, a gap still holds it, and the whole list settles it once."""
+    world.start(1)
+    with closing(world.open()) as syncer:
+        event = world.attempt(syncer, 1, sold=True)
+    write_run(world.report)
+    world.finish({number(1): "unverified"}, {number(1): "unverified_hold"})
+    world.ledger.detail_page_size = 1
+    for minutes in (-20, 2):  # Counter sales, so the held sale is the second of three.
+        counter = world.report.started + timedelta(minutes=minutes)
+        world.ledger.add(OPERATOR, number(1), when=counter)
+
+    def held() -> None:
+        assert world.reconcile() == command.EXIT_HELD
+        held_line = f"{event} unverified_hold detail_pagination_unverified"
+        assert held_line in capsys.readouterr().out
+        assert world.quota() == []
+        assert world.items() == {number(1): ("held", "unverified", 1)}
+        assert world.holds() == {number(1): ("unverified_hold", False)}
+
+    held()
+    assert world.ledger.later_pages == []
+    with pytest.MonkeyPatch.context() as patch:
+        connect_pages(patch, lambda pages: list(pages)[::2])
+        held()
+    assert len(world.ledger.later_pages) == 2
+    with pytest.MonkeyPatch.context() as patch:
+        connect_pages(patch)
+        for _ in range(2):
+            assert world.reconcile() == command.EXIT_OK, capsys.readouterr()
+            assert world.quota() == [(int(number(1)), 1)]
+            assert world.items() == {}  # The batch is finished.
+            assert world.holds() == {number(1): ("sold", True)}
 
 
 def test_a_run_that_settles_its_last_customer_keeps_the_batch_counts(

@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -45,7 +45,11 @@ from src.business_workflow.operator_run.rekap_in_run import (
     SettlementResult,
     receipt_evidence,
 )
-from src.business_workflow.operator_run.rekap_matching import RekapError
+from src.business_workflow.operator_run.rekap_matching import (
+    RekapError,
+    RekapRow,
+    SaleNotSelectable,
+)
 from src.business_workflow.operator_run.rekap_receipt import (
     ReceiptCapture,
     ReceiptRecorder,
@@ -533,6 +537,26 @@ def test_a_sale_from_before_the_click_is_not_this_attempt(
     _settle(world, caller)
     assert world.quota == [] and world.acknowledged == []
     assert world.batch == [(held, "unverified_hold")]
+
+
+@pytest.mark.parametrize("caller", ["command", "run"])
+def test_a_sale_that_the_page_cannot_select_leaves_the_others_to_settle(
+    world: World, caller: str
+) -> None:
+    """F845: before, the browser's own error ended the session and held every sale."""
+    listed_twice, sold = world.stopped((FIRST, True), (SECOND, True))
+    detail = LedgerReader.detail
+
+    def select(reader: LedgerReader, day: date, row: RekapRow) -> object:
+        if row.mask.endswith(FIRST[-3:]):
+            raise SaleNotSelectable("search_attribution_ambiguous")
+        return detail(reader, day, row)
+
+    world.monkeypatch.setattr(LedgerReader, "detail", select)
+    _settle(world, caller)
+    assert world.batch == [(listed_twice, "unverified_hold"), (sold, "sold")]
+    assert [row["nik"] for row in world.quota] == [SECOND]
+    assert world.acknowledged == [sold]
 
 
 def _late_puzzle_result(world: World, number: str, *, second: int) -> datetime:

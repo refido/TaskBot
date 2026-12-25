@@ -25,6 +25,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from src.business_workflow.operator_run.rekap_matching import (
     RekapError,
     RekapRow,
+    SaleNotSelectable,
     complete,
     report,
 )
@@ -1069,12 +1070,15 @@ class BrowserReader:
             while monotonic() < until:
                 self._pump()
 
-    def _click(self, locator: Locator) -> None:
+    def _wait_visible(self, locator: Locator) -> None:
         deadline = monotonic() + self.budget.milliseconds() / 1000
         while not locator.is_visible():
             if monotonic() >= deadline:
                 raise RekapError("navigation_control_missing")
             self._pump()
+
+    def _click(self, locator: Locator) -> None:
+        self._wait_visible(locator)
         locator.click(timeout=self.budget.milliseconds())
         self._pump()
 
@@ -1268,18 +1272,22 @@ class BrowserReader:
         prefix, suffix = row.mask[:3], row.mask[-3:]
         mask = re.compile(rf"(?<![0-9]){prefix}[^0-9\s]{{10}}{suffix}(?![0-9])")
         name = re.compile(r"\s+".join(map(re.escape, row.name.split())), re.IGNORECASE)
-        control = (
+        listed = (
             self.page.locator('[data-testid^="btnDetail"]')
             .filter(has_text=mask, visible=True)
             .filter(has_text=name)
-            .locator("button")
         )
         self.expecting = ReadKey(DETAIL_API, day, day, row.report_id)
         self.seen.clear()
         self.on_recap = False
         try:
             with self._step("detail_row"):
-                self._click(control)
+                self._wait_visible(listed.first)
+            if listed.count() > 1:
+                # No known part of a listed row says which sale it is.
+                raise SaleNotSelectable("search_attribution_ambiguous")
+            with self._step("detail_row"):
+                self._click(listed.locator("button"))
             with self._step("detail_read"):
                 return self._response(DETAIL_API, day, row.report_id)
         finally:

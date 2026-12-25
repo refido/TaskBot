@@ -187,6 +187,52 @@ def test_a_shop_that_renames_its_report_rows_keeps_the_sale_held(
     assert run.outcome["status"] == "needs_review"
 
 
+def test_a_detail_with_a_second_page_keeps_the_sale_held(
+    run_pilot,  # noqa: F811
+    settled: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dummy page asks for the second page by itself, and the guard lets no such
+    request through (Rekap pilot Q11)."""
+    monkeypatch.setenv("TASKBOT_REKAP_SECONDS", "60")
+    monkeypatch.setenv("TASKBOT_REKAP_REQUESTS", "60")
+    run = run_pilot("unconfirmed_present", quota_syncer=settled.syncer, paginated=True)
+    assert (run.submit_count, run.login_count, run.ledger.forbidden) == (1, 1, 0)
+    assert run.ledger.later_pages == []
+    assert run.payload["guard_aborts"]["not_allowed"]["other"] >= 1
+    (attempt,) = run.payload["attempts"]
+    assert (attempt["verdict"], attempt["reason"]) == (
+        "ambiguous",
+        "detail_pagination_unverified",
+    )
+    assert settled.batch == ["unverified_hold"] and settled.quota == []
+    assert run.outcome["status"] == "needs_review"
+
+
+def test_a_customer_with_two_rows_on_the_day_keeps_only_that_sale_held(
+    run_pilot,  # noqa: F811
+    settled: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F845: the page lists the customer twice and nothing tells the rows apart, so no
+    detail is opened. The check goes on, and so does the settlement of other sales."""
+    monkeypatch.setenv("TASKBOT_REKAP_SECONDS", "60")
+    monkeypatch.setenv("TASKBOT_REKAP_REQUESTS", "60")
+    run = run_pilot(
+        "unconfirmed_present", quota_syncer=settled.syncer, counter_sale=True
+    )
+    assert (run.submit_count, run.login_count, run.ledger.forbidden) == (1, 1, 0)
+    assert "shadow_failed" not in run.payload["reasons"], run.payload
+    (attempt,) = run.payload["attempts"]
+    assert (attempt["verdict"], attempt["reason"]) == (
+        "ambiguous",
+        "search_attribution_ambiguous",
+    )
+    assert run.payload["failed_step"] is None
+    assert settled.batch == ["unverified_hold"] and settled.quota == []
+    assert run.outcome["status"] == "needs_review"
+
+
 @pytest.mark.parametrize("failures", [1, 2])
 def test_one_failed_read_is_repeated_once_in_the_same_session(
     run_pilot,  # noqa: F811
