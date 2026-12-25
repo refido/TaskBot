@@ -1,4 +1,4 @@
-# 06 · A run needs about 5 MiB more memory for each customer
+# 06 · The backend's memory grows during a run, an estimated 5 MiB for each customer
 
 Status: needs-info
 
@@ -7,9 +7,13 @@ Follow-up of [GitHub #22](https://github.com/refido/TaskBot/issues/22).
 
 ## What happens
 
-Two operators with 100 customers each, median of five runs: the private memory of the backend grows from 1,065 MiB in the second
-minute to 1,896 in the twelfth, 5.3 MiB (5.2 to 5.4) for each customer. The highest value is 1,976 MiB. It is given back when the
-run ends.
+Two operators with 100 customers each, median of five runs: the private memory of the backend grows by 831 MiB (817 to 859) in
+ten minutes, from 1,065 MiB in the second minute to 1,896 in the twelfth. The highest value is 1,976 MiB. It is given back when
+the run ends.
+
+**Estimate:** 5.3 MiB (5.2 to 5.4) for each customer. It assumes that the work goes on at the same speed during the whole run, and
+does not count the customers of those ten minutes.
+[Formula and check](../../../docs/activities/2026-12-25-deployment-measurements.md#f852--verified--memory-grows-with-every-customer-of-a-run)
 
 No budget exists for the backend, so this is no missed limit. Runs of more than 200 customers were not measured.
 
@@ -21,8 +25,9 @@ everything that ever waited for a signal that never comes. Every Playwright call
 ([report](https://github.com/python/cpython/issues/152569)), and Playwright leaves it to Python
 ([report](https://github.com/microsoft/playwright-python/issues/3148)).
 
-In five pairs of runs with 16 customers each, that process grows by 4.8 MiB (4.3 to 4.9) for each customer as it is, and by
-0.5 MiB (0.4 to 0.7) with that step switched off in a throwaway copy. The pairs do not split the long run's growth between
+In five pairs of runs with 16 customers each, that process grows by 43.3 MiB (39.1 to 46.4) in 75 to 80 s as it
+is, and by 5.6 MiB (4.3 to 10.7) with that step switched off in a throwaway copy. The estimates for each customer are 4.8 and
+0.5 MiB, from the time of the whole run divided by 16 and not from a count. The pairs do not split the long run's growth between
 Python, Firefox and Node.
 
 ## What to build
@@ -44,8 +49,8 @@ For a very long list, several runs of about 200 customers instead of one long ru
 
 ## Done when
 
-- `tests/harness/deployment_measurements.py <new folder> <package ZIP> --parts day`, five times, has a median `growth` clearly below
-  the 5.3 MiB for each customer of today. The owner decides then whether the rest needs work.
+- `tests/harness/deployment_measurements.py <new folder> <package ZIP> --parts day`, five times, adds clearly less than the 831 MiB of
+  today between the second and the twelfth minute. The owner decides then whether the rest needs work.
 - The golden master and the full suite pass on the new Python, because it also runs the sales.
 
 ## Comments

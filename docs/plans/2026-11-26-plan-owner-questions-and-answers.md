@@ -789,7 +789,7 @@ The owner also decided how run-all works in input mode (2026-11-30, D3). An opti
 
 #### Operator API Q30 · Python diperbarui ke 3.14.9
 
-**Q:** Memori sebuah run bertambah sekitar 5 MiB per kustomer (median lima run berisi 200 kustomer). Di proses Python yang berjualan, sebagian besar pertambahan itu berasal dari cacat di Python 3.14.0 sampai 3.14.6: 4,8 MiB per kustomer dengan cacat itu, 0,5 MiB tanpa cacat itu. TaskBot memakai 3.14.2. Python 3.14.7 dan sesudahnya sudah memperbaikinya. Bolehkah TaskBot pindah ke Python 3.14.9? Ditambahkan 2026-12-25. [F852](../activities/2026-12-25-deployment-measurements.md#f852--verified--memory-grows-with-every-customer-of-a-run)\
+**Q:** Memori backend terus bertambah selama run: 831 MiB dalam sepuluh menit (median lima run berisi 200 kustomer), perkiraannya 5 MiB per kustomer. Di proses Python yang berjualan, sebagian besar pertambahannya berasal dari cacat di Python 3.14.0 sampai 3.14.6: dalam sekitar 75 detik 43 MiB dengan cacat itu, 6 MiB tanpa cacat itu (median lima pasang run berisi 16 kustomer). TaskBot memakai 3.14.2. Python 3.14.7 dan sesudahnya sudah memperbaikinya. Bolehkah TaskBot pindah ke Python 3.14.9? Ditambahkan 2026-12-25. [F852](../activities/2026-12-25-deployment-measurements.md#f852--verified--memory-grows-with-every-customer-of-a-run)\
 **S:** Ya. Kode TaskBot tidak berubah. Agen menguji dulu semuanya dengan Python baru: suite penuh, golden master dan run panjang. Setelah itu Anda memasangnya saat tidak ada run aktif. Tidak mendesak selama satu run berisi sekitar 200 kustomer. Run yang jauh lebih panjang belum diukur.\
 **A:**
 
