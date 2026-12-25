@@ -1,8 +1,11 @@
 # Packaged backend: an offline pilot, 2026-12-25
 
 [Issue #28](https://github.com/refido/TaskBot/issues/28). Branch `feature/packaged-backend-pilot` from `forge` `78b0831`.
-Everything ran on this PC with synthetic rows, a private PostgreSQL 18 server and a dummy shop. Nothing touched the real
-shop, a real database, a real dotenv file, the installed TaskBot or its settings.
+The packages and their tests ran on this PC with synthetic rows, a private PostgreSQL 18 server and a dummy shop. They did
+not touch the real shop, a real database, a real dotenv file, the installed TaskBot or its settings.
+
+**One slip beside them:** while trying out the connection watcher, I opened five empty connections to this PC's own PostgreSQL.
+No login and no data were sent. [What happened, and what prevents it now](#a-slip-five-connections-to-a-port-in-real-use)
 
 **Status:** the backend runs from one folder without a checkout, Python, uv or a browser cache, and one command goes back
 to the version before. **It is a pilot, not a release.** It is unsigned and stays on this PC, and it was not tested on a clean
@@ -24,12 +27,12 @@ Windows. The issue stays open for that.
 | Installed, per version | 643 MiB in 4,136 files: Firefox and its helpers 302, Python packages 314 (OpenCV alone 109), Python 22, TaskBot 6 |
 | From launching the backend to healthy | 5.0 s |
 | The whole `start` command, which also checks every file | 9.9 s |
-| `stop` without a customer in progress | 2.6 s, of which 1 s makes sure that the backend really runs |
-| Playwright's first page in Firefox | 5.3 s, and 5.5 s from the checkout |
+| `stop` without a customer in progress | 2.8 s, of which 1 s makes sure that the backend really runs |
+| Playwright's first page in Firefox | 5.4 s, and the same from the checkout |
 | Extracting one version | 11 s |
 
 The times are medians of five on this PC, after a first use. Extracting is the middle of two. The first start after
-extracting took 5.1 s to healthy, but the first file check took about 11 s instead of 4 s. A start right after switching
+extracting also took 5.0 s to healthy, but the first file check took about 11 s instead of 4 s. A start right after switching
 the PC on was not measured. No limit was set for any of these numbers.
 
 ## What is in the package
@@ -43,7 +46,7 @@ C:\TaskBotPilot
 ├─ config, reports        yours: settings, reports
 ├─ profile, logs          yours: quota journal, logs
 └─ versions
-   └─ 1.0.0-6e06bc4487df  never changes
+   └─ 1.0.0-3f72e604af2c  never changes
       ├─ runtime          Python 3.14.2
       ├─ site-packages    the packages of uv.lock
       ├─ browsers         Firefox 1497 and its two helpers
@@ -55,20 +58,24 @@ C:\TaskBotPilot
 - **TaskBot's code is unchanged.** The package starts the same `taskbot_serve.py` that the GUI starts today.
 - **Nothing of the PC gets in.** Python's `python314._pth` file ignores `PYTHONPATH`, `PYTHONHOME`, the registry and user
   packages. The backend gets a closed environment and a Windows profile folder of its own.
-- **It starts only against a test database.** It refuses another host than 127.0.0.1, port 5432, port 8765, any database
-  not named `taskbot_quota_test_...`, and any setting that is not a database, API or log setting. The shop's address is no
+- **It starts only against a test database.** It refuses another host than 127.0.0.1, any database not named
+  `taskbot_quota_test_...`, and any setting that is not a database, API or log setting. The shop's address is no
   setting: it is stored in that database, so the tool cannot check it.
+- **It never connects to the two ports that this PC really uses:** 5432 (PostgreSQL) and 8765 (the installed TaskBot). Both
+  are refused for the database and for the API, also written as `05432`, and the two settings must differ. The tool checks
+  this before it makes any socket.
 - **One command at a time.** A command reads and changes the folder only while it holds `command.lock`, so what it has read
   is still true when it acts. A second command says so and changes nothing.
 - **One backend at a time.** The running backend holds `run.lock`, and nothing else does. Until everything has ended, also
   while a customer is being finished, no command can switch the version.
-- **`stop` and `status` speak about one recorded run.** `start` writes its record before it launches the backend.
+- **`stop` and `status` speak about one recorded run.** `start` writes its record before it launches the backend. They
+  refuse a record that names a reserved port or a folder outside `logs`.
 - **Left out:** migrations and the owner's commands in `scripts`. The four files that the worker needs for a Rekap capture are
   in.
 
 [Instructions, also inside the package](../../scripts/backend_package/INSTRUCTIONS.md)
 
-## Races found in review
+## Found in review: races
 
 The coordinator's review found that commands typed at the same moment could mix up versions and runs. Each case was first
 reproduced with the old tool, then closed:
@@ -81,6 +88,35 @@ reproduced with the old tool, then closed:
 | `status` said "Running: yes" during an `activate` | It is refused too, and otherwise names the version that runs |
 
 `stop` works from the folder of any version on purpose. So a backend whose own folder is damaged can still be stopped.
+
+## Found in review: ports
+
+| Before | Now |
+| --- | --- |
+| 5432 was refused for the database only, and 8765 for the API only. With 5432 as the API's port, `start` would have asked this PC's PostgreSQL port whether somebody listens there | Both are refused for both settings, before any socket |
+| The database and the API could have the same port | Refused |
+| `stop` wrote into the folder that `last-run.txt` named, and `status` asked its port, whatever they were | The record is checked first. A damaged one is refused, and nothing is written or asked |
+
+Nobody had such settings: the rehearsal used only ports of its own. 66 new tests cover this. In them, any attempt to make a
+socket or to start a program is an error, and every file is compared before and after.
+
+### A slip: five connections to a port in real use
+
+**What happened.** On 2026-12-25 I tried out the connection watcher with a small script, outside the rehearsal. To give it
+something to see, the script opened five TCP connections to 127.0.0.1:5432, 50 ms apart, and closed each at once. This PC's
+own PostgreSQL listens there. The script sent no login and no data, and read nothing. PostgreSQL may have written a line about
+each in its log, which I did not open. The script was never part of the repository.
+
+**What prevents it now:**
+
+- The package tool refuses both ports where it reads them and again where it makes a socket.
+- The rehearsal gives a package such a port only under a guard. The guard ends the command before it could make a socket or
+  start a program, and a control shows that it does.
+- The rehearsal and the unit tests never pick one of the two for themselves. That was possible: on this PC, Windows hands
+  out free ports from 1024 to 15000.
+
+**For the next trial:** connect only to a listener that the trial itself has opened, on a port from `free_port` in
+`tests/harness/package_rehearsal.py`. Never use a port that something else listens on, also not as a control.
 
 ## Build and rehearse it again
 
@@ -102,13 +138,18 @@ something the package lacks.
 
 Every command is typed into `taskbot.cmd` in Command Prompt, on a pretended PC: `PATH` has only Windows, the user's folders
 are empty, and `PYTHONPATH`, `PYTHONHOME`, the browser folder and the database settings all point to traps. The older version
-is TaskBot at `9c02a4b`, the newer one at `6e06bc4`. **All 70 claims hold**, from the clean commit `6e06bc4`.
+is TaskBot at `9c02a4b`, the newer one at `3f72e60`. **All 80 claims hold**, from the clean commit `fb86585`.
+
+Commands that must be refused for their target or their record are the exception. The package's own Python runs the same tool
+file for them, under a guard that ends it before it could make a socket or start a program.
 
 | Part | What was shown |
 | --- | --- |
+| Wrong targets | Another computer, a real database name, 5432 or 8765 for either setting, and one port for both are refused without a socket. With good settings the guard ends the same command, so it does see one |
+| A damaged record | While the backend runs, `status` and `stop` refuse a record with a reserved port or a folder outside, without a socket and without writing there |
 | Boot | Healthy with the private Python. The API asks for its token. Without its database the start fails and leaves no process |
 | A run | The packaged worker and Firefox log in at the dummy shop, look a customer up, record "needs data" and finish. The report lies outside the version |
-| Isolation | A watcher looked at every process of the backend: only programs of that version and of Windows ran, and only their files were loaded. Connections went to 127.0.0.1 only. No trap was touched, and no file of a version changed |
+| Isolation | A watcher looked at every process of the backend: only programs of that version and of Windows ran, and only their files were loaded. Connections went to 127.0.0.1 only, and to neither 5432 nor 8765. No trap was touched, and no file of a version changed |
 | Update | A package with one changed byte, a missing or an added file is refused, and the older version stays active. The newer version shows the older one's run |
 | At the same moment | While the newer version is being activated, `stop`, `status` and `rollback` are refused and leave the record of the earlier run alone. The older version never starts, neither during nor after it. Two rollbacks at once change the version once |
 | During a run | `activate` and `rollback` are refused, also while `stop` waits. `stop` lets the customer finish, and the run needs no review |
@@ -117,7 +158,7 @@ is TaskBot at `9c02a4b`, the newer one at `6e06bc4`. **All 70 claims hold**, fro
 | Removal | Deleting an old version keeps every report |
 | Same results | 20 made-up puzzle pictures give the same answers as in the checkout, with the same library versions |
 
-The version before the review passed its rehearsal twice, with 66 claims. One run between those two stopped at the
+The version before the reviews passed its rehearsal twice, with 66 claims. One run between those two stopped at the
 connection claim. Nothing had left the PC, but the control of the watcher depended on luck: it had to notice a connection of
 one or two milliseconds. The control is now a slower page.
 
@@ -177,19 +218,19 @@ customer. Nothing was changed, because this is code of a sale and needs its own 
 
 ## Checks
 
-The packages come from `6e06bc4` and were checked again after the review. After that commit only one unit test and
-documentation were added. The whole suite and the golden master ran before the review, at `f00cf57`. Since then only the
-package tool, its instructions, its unit tests and the rehearsal changed. TaskBot's own code is the same as in `forge`.
+The packages come from `3f72e60`, the last commit that changes the package. After it only unit tests and documentation
+changed. The whole suite and the golden master ran before the two reviews, at `f00cf57`. Since then only the package tool, its
+instructions, its unit tests and the rehearsal changed. TaskBot's own code is the same as in `forge`.
 
 | Check | At | Result |
 | --- | --- | --- |
-| The rehearsal with both packages | `6e06bc4` | 70 of 70 claims hold |
-| The new unit tests | `598267d` | 90 passed |
+| The rehearsal with both packages | `fb86585` | 80 of 80 claims hold |
+| The new unit tests | `fb86585` | 156 passed |
 | Whole suite (6,236 tests), each file with its own database, six at a time | `f00cf57` | 6,229 passed, 7 skipped: 4 because this PC cannot make a symbolic link, 3 because they need a built GUI program. The GUI is unchanged |
 | External golden master | `f00cf57` | 7 of 7 pairs equal, 56 comparisons of business files |
 | ruff format, ruff check, `mypy .`, markdownlint, links of the changed documents | The last commit | Clean |
 
-**Deliberate errors.** 55 errors were put into private copies of the tool and the builder, one at a time, for example a
-selection that is read before the lock, a port written as `05432`, or a damaged package that is accepted. The unit tests
-catch all 55, one of them by never ending. Five survived at first and got a test. The most serious was a start without the
+**Deliberate errors.** 69 errors were put into private copies of the tool and the builder, one at a time, for example a
+selection that is read before the lock, 5432 accepted as the API's port, or a damaged package that is accepted. The unit tests
+catch all 69, one of them by never ending. Six survived at first and got a test. The most serious was a start without the
 check of its target.
