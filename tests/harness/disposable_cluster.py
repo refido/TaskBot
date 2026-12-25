@@ -11,7 +11,7 @@ import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,12 +129,31 @@ class Cluster:
             )
         return database
 
+    def drop(self, database: str) -> None:
+        self.require_listed(database)
+        with closing(self.admin()) as conn, conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("DROP DATABASE {} WITH (FORCE)").format(  # type: ignore[no-untyped-call]  # psycopg2 lacks annotations
+                    sql.Identifier(database)  # type: ignore[no-untyped-call]  # psycopg2 lacks annotations
+                )
+            )
+
     def run(
-        self, program: str, database: str, *args: str, text: str | None = None
+        self,
+        program: str,
+        database: str,
+        *args: str,
+        text: str | None = None,
+        login: tuple[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        """Run a PostgreSQL client program on a listed database. The caller reads the code."""
+        """Run a PostgreSQL client program on a listed database. The caller reads the code.
+
+        `login` is a role and its password, for a program that must not be a superuser.
+        """
         self.connect(database).close()
-        return self._client(program, "--dbname", database, *args, text=text)
+        return self._client(
+            program, "--dbname", database, *args, text=text, login=login
+        )
 
     def dump_roles(self, target: Path) -> subprocess.CompletedProcess[str]:
         self.admin().close()
@@ -150,19 +169,30 @@ class Cluster:
         return self._start("pg_restore", *args)
 
     def _client(
-        self, program: str, *args: str, text: str | None = None
+        self,
+        program: str,
+        *args: str,
+        text: str | None = None,
+        login: tuple[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        target = ("--host", HOST, "--port", str(self.port), "--username", SUPERUSER)
-        return self._start(program, *target, "--no-password", *args, text=text)
+        user, password = login or (SUPERUSER, self.password)
+        target = ("--host", HOST, "--port", str(self.port), "--username", user)
+        return self._start(
+            program, *target, "--no-password", *args, text=text, password=password
+        )
 
     def _start(
-        self, program: str, *args: str, text: str | None = None
+        self,
+        program: str,
+        *args: str,
+        text: str | None = None,
+        password: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(self.programs / f"{program}.exe"), *args],
             env={
                 **system_environment(),
-                "PGPASSWORD": self.password,
+                "PGPASSWORD": password or self.password,
                 "PGCONNECT_TIMEOUT": "5",
                 "PGCLIENTENCODING": "UTF8",
             },
@@ -257,8 +287,12 @@ def disposable_cluster(
     databases: frozenset[str],
     password: str,
     log: Path,
+    extra: Mapping[str, str] | None = None,
 ) -> Iterator[Cluster]:
-    """Serve a new cluster in the new folder `root`, then stop it and delete the folder."""
+    """Serve a new cluster in the new folder `root`, then stop it and delete the folder.
+
+    `extra` holds more server settings. It cannot replace the ones that identify it.
+    """
     check_dotenv(PROJECT)
     if any(
         key.upper().startswith("PG") and key.upper() != "PGPASSFILE"
@@ -271,6 +305,7 @@ def disposable_cluster(
     try:
         _initialize(cluster)
         settings = {
+            **(extra or {}),
             "port": str(port),
             "listen_addresses": HOST,
             "cluster_name": label,

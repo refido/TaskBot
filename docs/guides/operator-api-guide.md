@@ -22,6 +22,38 @@ If `taskbot_app` already exists from migration 004, back up the database and wai
 
 The migration leaves existing data in place. Existing database runs with a null area select inside Lowokwaru. If reverting, cancel queued outside runs, let running outside jobs finish, and switch back to the preceding application version with [005 undo](../../db_query/migrations/005-run-area.undo.sql) while the services are stopped. The undo aborts if an outside run is still queued or running.
 
+## Rights of a worker login that is no superuser
+
+**Proposal, not an installation step.** The owner has not approved such a login yet
+([Database Q31](../plans/2026-11-26-plan-owner-questions-and-answers.md#database-q31--login-worker-dengan-hak-terbatas)).
+Its rights were tried only on a test server with synthetic rows.
+
+**Is a right missing for one task?** Have the DBA review it, then give only that right. The grants that the guides name
+leave out the worker's rights on the operator tables (F842), so these can still be missing after all those grants:
+
+| For | Besides the guides' grants, the worker needs only |
+| --- | --- |
+| [Deduplication](#install-the-job-tables-and-restore-an-archived-row) | `SELECT` and `DELETE` on `OPERATOR_1` and `OPERATOR_2` |
+| Another worker task | What [its row](../activities/2026-12-25-maintenance-least-privilege.md#the-tasks-and-their-smallest-rights) lists for `OPERATOR_1`, `OPERATOR_2` and `CREATE` on schema `public` |
+| Import of the settings file | The same, and `INSERT` and `UPDATE` on `taskbot_app.operator_credential` during the import (F844) |
+
+**Is the login a superuser?** `SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = '<DB_USER>';` answers `true` or
+`false`. PostgreSQL checks no rights for a superuser, so with `true` the checks in this guide prove nothing about them.
+
+**The full proposal** is wider. It is meant for one login that does every worker task and sells. The tasks passed with it.
+A real sale with it was not tried. Only after the owner approves Database Q31 does the owner of the tables run it:
+
+```sql
+-- PROPOSAL (Database Q31). Do not run it before the owner has approved it.
+GRANT USAGE, CREATE ON SCHEMA public TO "<DB_USER>";
+GRANT SELECT, INSERT, UPDATE, DELETE ON public."OPERATOR_1", public."OPERATOR_2" TO "<DB_USER>";
+```
+
+- **`CREATE`** is in it because TaskBot asks PostgreSQL to create a missing table before it delivers a sale, even when
+  every table exists (F843).
+- **The owner's own login stays** for migrations, their undo, a restore and `restore_dedupe_row`. A new database needs a
+  login with `CREATEDB`.
+
 ## Start
 
 | What | Command | Notes |
@@ -364,7 +396,7 @@ A CLI started under an operator ID that has never had a journal can create a new
 ### Install the job tables and restore an archived row
 
 1. Back up the database. Let API runs finish, settle every recovery event, then stop `taskbot_serve.py`, every CLI run, and external writers.
-2. Run the read-only checks below. Require PostgreSQL 17 or newer and both `can_read` and `can_delete` for the writer on both operator tables. Record the table and schema owners. Have the DBA review any missing privilege before proceeding.
+2. Run the read-only checks below. Require PostgreSQL 17 or newer and both `can_read` and `can_delete` for the writer on both operator tables. Record the table and schema owners. Have the DBA review any missing privilege before proceeding. Deduplication needs only these two rights on the operator tables, not the [full proposal for a worker login](#rights-of-a-worker-login-that-is-no-superuser).
 3. Update the code while the server is stopped. Run [migration 006](../../db_query/migrations/006-deduplication.sql) as the `taskbot_app` schema owner. As the same owner, call `SELECT taskbot_app.grant_deduplication_access('<DB_API_USER>', '<DB_USER>');`. The API role keeps its existing operator-table rights and the preview role stays read-only.
 4. Repeat the read-only checks. Start the server with its separate `DB_PREVIEW_USER` configured, under the Windows identity that owns the quota journals. Keep the CLI and external writers stopped.
 5. Preview, approve **one pair**, and confirm within ten minutes. Check the terminal outcome and re-preview to verify which row remains. Re-plan after a refusal. Cancel a queued job or resolve its reported cause before continuing. Review the one-pair outcome before attempting batches of up to 100.
