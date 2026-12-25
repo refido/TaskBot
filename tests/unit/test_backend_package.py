@@ -573,12 +573,14 @@ def test_a_damaged_record_is_never_followed(
     home: tool.Home,
     held: Callable[[tool.Run], Callable[[], None]],
     untouched: Callable[[], AbstractContextManager[None]],
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     control: str,
     version: str,
     port: str,
 ) -> None:
     """`stop` would write into that folder, and `status` would ask that port."""
+    monkeypatch.setattr(tool, "STOP_SECONDS", 0)  # A `stop` that follows it ends too.
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     (home.logs / "earlier").mkdir()
@@ -596,10 +598,12 @@ def test_a_record_is_not_followed_through_a_link(
     home: tool.Home,
     held: Callable[[tool.Run], Callable[[], None]],
     untouched: Callable[[], AbstractContextManager[None]],
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     import _winapi
 
+    monkeypatch.setattr(tool, "STOP_SECONDS", 0)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     held(tool.Run(NOW, OLDER, 10901))
@@ -640,12 +644,14 @@ def test_a_file_that_somebody_reads_right_now_is_replaced_a_moment_later(
         ("DB_PORT", ""),
         ("DB_PORT", "55432,5432"),
         ("DB_PORT", "80000"),
+        ("DB_PORT", "055432"),
         ("DB_NAME", "taskbot"),
         ("DB_NAME", "taskbot_quota_test_"),
         ("DB_NAME", "taskbot_quota_test_cafe0000 host=192.0.2.1"),
         ("TASKBOT_API_HOST", "0.0.0.0"),
         ("TASKBOT_API_PORT", ""),
         ("TASKBOT_API_PORT", "80"),
+        ("TASKBOT_API_PORT", "010901"),
     ],
 )
 def test_only_a_disposable_target_on_this_pc_is_accepted(name: str, value: str) -> None:
