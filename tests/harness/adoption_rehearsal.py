@@ -1482,7 +1482,7 @@ def rehearse(
             passfile.unlink()
 
 
-def _revision() -> dict[str, object]:
+def revision() -> dict[str, object]:
     def git(*args: str) -> str:
         return subprocess.run(
             ["git", *args], cwd=PROJECT, capture_output=True, text=True, check=True
@@ -1520,7 +1520,7 @@ def main() -> int:
     logger.remove()
     seen = Evidence()
     seen.facts |= {
-        **_revision(),
+        **revision(),
         "python": sys.version.split()[0],
         "psycopg2": re.split(r"\s", psycopg2.__version__)[0],
         "timed_customers_per_operator": args.customers,
