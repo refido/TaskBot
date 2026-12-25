@@ -129,31 +129,29 @@ def batch(pilot: Pilot, operator: str, numbers: list[str]) -> str:
     return str(batch["batch_id"])
 
 
-def queue(pilot: Pilot, operator: str, batch_id: str) -> str:
-    status, run = pilot.ask(
-        "POST",
-        f"/operators/{operator}/runs",
-        {"batch_id": batch_id},
-        Idempotency_Key=str(uuid4()),
+def queue(pilot: Pilot, batches: dict[str, str]) -> list[str]:
+    """In one request, so that the worker takes the runs together.
+
+    With one request for each operator it may look in between. The later run then waits until
+    the earlier one has ended.
+    """
+    status, found = pilot.ask(
+        "POST", "/runs", {"batch_ids": batches}, Idempotency_Key=str(uuid4())
     )
-    if status != 202:
-        raise RehearsalFailed(f"The run was not queued: {status}")
-    return str(run["run_id"])
+    if status != 202 or len(found["runs"]) != len(batches):
+        raise RehearsalFailed(f"The runs were not queued: {status} {found}")
+    return [str(run["run_id"]) for run in found["runs"]]
 
 
 def measured_run(
     pilot: Pilot, shop: PuzzleShop, known: set[int], lists: dict[str, list[str]]
 ) -> tuple[dict[str, Any], list[tuple[float, float]]]:
-    """Queue one run per operator at once. Every sale must be a real one for the shop.
-
-    The batches come first: a run that is queued after another one has started waits for it.
-    """
+    """Queue one run per operator at once. Every sale must be a real one for the shop."""
     shop.forget()
     batches = {name: batch(pilot, name, listed) for name, listed in lists.items()}
     with watching(parts_of(pilot, known)) as watch:
         began = time.perf_counter()
-        ids = [queue(pilot, operator, listed) for operator, listed in batches.items()]
-        runs = [finished_run(pilot, run) for run in ids]
+        runs = [finished_run(pilot, run) for run in queue(pilot, batches)]
         seconds = time.perf_counter() - began
     expected = [
         [operator, number]
