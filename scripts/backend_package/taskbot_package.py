@@ -146,18 +146,18 @@ def files_of(package: Path) -> tuple[dict[str, Path], dict[str, Path]]:
     """Every file, and every link, by its name in the package. No link is followed."""
     files: dict[str, Path] = {}
     links: dict[str, Path] = {}
-    folders = [package]
+    folders = [""]
     while folders:
-        with os.scandir(folders.pop()) as entries:
+        folder = folders.pop()
+        with os.scandir(package / folder) as entries:
             for entry in entries:
-                path = Path(entry.path)
-                name = path.relative_to(package).as_posix()
+                name = folder + entry.name
                 if entry.is_symlink() or entry.is_junction():
-                    links[name] = path
+                    links[name] = Path(entry.path)
                 elif entry.is_dir():
-                    folders.append(path)
+                    folders.append(name + "/")
                 else:
-                    files[name] = path
+                    files[name] = Path(entry.path)
     return files, links
 
 

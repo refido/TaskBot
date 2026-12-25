@@ -1,0 +1,768 @@
+"""Install, start, update and roll back two real backend packages in private (issue #28).
+
+    uv run --locked python tests/harness/package_rehearsal.py <new folder> <older ZIP> <newer ZIP>
+
+Both ZIPs come from `scripts/backend_package/build.py`. Every command runs as the owner
+types it, on a pretended PC without Python, uv, a checkout or a browser cache. The database
+is a private PostgreSQL server that this program makes and deletes, the shop is a dummy on
+this PC, and every row is synthetic. Port 55432 must be free. Nothing in the packages is
+replaced or patched, and the installed TaskBot is not touched.
+
+The folder keeps `summary.json` with every claim, and the backend's logs.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from hashlib import file_digest
+from http.client import HTTPConnection
+from pathlib import Path
+from secrets import token_urlsafe
+from typing import Any
+from uuid import uuid4
+
+from adoption_rehearsal import Evidence, RehearsalFailed, differences, revision
+from disposable_cluster import HOST
+from isolation import PROJECT, check_dotenv, system_environment
+from limited_logins import Trial
+from loopback import bind_loopback
+from maintenance_acceptance import PORT, STANDING, prepare, served
+from process_watch import Watch, contain, members, wait_until_gone, watching
+from shop import DummyShop
+
+WINDOWS = Path(os.environ["SYSTEMROOT"])
+COMMAND_PROMPT = WINDOWS / "System32/cmd.exe"
+OPERATOR = "operator_01"
+# Two customers that the dummy shop turns away before a sale, each for another reason.
+NEEDS_DATA, OUT_OF_STOCK = "3573050101000112", "3573050101000005"
+STARTS = 5  # Runs for a median.
+REFUSED, FAILED = 2, 1
+
+
+@dataclass(frozen=True)
+class Answer:
+    code: int
+    text: str
+    seconds: float
+
+
+@dataclass
+class Pilot:
+    """One home with two versions, and the owner who types commands into it."""
+
+    folder: Path
+    older: str
+    newer: str
+    seen: Evidence
+    job: int
+    trial: Trial
+    shop: DummyShop
+    port: int
+    token: str = field(default_factory=lambda: token_urlsafe(32))
+
+    @property
+    def home(self) -> Path:
+        return self.folder / "home"
+
+    @property
+    def trap(self) -> Path:
+        return self.folder / "trap"
+
+    def version(self, name: str) -> Path:
+        return self.home / "versions" / name
+
+    def stranger(self) -> dict[str, str]:
+        """A PC without TaskBot's tools, whose user has set everything that could mislead."""
+        nothing = str(self.folder / "stranger")
+        trap = str(self.trap)
+        return {
+            **system_environment(),
+            "PATH": f"{WINDOWS / 'System32'};{WINDOWS}",
+            "USERPROFILE": nothing,
+            "LOCALAPPDATA": nothing,
+            "APPDATA": nothing,
+            "TEMP": nothing,
+            "TMP": nothing,
+            "PYTHONPATH": trap,
+            "PYTHONHOME": trap,
+            "PLAYWRIGHT_BROWSERS_PATH": trap,
+            "DB_HOST": "192.0.2.1",  # Reserved for documentation: nobody answers there.
+            "DB_NAME": "taskbot",
+            "TASKBOT_API_PORT": "8765",
+        }
+
+    def type(self, *arguments: str, version: str = "") -> Answer:
+        """Run `taskbot.cmd` of the home, or of one version, from Command Prompt."""
+        program = (self.version(version) if version else self.home) / "taskbot.cmd"
+        began = time.monotonic()
+        done = subprocess.run(
+            [str(COMMAND_PROMPT), "/d", "/c", str(program), *arguments],
+            cwd=self.folder,
+            env=self.stranger(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            check=False,
+        )
+        return Answer(
+            done.returncode, done.stdout.strip(), round(time.monotonic() - began, 1)
+        )
+
+    def expect(self, claim: str, answer: Answer, code: int, words: str = "") -> None:
+        self.seen.check(
+            claim,
+            answer.code == code and words in answer.text,
+            exit=answer.code,
+            said=answer.text[:300],
+            seconds=answer.seconds,
+        )
+
+    def selected(self) -> list[str]:
+        text = (self.home / "selection.txt").read_text(encoding="ascii")
+        return text.split()
+
+    def write_settings(self, **changed: str) -> None:
+        trial = self.trial
+        settings = {
+            "DB_HOST": HOST,
+            "DB_PORT": str(trial.bench.cluster.port),
+            "DB_NAME": trial.database,
+            "DB_USER": trial.login("owner").name,
+            "DB_PASSWORD": trial.login("owner").password,
+            "DB_API_USER": trial.login("api").name,
+            "DB_PREVIEW_USER": trial.login("preview").name,
+            "TASKBOT_API_PORT": str(self.port),
+            "TASKBOT_API_TOKEN": self.token,
+            "TASKBOT_SECRET_KEY": trial.bench.secret_key,
+            "TASKBOT_WORKER_POLL_SECONDS": "0.2",
+            **changed,
+        }
+        config = self.home / "config"
+        (config / "taskbot.env").write_text(
+            "".join(f"{name}={value}\n" for name, value in settings.items()),
+            encoding="utf-8",
+        )
+        (config / "pgpass.conf").write_text(
+            "".join(
+                f"{HOST}:{PORT}:{trial.database}:{login.name}:{login.password}\n"
+                for login in (trial.login("api"), trial.login("preview"))
+            ),
+            encoding="ascii",
+        )
+
+    def ask(
+        self, method: str, path: str, body: object = None, **headers: str
+    ) -> tuple[int, Any]:
+        connection = HTTPConnection(HOST, self.port, timeout=10)
+        try:
+            connection.request(
+                method,
+                "/v1" + path,
+                None if body is None else json.dumps(body),
+                {
+                    "Authorization": f"Bearer {self.token}",
+                    "Content-Type": "application/json",
+                    **{
+                        name.replace("_", "-"): value for name, value in headers.items()
+                    },
+                },
+            )
+            reply = connection.getresponse()
+            text = reply.read()
+            return reply.status, json.loads(text) if text else None
+        finally:
+            connection.close()
+
+    def get(self, path: str) -> Any:
+        status, found = self.ask("GET", path)
+        if status != 200:
+            raise RehearsalFailed(f"GET {path} answered {status}")
+        return found
+
+    def last_log(self) -> Path:
+        name = (self.home / "last-start.txt").read_text(encoding="ascii").strip()
+        return self.home / "logs" / name
+
+    def kept(self) -> dict[str, str]:
+        """The reports and the quota journals, by content."""
+        found = {}
+        for folder in (self.home / "reports", self.home / "profile/Local/TaskBot"):
+            for path in sorted(folder.rglob("*")):
+                if path.is_file():
+                    with path.open("rb") as stream:
+                        digest = file_digest(stream, "sha256").hexdigest()
+                    found[path.relative_to(self.home).as_posix()] = digest
+        return found
+
+
+def wait_for[T](look: Callable[[], T | None], what: str, seconds: float = 90) -> T:
+    deadline = time.monotonic() + seconds
+    while (found := look()) is None:
+        if time.monotonic() > deadline:
+            raise RehearsalFailed(f"Timed out waiting for {what}")
+        time.sleep(0.1)
+    return found
+
+
+# --- Installing ----------------------------------------------------------------------------
+
+
+def unpack(pilot: Pilot, archive: Path) -> None:
+    named, _, name = (
+        archive.with_name(archive.name + ".sha256").read_text().partition(" *")
+    )
+    with archive.open("rb") as stream:
+        digest = file_digest(stream, "sha256").hexdigest()
+    pilot.seen.check(
+        f"{archive.name} has the checksum of its own .sha256 file",
+        (digest, archive.name) == (named, name.strip()),
+        sha256=digest,
+        mebibytes=round(archive.stat().st_size / 1024**2, 1),
+    )
+    with pilot.seen.timed("extract_with_windows_tar"):
+        subprocess.run(
+            [
+                str(WINDOWS / "System32/tar.exe"),
+                "-xf",
+                str(archive),
+                "-C",
+                str(pilot.home / "versions"),
+            ],
+            env=pilot.stranger(),
+            check=True,
+        )
+
+
+def sizes(package: Path) -> dict[str, object]:
+    listed = json.loads((package / "package.json").read_text(encoding="utf-8"))["files"]
+    folders: dict[str, int] = {}
+    for name, (size, _) in listed.items():
+        top = name.partition("/")[0] if "/" in name else "tool and instructions"
+        folders[top] = folders.get(top, 0) + size
+    return {
+        "files": len(listed),
+        "mebibytes": round(sum(folders.values()) / 1024**2, 1),
+        "mebibytes_by_folder": {
+            name: round(size / 1024**2, 1) for name, size in sorted(folders.items())
+        },
+        "longest_path": max(map(len, listed)),
+    }
+
+
+def set_trap(pilot: Pilot) -> None:
+    """Modules that tell on themselves when some Python imports them from outside."""
+    pilot.trap.mkdir()
+    (pilot.folder / "stranger").mkdir()
+    for name in ("json", "uvicorn", "sitecustomize", "usercustomize", "taskbot_serve"):
+        (pilot.trap / f"{name}.py").write_text(
+            f"open(r'{pilot.trap / 'sprung'}', 'a').write('{name} ')\n",
+            encoding="utf-8",
+        )
+
+
+def refused_targets(pilot: Pilot) -> None:
+    """A wrong target stops the start before anything runs."""
+    live = {
+        "another computer": {"DB_HOST": "192.0.2.1"},
+        "a name instead of the loopback address": {"DB_HOST": "localhost"},
+        "this PC's own PostgreSQL": {"DB_PORT": "5432"},
+        "a database that is no disposable one": {"DB_NAME": "taskbot"},
+        "the installed TaskBot's port": {"TASKBOT_API_PORT": "8765"},
+        "an operator's login": {"EMAIL_1": "operator1@example.invalid"},
+    }
+    before = members(pilot.job)
+    for target, setting in live.items():
+        pilot.write_settings(**setting)
+        answer = pilot.type("start")
+        pilot.expect(f"start refuses {target}", answer, REFUSED, next(iter(setting)))
+    pilot.seen.check(
+        "no refused start began anything",
+        members(pilot.job) == before and not any((pilot.home / "logs").iterdir()),
+    )
+
+
+# --- The running backend --------------------------------------------------------------------
+
+
+def seconds_to_health(answer: Answer) -> float:
+    found = re.search(r"Healthy after ([0-9.]+) s", answer.text)
+    if found is None:
+        raise RehearsalFailed(answer.text)
+    return float(found[1])
+
+
+def start(pilot: Pilot, claim: str) -> Answer:
+    answer = pilot.type("start")
+    pilot.expect(claim, answer, 0, "Healthy after")
+    return answer
+
+
+def stop(pilot: Pilot, known: set[int], claim: str = "") -> None:
+    answer = pilot.type("stop")
+    left = wait_until_gone(pilot.job, known, 10)
+    ending = (pilot.last_log() / "finished").read_text(encoding="ascii").strip()
+    pilot.seen.check(
+        claim or "stop ends every process of the backend, without force",
+        (answer.code, answer.text, left, ending) == (0, "Stopped.", set(), "stopped"),
+        said=answer.text,
+        processes_left=len(left),
+        seconds=answer.seconds,
+    )
+
+
+def check_what_ran(pilot: Pilot, watch: Watch, version: str, firefox: bool) -> None:
+    """Every program and DLL is the package's or Windows' own. Every address is this PC."""
+    package = pilot.version(version).resolve()
+    allowed = (package, WINDOWS.resolve())
+    foreign = {
+        str(file): program
+        for file, program in watch.files.items()
+        if not any(file.resolve().is_relative_to(root) for root in allowed)
+    }
+    own = sum(file.resolve().is_relative_to(package) for file in watch.files)
+    remote = {address for _, _, address in watch.connections}
+    outside = {
+        address
+        for address in remote
+        if address.rpartition(":")[0] not in {HOST, "0.0.0.0", "[::1]", "[::]"}
+    }
+    ports = {int(address.rpartition(":")[2]) for address in remote} - {0}
+    seen = {
+        "programs": watch.programs,
+        "package_files": own,
+        "windows_files": len(watch.files) - own - len(foreign),
+        "foreign_files": foreign,
+        "looks": watch.looks,
+        "not_readable": len(watch.unreadable),
+    }
+    pilot.seen.check(
+        f"only files of {version} and of Windows were loaded",
+        not foreign and own > 0 and ("firefox.exe" in watch.programs) == firefox,
+        **seen,
+    )
+    pilot.seen.check(
+        f"{version} connected to this PC only",
+        not outside and {PORT, *([pilot.shop.server_port] if firefox else [])} <= ports,
+        remote_addresses=len(remote),
+        outside=sorted(outside),
+    )
+    pilot.seen.check(
+        "nothing that the PC's user had set was used",
+        not (pilot.trap / "sprung").exists()
+        and not any((pilot.folder / "stranger").iterdir()),
+    )
+
+
+def set_up_shop(pilot: Pilot) -> None:
+    """The owner's settings, through the packaged API: the dummy shop and one login."""
+    version = pilot.get("/settings")["version"]
+    changed, _ = pilot.ask(
+        "PATCH",
+        "/settings",
+        {"url_application": pilot.shop.origin, "headless": True},
+        If_Match=f'"{version}"',
+    )
+    stored, _ = pilot.ask(
+        "PUT",
+        f"/operators/{OPERATOR}/credentials",
+        {"email": "operator1@example.invalid", "pin": "fixture-1"},
+    )
+    pilot.seen.check(
+        "the packaged API stores settings and an encrypted login",
+        (changed, stored) == (200, 204),
+        statuses=[changed, stored],
+    )
+
+
+def queue(pilot: Pilot, customer: str) -> str:
+    """One customer in a new batch, and a run for it."""
+    status, batch = pilot.ask(
+        "POST",
+        f"/operators/{OPERATOR}/batches",
+        {"customer_numbers": customer},
+        Idempotency_Key=str(uuid4()),
+    )
+    if status != 201 or batch["counts"]["pending"] != 1:
+        raise RehearsalFailed(f"The batch was not taken: {status}")
+    status, run = pilot.ask(
+        "POST",
+        f"/operators/{OPERATOR}/runs",
+        {"batch_id": batch["batch_id"]},
+        Idempotency_Key=str(uuid4()),
+    )
+    if status != 202:
+        raise RehearsalFailed(f"The run was not queued: {status}")
+    return str(run["run_id"])
+
+
+def finished(pilot: Pilot, run: str) -> dict[str, Any]:
+    def look() -> dict[str, Any] | None:
+        found: dict[str, Any] = pilot.get(f"/runs/{run}")
+        return None if found["status"] in {"queued", "running"} else found
+
+    return wait_for(look, "the run")
+
+
+def reported(pilot: Pilot, run: dict[str, Any]) -> list[str]:
+    (items,) = (pilot.home / "reports").rglob(
+        f"{run['report_run_id']}/operators/{OPERATOR}/items.jsonl"
+    )
+    lines = items.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line)["status"] for line in lines]
+
+
+def unchanged(pilot: Pilot, version: str, when: str) -> None:
+    answer = pilot.type("verify", version=version)
+    pilot.expect(f"no file of the package changed {when}", answer, 0, "is complete and")
+
+
+# --- The story -------------------------------------------------------------------------------
+
+
+def first_version(pilot: Pilot) -> dict[str, Any]:
+    older, known = pilot.older, members(pilot.job)
+    pilot.expect(
+        "the older package is complete", pilot.type("verify", version=older), 0
+    )
+    pilot.expect(
+        "activate makes it the active version", pilot.type("activate", version=older), 0
+    )
+    pilot.expect("start needs settings", pilot.type("start"), REFUSED, "is missing")
+    refused_targets(pilot)
+
+    with bind_loopback(0) as unused:
+        silent = unused.getsockname()[1]
+    pilot.write_settings(DB_PORT=str(silent))
+    answer = pilot.type("start")
+    pilot.expect("without its database the backend is not healthy", answer, FAILED)
+    left = wait_until_gone(pilot.job, known, 30)
+    pilot.seen.check("and a failed start leaves no process behind", not left)
+
+    pilot.write_settings()
+    with watching(pilot.job) as watch:
+        first = start(pilot, "the older version starts and passes the health check")
+        pilot.seen.facts["first_start_seconds_to_health"] = seconds_to_health(first)
+        denied = HTTPConnection(HOST, pilot.port, timeout=10)
+        denied.request("GET", "/v1/settings")
+        pilot.seen.check(
+            "the API asks for its token", denied.getresponse().status == 401
+        )
+        denied.close()
+        again = pilot.type("start")
+        pilot.expect("a second start is refused", again, REFUSED, "is running")
+        set_up_shop(pilot)
+        run = finished(pilot, queue(pilot, NEEDS_DATA))
+        pilot.seen.check(
+            "the packaged worker and Firefox finish a run at the dummy shop",
+            reported(pilot, run) == ["skipped_need updated customer data"]
+            and [event[1] for event in pilot.shop.events]
+            == ["login", "lookup", "close"],
+            status=run["status"],
+            shop=[event[1] for event in pilot.shop.events],
+        )
+    check_what_ran(pilot, watch, older, firefox=True)
+    stop(pilot, known)
+    unchanged(pilot, older, "by a start, a run and a stop")
+    return run
+
+
+@contextmanager
+def damaged(package: Path, how: str) -> Iterator[None]:
+    code, library = package / "app/api_server.py", package / "site-packages/cv2/cv2.pyd"
+    planted, aside = package / "app/json.py", package.with_name("aside")
+    original = code.read_bytes()
+    try:
+        if how == "one changed byte":
+            code.write_bytes(original[:-1] + b" ")
+        elif how == "a missing file":
+            library.rename(aside)
+        else:
+            planted.write_text("raise SystemExit", encoding="utf-8")
+        yield
+    finally:
+        code.write_bytes(original)
+        planted.unlink(missing_ok=True)
+        if aside.exists():
+            aside.rename(library)
+
+
+def update(pilot: Pilot, earlier: dict[str, Any]) -> dict[str, Any]:
+    older, newer, known = pilot.older, pilot.newer, members(pilot.job)
+    for how in ("one changed byte", "a missing file", "an added file"):
+        with damaged(pilot.version(newer), how):
+            answer = pilot.type("activate", version=newer)
+        pilot.expect(f"activate refuses a package with {how}", answer, REFUSED)
+    pilot.seen.check("and the older version stays", pilot.selected() == [older])
+    pilot.expect("the update is activated", pilot.type("activate", version=newer), 0)
+    pilot.seen.check(
+        "the older version is kept as the previous one",
+        pilot.selected() == [newer, older],
+    )
+    old = pilot.type("start", version=older)
+    pilot.expect("the older version no longer starts", old, REFUSED, "not the active")
+
+    arrived, leave = threading.Event(), threading.Event()
+
+    def hold(_: str) -> None:
+        arrived.set()
+        leave.wait(120)
+
+    with watching(pilot.job) as watch:
+        start(pilot, "the newer version starts and passes the health check")
+        pilot.seen.check(
+            "it shows the run of the older version",
+            pilot.get(f"/runs/{earlier['run_id']}") == earlier,
+        )
+        pilot.shop.on_lookup = hold
+        run_id = queue(pilot, OUT_OF_STOCK)
+        if not arrived.wait(60):
+            raise RehearsalFailed("The run never reached the shop")
+        for command, version in (("activate", older), ("rollback", "")):
+            answer = pilot.type(command, version=version)
+            pilot.expect(
+                f"{command} is refused during a run", answer, REFUSED, "is running"
+            )
+        answers: list[Answer] = []
+        asked = threading.Thread(target=lambda: answers.append(pilot.type("stop")))
+        asked.start()
+        wait_for(
+            lambda: (pilot.last_log() / "stop").exists() or None, "the stop request"
+        )
+        waiting = pilot.type("rollback")
+        pilot.expect(
+            "and also while the stop waits for the customer",
+            waiting,
+            REFUSED,
+            "is running",
+        )
+        leave.set()
+        asked.join(120)
+        pilot.shop.on_lookup = None
+    pilot.seen.check(
+        "stop lets the customer finish and leaves no process behind",
+        [(answer.code, answer.text) for answer in answers] == [(0, "Stopped.")]
+        and not wait_until_gone(pilot.job, known, 10),
+    )
+    check_what_ran(pilot, watch, newer, firefox=True)
+    unchanged(pilot, newer, "by a run that was stopped")
+    ((status, report),) = pilot.trial.sql(
+        "SELECT status, report_run_id FROM taskbot_app.run WHERE run_id = %s", run_id
+    )
+    run = {"run_id": run_id, "status": status, "report_run_id": report}
+    pilot.seen.check(
+        "the stopped run is finished, not left for review",
+        status not in {"queued", "running", "needs_review"}
+        and reported(pilot, run) == ["skipped_out_of_stock"],
+        status=status,
+    )
+    return run
+
+
+def go_back(pilot: Pilot, runs: list[dict[str, Any]]) -> None:
+    older, newer, known = pilot.older, pilot.newer, members(pilot.job)
+    rows, files = pilot.trial.contents(), pilot.kept()
+    pilot.expect("rollback works in one command", pilot.type("rollback"), 0, older)
+    pilot.seen.check("both versions are kept", pilot.selected() == [older, newer])
+    with watching(pilot.job) as watch:
+        start(pilot, "the older version is healthy again")
+        shown = [pilot.get(f"/runs/{run['run_id']}")["status"] for run in runs]
+    check_what_ran(pilot, watch, older, firefox=False)
+    pilot.seen.check(
+        "it shows the runs of both versions", shown == [run["status"] for run in runs]
+    )
+    stop(pilot, known)
+    pilot.seen.check(
+        "going back changed no row, no report and no quota journal",
+        (changed := differences(rows, pilot.trial.contents())) == {}
+        and pilot.kept() == files,
+        changed_rows=changed,
+        tables=len(rows),
+        files=len(files),
+    )
+    unchanged(pilot, older, "by going back")
+
+
+def broken_version(pilot: Pilot) -> None:
+    """The active version cannot even run a command, and the older one still can."""
+    older, newer, known = pilot.older, pilot.newer, members(pilot.job)
+    pilot.expect("rollback goes forward again", pilot.type("rollback"), 0, newer)
+    library = pilot.version(newer) / "runtime/python314.dll"
+    library.rename(library.with_suffix(".gone"))
+    try:
+        answer = pilot.type("rollback")
+        pilot.seen.check(
+            "a version without its Python cannot run a command",
+            answer.code != 0 and pilot.selected() == [newer, older],
+            exit=answer.code,
+        )
+        answer = pilot.type("activate", version=older)
+        pilot.expect("the older version makes itself active", answer, 0, older)
+        start(pilot, "and it is healthy")
+        stop(pilot, known)
+    finally:
+        library.with_suffix(".gone").rename(library)
+
+
+def measure(pilot: Pilot) -> None:
+    """Warm starts of the newer version. The first start on a new PC is slower."""
+    known = members(pilot.job)
+    pilot.expect("the newer version is active", pilot.type("rollback"), 0, pilot.newer)
+    for _ in range(STARTS):
+        answer = pilot.type("start")
+        seconds = pilot.seen.seconds
+        seconds.setdefault("start_command", []).append(answer.seconds)
+        seconds.setdefault("start_to_health", []).append(seconds_to_health(answer))
+        ended = pilot.type("stop")
+        seconds.setdefault("stop_command", []).append(ended.seconds)
+        seconds.setdefault("verify_command", []).append(pilot.type("verify").seconds)
+    pilot.seen.check("the timed starts left nothing", members(pilot.job) == known)
+
+
+def remove_older(pilot: Pilot) -> None:
+    """Delete a version as INSTRUCTIONS.md says. Its link to the reports must not matter."""
+    kept, folder = pilot.kept(), pilot.version(pilot.older)
+    linked = (folder / "app/reports").is_junction()
+    subprocess.run(
+        [str(COMMAND_PROMPT), "/d", "/c", "rmdir", "/s", "/q", str(folder)], check=True
+    )
+    pilot.seen.check(
+        "deleting an old version keeps every report",
+        linked and not folder.exists() and pilot.kept() == kept and bool(kept),
+        files=len(kept),
+    )
+
+
+def compare_native(pilot: Pilot) -> None:
+    """The same probe with the package's Python and with the checkout's."""
+    probe = Path(__file__).with_name("package_probe.py")
+    package = pilot.version(pilot.newer)
+    outside = {
+        **pilot.stranger(),
+        "PLAYWRIGHT_BROWSERS_PATH": str(package / "browsers"),
+    }
+    inside = {**outside, "PYTHONPATH": str(PROJECT)}
+    del inside["PYTHONHOME"]
+    answers = []
+    for python, variables in (
+        (package / "runtime/python.exe", outside),
+        (Path(sys.executable), inside),
+    ):
+        done = subprocess.run(
+            [str(python), "-B", str(probe), str(STARTS)],
+            cwd=pilot.folder,
+            env=variables,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=300,
+            check=False,
+        )
+        if done.returncode:
+            raise RehearsalFailed(done.stderr[-1500:])
+        answers.append(json.loads(done.stdout))
+    packaged, checkout = answers
+    roots = [Path(entry).is_relative_to(package) for entry in packaged["path"]]
+    pilot.seen.check(
+        "the packaged Python imports from the package only",
+        all(roots) and Path(packaged["source"]).is_relative_to(package),
+        python=packaged["python"],
+    )
+    same = ("python", "versions", "opencv", "libpq", "secret", "puzzles")
+    pilot.seen.check(
+        "native libraries and puzzle answers equal the checkout's",
+        all(packaged[name] == checkout[name] for name in same)
+        and len(set(packaged["puzzles"])) == len(packaged["puzzles"]),
+        puzzles=len(packaged["puzzles"]),
+        versions=packaged["versions"],
+    )
+    browser = packaged["firefox"]
+    pilot.seen.check(
+        "Playwright starts the packaged Firefox",
+        Path(browser["path"]).is_relative_to(package / "browsers"),
+        version=browser["version"],
+    )
+    pilot.seen.facts["first_firefox_seconds"] = browser["seconds"][0]
+    pilot.seen.seconds["firefox_ready"] = browser["seconds"]
+    pilot.seen.seconds["firefox_ready_from_checkout"] = checkout["firefox"]["seconds"]
+
+
+def rehearse(pilot: Pilot, older: Path, newer: Path) -> None:
+    (pilot.home / "versions").mkdir(parents=True)
+    set_trap(pilot)
+    for archive in (older, newer):
+        unpack(pilot, archive)
+    pilot.seen.facts["package"] = sizes(pilot.version(pilot.newer))
+    first = first_version(pilot)
+    second = update(pilot, first)
+    go_back(pilot, [first, second])
+    broken_version(pilot)
+    measure(pilot)
+    remove_older(pilot)
+    compare_native(pilot)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("folder", type=Path, help="a new folder for the evidence")
+    parser.add_argument("older", type=Path, help="the ZIP of the version before")
+    parser.add_argument("newer", type=Path, help="the ZIP of the version to test")
+    parser.add_argument(
+        "--postgres",
+        type=Path,
+        default=Path(os.environ.get("PROGRAMFILES", "C:/Program Files"))
+        / "PostgreSQL/18/bin",
+    )
+    chosen = parser.parse_args()
+    check_dotenv(PROJECT)
+    folder = chosen.folder.resolve()
+    folder.mkdir(parents=True)
+    names = [
+        path.name.removesuffix("-win-amd64.zip")
+        for path in (chosen.older, chosen.newer)
+    ]
+    job, seen = contain(), Evidence()
+    seen.facts.update(older=names[0], newer=names[1], **revision())
+    passed = False
+    try:
+        with bind_loopback(0) as listener:
+            port = listener.getsockname()[1]
+        (folder / "bench").mkdir()
+        with (
+            DummyShop(
+                0, customers={"close": NEEDS_DATA, "stock": OUT_OF_STOCK}
+            ) as shop,
+            served(folder / "bench", chosen.postgres) as bench,
+        ):
+            serving = threading.Thread(target=shop.serve_forever, daemon=True)
+            serving.start()
+            _, template = prepare(bench)
+            rights = {name: STANDING for name in ("api", "preview")}
+            with bench.trial(template, rights) as trial:
+                pilot = Pilot(folder, names[0], names[1], seen, job, trial, shop, port)
+                rehearse(pilot, chosen.older.resolve(), chosen.newer.resolve())
+            shop.shutdown()
+        passed = True
+    finally:
+        summary = {**seen.summary(), "finished": passed}
+        (folder / "summary.json").write_text(
+            json.dumps(summary, indent=2, default=str), encoding="utf-8"
+        )
+        for name in ("trap", "stranger", "bench"):
+            shutil.rmtree(folder / name, ignore_errors=True)
+    print(f"{len(seen.claims)} claims hold. Evidence: {folder / 'summary.json'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
