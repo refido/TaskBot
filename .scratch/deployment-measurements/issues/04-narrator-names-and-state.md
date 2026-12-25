@@ -26,6 +26,8 @@ Follow-up of [GitHub #22](https://github.com/refido/TaskBot/issues/22).
 ## Done when
 
 - A test goes through all Tab stops of every page: each has a name, and no two on one page have the same.
+- The same test compares the stops with the enabled controls in the accessibility tree, so that none is out of reach. The walks did not
+  check that.
 - A test reads the chosen state of the menu and of `theme::option` from the accessibility tree.
 
 ## Comments

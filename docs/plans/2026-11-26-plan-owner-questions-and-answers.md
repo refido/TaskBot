@@ -801,7 +801,7 @@ From the [GUI plan](2026-11-29-plan-gui.md#owner-decisions-needed) and the [2026
 
 **Q:** The idle signed-out shell measures about 100.2 MiB total working set against the plan's 100 MiB budget, and repeated runs fall on both sides of it. Its private working set is about 27.7 MiB. The rest is mostly shared graphics-driver pages. Options: (1) gate on the app's private working set, (2) raise the total budget to 110 MiB, or (3) keep 100 MiB and optimize. [F300](../activities/2026-12-02-gui-phases-1-3.md#f300--partial--startup-and-memory-measurements)\
 **S:** Agent D recommends option 1. Gate private working set at 40 MiB for the shell, 50 MiB for the dashboard, and 75 MiB for the maximum-paste and large-report peaks, which are sampled lower bounds. Report total working set, with 110, 150 and 250 MiB as triggers for investigation rather than gates. The final medians pass: private 27.73, 33.81, 34.25 and 54.64 MiB, and total 100.17, 107.56, 109.31 and 131.22 MiB.\
-**S (updated 2026-12-25):** Still option 1. Measured again, the medians are: private 35.3, 46.7, 47.9 and 71.1 MiB, all within 40, 50 and 75, and total 109.8, 122.0, 125.4 and 148.0 MiB. Option 2 would pass by only 0.2 MiB, and option 3 means saving about 10 MiB. The room under option 1 is small too: 3 to 4 MiB for the dashboard and the report. [F847](../activities/2026-12-25-deployment-measurements.md#f847--verified--the-signed-out-window-is-over-its-proposed-limit)\
+**S (updated 2026-12-25):** Still option 1. Measured again, the medians are: private 35.4, 46.2, 47.4 and 71.1 MiB, all within 40, 50 and 75, and total 109.9, 122.5, 124.9 and 147.8 MiB. Option 2 would pass by only 0.1 MiB, and option 3 means saving about 10 MiB. The room under option 1 is small too: 4 MiB for the dashboard and the report, and one of the ten dashboards was over 50. [F847](../activities/2026-12-25-deployment-measurements.md#f847--verified--the-signed-out-window-is-over-its-proposed-limit)\
 **A:**
 
 #### GUI Q2 · Show full customer numbers on the customer screens
@@ -871,7 +871,7 @@ Update 2026-12-22: the plan now also lists tokens for button fills, hover, table
 
 #### GUI Q13 · GUI dengan Narrator
 
-**Q:** Dengan Narrator, semua halaman bisa dicapai, tetapi hasil sebuah tindakan tidak diucapkan, beberapa tombol tidak punya nama yang jelas, dan tabel dibaca kata per kata. Apakah ini diperbaiki sekarang? Ditambahkan 2026-12-25. [F849 sampai F851](../activities/2026-12-25-deployment-measurements.md#windows-narrator)\
+**Q:** Dengan Narrator, ke-13 halaman bisa dibuka dan dilalui dengan keyboard, tetapi hasil sebuah tindakan tidak diucapkan, beberapa tombol tidak punya nama yang jelas, dan tabel dibaca kata per kata. Apakah ini diperbaiki sekarang? Ditambahkan 2026-12-25. [F849 sampai F851](../activities/2026-12-25-deployment-measurements.md#windows-narrator)\
 **S:** Kerjakan dua bagian yang kecil: [hasil yang diucapkan](../../.scratch/deployment-measurements/issues/03-narrator-results-not-spoken.md) serta [nama dan pilihan](../../.scratch/deployment-measurements/issues/04-narrator-names-and-state.md). Nama yang jelas juga membantu tes otomatis. [Tabel](../../.scratch/deployment-measurements/issues/05-narrator-tables.md) ditunda sampai ada yang memakai TaskBot dengan pembaca layar.\
 **A:**
 

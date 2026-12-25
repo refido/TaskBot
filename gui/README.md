@@ -289,6 +289,8 @@ maximum paste goes through the same egui paste event path as the desktop.
 Transfer from the Windows clipboard is outside the measurement. Results and
 size totals are written to JSON and Markdown under a temporary directory.
 The optional large-report mode loads 50,000 rows from the `large` fixture.
+Each launch gets an empty profile under the output directory, so the saved
+settings and the backend folder of this Windows account are not read.
 Private working-set maxima use the highest native process page-list sample
 in each action and settle window. These are lower bounds and may miss
 transient peaks. Memory thresholds remain under owner review.

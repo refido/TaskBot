@@ -11,8 +11,8 @@ Ten launches of the release build, five seconds after the window was ready:
 
 | Signed-out window, idle | 2 December (F300) | 25 December | Proposed limit |
 | --- | --- | --- | --- |
-| Total working set | 100.2 MiB | **109.8 MiB** (108.4 to 111.8) | 100 MiB |
-| Private working set | 27.7 MiB | 35.3 MiB (33.9 to 37.2) | 40 MiB, the alternative in GUI Q1 |
+| Total working set | 100.2 MiB | **109.9 MiB** (109.6 to 110.9) | 100 MiB |
+| Private working set | 27.7 MiB | 35.4 MiB (35.1 to 36.4) | 40 MiB, the alternative in GUI Q1 |
 
 Every launch was over 100 MiB. The other two memory budgets hold.
 
@@ -22,7 +22,7 @@ The owner has not chosen the gate yet:
 [GUI Q1](../../../docs/plans/2026-11-26-plan-owner-questions-and-answers.md#gui-q1--memory-acceptance-gate).
 
 - **Private working set, 40 MiB:** the window passes. Close this ticket.
-- **Total, raised to 110 MiB:** it passes by 0.2 MiB, so the next small addition fails it.
+- **Total, raised to 110 MiB:** it passes by 0.1 MiB, so the next small addition fails it.
 - **Total, 100 MiB:** about 10 MiB must go, and most of the total belongs to Windows and the graphics driver.
 
 ## Where to look, if it has to shrink

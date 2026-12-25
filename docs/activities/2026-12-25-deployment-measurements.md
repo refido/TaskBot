@@ -16,10 +16,10 @@ gate that needs a person: [the first start after a restart of the PC](#what-only
 | How much memory does the backend need? | In a short run **1.1 GiB** at most with one operator, **1.7 GiB** with two at the same time. At rest 178 MiB |
 | Does that stay so in a long run? | **No. It grows by about 5 MiB for each customer**, up to 2.7 GiB after 200 customers. The cause is a flaw in Python 3.14.2, fixed in 3.14.7. [Details](#f852--verified--memory-grows-with-every-customer-of-a-run) |
 | How long does a run take? | 42 s for three sales and one skip. A second operator at the same time adds only 4 s |
-| Does the GUI keep its memory budgets? | Three of four. The **signed-out window misses its 100 MiB with 109.8 MiB** |
+| Does the GUI keep its memory budgets? | Three of four. The **signed-out window misses its 100 MiB with 109.9 MiB** |
 | Does the GUI start in time? | A known file yes, in 0.3 to 0.5 s. **A new file misses 1 s with 1.5 s**, for example after an update |
 | Does a large report need pages (`limit`, `offset`)? | **No, not now.** 3,000 rows take 0.2 s. [Why, and when it would](#large-reports-a4) |
-| Can Narrator use the GUI? | Every page is reachable by keyboard. **Results are not spoken**, for example a rejected token. [Details](#windows-narrator) |
+| Can Narrator use the GUI? | All 13 pages can be opened and walked through with the keyboard. **Results are not spoken**, for example a rejected token. [What was checked](#windows-narrator) |
 
 Every number is a median of at least five runs, with the lowest and highest in brackets. The long run and the checks of its cause
 ran once each.
@@ -102,13 +102,14 @@ Open: [ticket 06](../../.scratch/deployment-measurements/issues/06-memory-grows-
 
 | MiB | Total | Limit | Private | Limit | 2 December (F300), total / private |
 | --- | --- | --- | --- | --- | --- |
-| Signed-out window, idle | **109.8** (108.4 to 111.8) | **100, missed** | 35.3 (33.9 to 37.2) | 40 | 100.2 / 27.7 |
-| Dashboard with data, idle | 122.0 (117.8 to 123.6) | 150 | 46.7 (42.5 to 50.5) | 50 | 107.6 / 33.8 |
-| Largest paste, peak | 125.4 (123.1 to 127.9) | 250 | 47.9 (45.1 to 51.4) | 75 | 109.3 / 34.3 |
-| Report with 50,000 rows, peak | 148.0 (146.8 to 152.7) | 250 | 71.1 (70.6 to 77.1) | 75 | 131.2 / 54.6 |
+| Signed-out window, idle | **109.9** (109.6 to 110.9) | **100, missed** | 35.4 (35.1 to 36.4) | 40 | 100.2 / 27.7 |
+| Dashboard with data, idle | 122.5 (118.7 to 129.7) | 150 | 46.2 (43.4 to 54.4) | 50 | 107.6 / 33.8 |
+| Largest paste, peak | 124.9 (123.6 to 132.9) | 250 | 47.4 (46.4 to 55.3) | 75 | 109.3 / 34.3 |
+| Report with 50,000 rows, peak | 147.8 (146.7 to 150.3) | 250 | 71.1 (70.3 to 74.2) | 75 | 131.2 / 54.6 |
 | The same rows from the real backend, peak | 148.3 (148.0 to 151.9) | 250 | 72.6 (71.9 to 76.2) | 75 | not measured |
 
-- **The GUI grew** since 2 December: the signed-out window by 10 MiB, the dashboard by 14 and the report by 17.
+- **The GUI grew** since 2 December: the signed-out window by 10 MiB, the dashboard by 15 and the report by 17.
+- **The limits are compared with the median.** One of the ten dashboards was over its private limit, with 54.4 MiB.
 - **Private peaks are samples,** so a very short one can be missed. The totals of the peaks come from Windows itself.
 - **Graphics memory,** separate: 59 to 62 MiB shared, none dedicated.
 
@@ -139,7 +140,7 @@ proposed limits are 1 s and 2 s.
   around such a start and 0.9 s around a relaunch. But it was also busy now and then without any start.
 - **The disk is not the reason.** Without it a new file is only 0.15 s faster.
 - **With the real backend** instead of the fixture, the dashboard has its data after 1.2 s (1.2 to 1.3). That is within 2 s.
-- The benchmark script, which starts a known file ten times, gives 0.26 s (0.24 to 0.61) and 0.31 s (0.26 to 0.79).
+- The benchmark script, which starts a known file ten times, gives 0.37 s (0.28 to 0.71) and 0.39 s (0.27 to 0.76).
 
 ### F848 · VERIFIED · The first start of a new GUI file takes longer than 1 s
 
@@ -181,12 +182,17 @@ A walk would have ended at the first key or mouse movement of a person. That nev
 
 | Checked | Result |
 | --- | --- |
-| Reach everything by keyboard | **Yes.** 134 Tab stops on 13 pages, and the end is reached on every page |
+| Open each page with the keyboard | Yes, all 13 from the menu |
+| Walk through a page with Tab | 134 stops on the 13 pages, in the state in which each page opens, up to the last stop each time |
+| What Narrator says at a stop | Recorded for 62 stops, the first five on almost every page. The names of the others come only from the tree |
 | Unlock form | Every field and button is named and spoken, except the handle of the side menu. A typed token is spoken as "Hidden" for each character |
 | A rejected token | **Not spoken.** "Token rejected" is on screen, but after Enter Narrator says only "TaskBot window" ([F849](#f849--verified--narrator-does-not-speak-results)) |
 | Opening a page | **Not spoken** |
 | Names of the controls | Some Tab stops have no name, some names are equal, and nobody hears which choice is active ([F850](#f850--verified--controls-without-a-name-or-a-state)) |
 | Text and tables | Readable in scan mode, one text after the other ([F851](#f851--verified--tables-are-read-as-loose-words)) |
+
+**What this does not show:** that every control is among these stops. The stops were not compared with the controls on screen, and
+dialogs, opened lists, other states of a page and the use of each control were not checked.
 
 ### Privacy mode with Narrator
 
@@ -240,8 +246,10 @@ fixture running before the GUI starts.
 - **Short peaks can be missed.** The backend is sampled every 25 ms or so, and the private numbers of the GUI are samples too.
 - **Narrator:** one voice, English, one zoom level. Narrator's own table commands, Braille and other screen readers were not tried.
 - **One line of the owner's settings was read by the GUI.** Most GUI launches of the first round and of `measure.ps1` read the saved
-  folder of the backend from the normal profile. It holds only the path of this repository. Nothing was written. The harness now
-  gives the GUI a profile of its own. `measure.ps1` still has this gap.
+  folder of the backend from the normal profile. It holds only the path of this repository. Nothing was written. The harness and
+  `measure.ps1` now give every launch an empty profile (`b9fc265`), and the numbers of `measure.ps1` above were measured again
+  that way. The last access times of the three real settings files were the same before and after, and the empty profiles stayed
+  empty. In a separate check with a made-up profile, a read did change that time.
 - **One set was thrown away.** Another program updated itself on this PC from 16:31 to 16:39, and one round took a third longer than the
   others. All five rounds of that set were measured again later, with a log of the PC's load beside them. The memory of the runs
   differed by 1 % at most.
