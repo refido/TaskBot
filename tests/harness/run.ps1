@@ -10,7 +10,7 @@ param(
         'api_db_outside_refused', 'api_db_outside_cap', 'api_db_outside_closed',
         'api_db_outside_max', 'api_db_outside_below', 'api_db_switch_inflight', 'api_db_switch_claim',
         'api_db_run_all', 'api_db_anomaly', 'api_run_all_input', 'api_batches_parallel', 'api_batches_isolated', 'api_db_settlement', 'api_input_settlement',
-        'api_hold_limit', 'api_hold_stop',
+        'api_hold_limit', 'api_hold_stop', 'api_settle_stop', 'api_settle_kill',
         'gui_recovery', 'review_audit', 'independent_mutations')]
     [string]$Case,
     [Parameter(Mandatory = $true)][string]$Artifact,

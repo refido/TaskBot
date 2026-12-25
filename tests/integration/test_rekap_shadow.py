@@ -288,7 +288,7 @@ def run_pilot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[..., SimpleNamespace]:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "harness"))
-    from rekap_fixture import RekapLedger
+    from rekap_fixture import CounterSaleLedger, RekapLedger
     from worker_shop import OPERATORS, QUEUES, STOCK_OUT, WorkerShop
 
     launch = BrowserType.launch
@@ -339,6 +339,8 @@ def run_pilot(
         legacy_reuse: bool = False,
         rotating_ids: bool = False,
         sign_out: str | None = None,
+        paginated: bool = False,
+        counter_sale: bool = False,
     ) -> SimpleNamespace:
         if legacy_reuse:
             # Preserve the RS3 error probes by explicitly restoring their original
@@ -358,7 +360,7 @@ def run_pilot(
             "_solve_puzzle",
             lambda *_: PuzzleSolveOutcome(solved=True, attempts=puzzle_attempts),
         )
-        ledger = RekapLedger(
+        ledger = (CounterSaleLedger if counter_sale else RekapLedger)(
             outcome=case,
             products=products,
             broken_read=broken_read,
@@ -367,6 +369,7 @@ def run_pilot(
             dashboard_goto=dashboard_goto,
             rotating_ids=rotating_ids,
             sign_out=sign_out,
+            paginated=paginated,
         )
         operator = OPERATORS[0]
         outcome: dict = {}

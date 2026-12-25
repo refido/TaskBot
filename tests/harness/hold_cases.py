@@ -4,18 +4,21 @@ The owner's gate 5 of the Rekap settlement plan asks for a rehearsal of the stop
 second Unverified sale in a row, of the owner's Stop and of a restart, before the real shop.
 Rekap settlement, its in-run check, deferred quota events and the recovery actions are on,
 as the owner uses them; manual correction and the no-sale rule are off. The shop's own
-ledger says what was really sold. Every value is synthetic.
+ledger says what was really sold. Two more cases stop the run and kill it while its own
+check is reading Rekap for the settlement. Every value is synthetic.
 """
 
 from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
 from typing import Any
 from uuid import NAMESPACE_OID, uuid5
 
@@ -24,10 +27,12 @@ from evidence import database_snapshot, dump, read_journal
 from hold_shop import CUSTOMERS, FIRST, LABELS, SECOND, Answer, HoldShop
 from isolation import connect, database_name
 
-HOLD_CASES = ("hold_limit", "hold_stop")
+HOLD_CASES = ("hold_limit", "hold_stop", "settle_stop", "settle_kill")
 PLANNED: dict[str, dict[str, Answer]] = {
     "hold_limit": {"late": "late", "absent": "absent"},
     "hold_stop": {"late": "late"},
+    "settle_stop": {"seen": "seen", "paged": "seen"},
+    "settle_kill": {"seen": "seen", "paged": "seen"},
 }
 HOLD_SWITCHES = {
     "TASKBOT_REKAP_SHADOW": "1",
@@ -38,6 +43,7 @@ HOLD_SWITCHES = {
 STATE = "needs_receipt_check"
 SOLD_ONE = ("completed", {"total": 1, "completed": 1})
 UNCERTAIN = ["unverified_hold", False]
+PAGES_UNSEEN = "detail_pagination_unverified"
 # A held sale takes the confirmation timeout, and the Rekap check has its own budget.
 RUN_SECONDS = 300
 
@@ -117,6 +123,16 @@ class Rehearsal:
         endings = {number[-4:]: label for number, label in LABELS.items()}
         return {
             endings[event["last_four_digits"]]: event["event_id"]
+            for operator in inventory["operators"]
+            for event in operator["events"]
+        }
+
+    def open_reasons(self) -> dict[str, str | None]:
+        """Why Rekap left each uncertain sale open, as the owner sees it."""
+        inventory = self.http("GET", "/recovery/events")
+        endings = {number[-4:]: label for number, label in LABELS.items()}
+        return {
+            endings[event["last_four_digits"]]: event["hold_reason"]
             for operator in inventory["operators"]
             for event in operator["events"]
         }
@@ -245,7 +261,12 @@ def hold_case(case: str, rehearsal: Rehearsal) -> None:
             "pin": "fixture-2",
         },
     )
-    {"hold_limit": hold_limit, "hold_stop": hold_stop}[case](rehearsal)
+    {
+        "hold_limit": hold_limit,
+        "hold_stop": hold_stop,
+        "settle_stop": settle_stop,
+        "settle_kill": settle_kill,
+    }[case](rehearsal)
 
 
 def hold_limit(owner: Rehearsal) -> None:
@@ -498,6 +519,242 @@ def hold_stop(owner: Rehearsal) -> None:
     expect("The batch", owner.http("GET", "/batches/" + batch)["status"], "finished")
 
 
+# The run's comparison opens each uncertain sale's detail once, and then the settlement
+# opens them again. With these requests the settlement is reading and has decided nothing.
+SETTLING = ["seen", "paged", "seen"]
+SETTLED_LABELS = ("seen", "third", "paged")
+SETTLED_FIRST = [
+    [FIRST, "login", ""],
+    [FIRST, "lookup", "seen"],
+    [FIRST, "submit", "seen"],
+    [FIRST, "lookup", "third"],
+    [FIRST, "submit", "third"],
+    [FIRST, "lookup", "paged"],
+    [FIRST, "submit", "paged"],
+]
+
+
+def settle_stop(owner: Rehearsal) -> None:
+    """The owner's Stop while the run's own check settles its uncertain sales.
+
+    Rekap shows both sales at once. One detail is complete, so that sale is settled. The
+    other one goes on after its first page, so that sale waits for the owner.
+    """
+    owner.shop.paged = {"paged"}
+    batch = owner.batch(FIRST, *SETTLED_LABELS)
+    stop = StopFiles(owner.scratch)
+
+    def stop_while_settling() -> None:
+        if owner.shop.details == SETTLING:
+            stop.now()
+
+    owner.shop.on_detail = stop_while_settling
+    with owner.supervisor("worker.log", stop.fresh()) as worker:
+        first = owner.queue(FIRST, batch, "settle-first")
+        other = owner.queue(SECOND, owner.batch(SECOND, "free"), "settle-other")
+        stopped = owner.finished(first)
+        stop.ended(worker)
+    dump(owner.scratch / "stopped-run.json", stopped)
+    # The settlement that was going on is finished, and nothing new begins.
+    expect("The details", owner.shop.details, [*SETTLING, "paged"])
+    expect(
+        "The stopped run",
+        (
+            stopped["status"],
+            stopped["status_reason"],
+            stopped["counts"].get("review"),
+        ),
+        ("needs_review", "sale_unconfirmed", review(1, "queue_completed")),
+    )
+    at_stop = owner.state("1-stopped")
+    expect_state(
+        "After the owner's Stop",
+        at_stop,
+        shop_events=SETTLED_FIRST,
+        shop_sales=list(SETTLED_LABELS),
+        browsers=1,
+        quota={"seen": 1, "third": 1},
+        receipts=["seen", "third"],
+        journal=[["paged", 0]],
+        items={"seen": "done", "third": "done", "paged": "held", "free": "pending"},
+        holds={"seen": ["sold", True], "paged": UNCERTAIN},
+    )
+    expect("The later pages", owner.shop.ledger.later_pages, [])
+    expect("The owner's list", owner.open_reasons(), {"paged": PAGES_UNSEEN})
+    row = owner.run(other)
+    expect("The other run", (row["status"], row["started_at"]), ("queued", None))
+
+    with owner.supervisor("restarted-worker.log", stop.fresh()) as worker:
+        row = owner.finished(other)
+        expect("The other run", (row["status"], row["counts"]), SOLD_ONE)
+        waiting = waits_for_the_owner(
+            owner,
+            stop,
+            worker,
+            at_stop,
+            {"paged": PAGES_UNSEEN},
+            {"seen": "done", "third": "done", "paged": "held", "second": "pending"},
+        )
+    owner_ends_it(owner, stop, waiting, ["paged"], at_stop, ["free", "more"])
+    expect("The batch items", owner.state("4-end")["items"], {})
+
+
+def settle_kill(owner: Rehearsal) -> None:
+    """The worker is killed while the run's own check settles, before any decision."""
+    owner.shop.paged = {"paged"}
+    batch = owner.batch(FIRST, *SETTLED_LABELS)
+    stop = StopFiles(owner.scratch)
+    settling, killed = Event(), Event()
+
+    def wait_for_the_kill() -> None:
+        if owner.shop.details == SETTLING:
+            settling.set()
+            killed.wait(RUN_SECONDS)
+
+    owner.shop.on_detail = wait_for_the_kill
+    try:
+        with owner.supervisor("worker.log"):
+            first = owner.queue(FIRST, batch, "kill-first")
+            if not settling.wait(RUN_SECONDS):
+                raise AssertionError("The settlement never read Rekap")
+    finally:
+        killed.set()
+    owner.shop.on_detail = None
+    expect("The details", owner.shop.details, SETTLING)
+    at_kill = owner.state("1-killed")
+    # Only the sale that the shop confirmed itself is counted. Nothing is decided.
+    expect_state(
+        "After the kill",
+        at_kill,
+        shop_events=SETTLED_FIRST,
+        shop_sales=list(SETTLED_LABELS),
+        browsers=1,
+        quota={"third": 1},
+        receipts=["third"],
+        journal=[["paged", 0], ["seen", 0]],
+        items=dict.fromkeys(SETTLED_LABELS, "in_run"),
+        holds={},
+    )
+
+    with owner.supervisor("restarted-worker.log", stop.fresh()) as worker:
+        # The next start only records what the dead run left open.
+        waiting = waits_for_the_owner(
+            owner,
+            stop,
+            worker,
+            at_kill,
+            {"seen": None, "paged": None},
+            # The dead run never closed its batch, so its confirmed customer is pending.
+            {"seen": "held", "third": "pending", "paged": "held", "second": "pending"},
+        )
+        row = owner.run(first)
+        expect(
+            "The killed run",
+            (row["status"], row["status_reason"], row["counts"]),
+            (
+                "needs_review",
+                "worker_stopped_during_run",
+                {"review": review(2, "run_interrupted")},
+            ),
+        )
+    owner_ends_it(owner, stop, waiting, ["seen", "paged"], at_kill, ["more"])
+
+    # The rest of the killed batch: its confirmed customer is already counted.
+    ended = owner.state("4-owner-answered")
+    left = {"seen": "done", "third": "pending", "paged": "done"}
+    expect("The batch items", ended["items"], left)
+    with owner.supervisor("again-worker.log", stop.fresh()) as worker:
+        again = owner.finished(owner.queue(FIRST, batch, "kill-again"))
+        dump(owner.scratch / "again-run.json", again)
+        stop.now()
+        stop.ended(worker)
+    unchanged = ("shop_events", "shop_sales", "quota", "receipts", "journal", "holds")
+    expect_state(
+        "After the killed batch ran again",
+        owner.state("5-again"),
+        **{key: ended[key] for key in unchanged},
+        items={},
+    )
+    expect("The batch", owner.http("GET", "/batches/" + batch)["status"], "finished")
+
+
+def waits_for_the_owner(
+    owner: Rehearsal,
+    stop: StopFiles,
+    worker: Any,
+    before: dict[str, Any],
+    uncertain: Mapping[str, str | None],
+    items: dict[str, str],
+) -> str:
+    """A restarted worker serves the other operator, and leaves this one to the owner.
+
+    Returns the run that waits for that.
+    """
+    waiting = owner.queue(FIRST, owner.batch(FIRST, "second"), "settle-waiting")
+    owner.sells(SECOND, "more")
+    owner.waits_for(waiting, len(uncertain))
+    expect("The owner's list", owner.open_reasons(), uncertain)
+    stop.now()
+    stop.ended(worker)
+    restarted = owner.state("2-restarted")
+    # No login, no sale and no other request for the operator with the uncertain sales.
+    expect(
+        "The waiting operator's requests",
+        restarted["shop_requests"][FIRST],
+        before["shop_requests"][FIRST],
+    )
+    expect_state(
+        "After the restart",
+        restarted,
+        journal=before["journal"],
+        decisions=[],
+        items=items,
+    )
+    expect(
+        "The waiting operator's quota",
+        {k: v for k, v in restarted["quota"].items() if CUSTOMERS[k][0] == FIRST},
+        before["quota"],
+    )
+    return waiting
+
+
+def owner_ends_it(
+    owner: Rehearsal,
+    stop: StopFiles,
+    waiting: str,
+    uncertain: list[str],
+    before: dict[str, Any],
+    others: list[str],
+) -> None:
+    """The owner confirms each uncertain sale once, and only then the next run starts."""
+    events = owner.open_events()
+    with owner.supervisor("last-worker.log", stop.fresh()) as worker:
+        for label in uncertain:
+            sold_at = owner.shop.publish(label)
+            owner.applied(owner.decide(label, events[label], sold_at=sold_at))
+        resumed = owner.finished(waiting)
+        expect("The waiting run", (resumed["status"], resumed["counts"]), SOLD_ONE)
+        stop.now()
+        stop.ended(worker)
+    sales = [*SETTLED_LABELS, *others, "second"]
+    expect_state(
+        "At the end",
+        owner.state("3-resumed"),
+        shop_events=[
+            *before["shop_events"],
+            *(event for label in others for event in one_sale(SECOND, label)),
+            *one_sale(FIRST, "second"),
+        ],
+        shop_sales=sales,
+        browsers=2 + len(others),
+        quota=dict.fromkeys(sales, 1),
+        receipts=sorted(sales),
+        journal=[],
+        holds={"seen": ["sold", True], "paged": ["sold", True]},
+        decisions=[("confirmed", "succeeded")] * len(uncertain),
+    )
+
+
 class StopFiles:
     """The owner's Stop, as the launcher does it: one new control file for each start."""
 
@@ -516,6 +773,10 @@ class StopFiles:
     def ended(self, worker: Any) -> None:
         """The supervisor ended by itself, without an error, and left no process."""
         expect("The stopped worker's exit code", worker.wait(60), 0)
+        # Windows may still be ending the last browser process.
+        deadline = monotonic() + 10
+        while worker.active_processes() and monotonic() < deadline:
+            sleep(0.1)
         expect("The processes that are left", worker.active_processes(), 0)
 
     def _path(self) -> Path:

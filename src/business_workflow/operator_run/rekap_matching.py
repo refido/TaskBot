@@ -31,6 +31,13 @@ class RekapError(ValueError):
     """A fixed diagnostic code with no wire data."""
 
 
+class SaleNotSelectable(RekapError):
+    """The page lists the customer more than once, so this sale's detail was not opened.
+
+    It concerns one sale only: the reader can go on with the next one (F845).
+    """
+
+
 def normal_name(value: str) -> str:
     return unicodedata.normalize("NFC", " ".join(value.split()).casefold())
 
@@ -236,7 +243,12 @@ def detail_matches(payload: object, candidate: RekapRow) -> bool:
         # Not exactly one sale and the end of the list. Nobody has seen what the shop sends
         # then, so nothing reads further (Rekap pilot Q11).
         raise RekapError("detail_pagination_unverified")
-    row = obj(transactions[0])
+    return transaction_matches(transactions[0], candidate)
+
+
+def transaction_matches(transaction: object, candidate: RekapRow) -> bool:
+    """Whether one listed transaction is the sale of this row, valid and not cancelled."""
+    row = obj(transaction)
     raw_id = row.get("transactionIdUnique")
     receipt = RECEIPT.fullmatch(raw_id) if isinstance(raw_id, str) else None
     if receipt is None:

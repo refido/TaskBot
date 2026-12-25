@@ -190,6 +190,7 @@ class RekapLedger:
         dashboard_goto: str | None = None,
         rotating_ids: bool = False,
         sign_out: str | None = None,
+        detail_page_size: int | None = None,
     ) -> None:
         assert dashboard_goto in (None, *DASHBOARD_GOTO_CASES)
         self.dashboard_goto = dashboard_goto
@@ -221,6 +222,12 @@ class RekapLedger:
         self.lag = lag
         self.outcome = outcome
         self.paginated = paginated
+        # List every sale of the customer on the requested days, newest first and this
+        # many on a page. Invented like `paginated`: the shop's own later pages have
+        # never been seen (Rekap pilot Q11).
+        self.detail_page_size = detail_page_size
+        # The cursor of every request for a later page that reached the shop.
+        self.later_pages: list[str] = []
         # Give every report row a new `customerReportId` in each response, and answer
         # a detail read for any ID issued so far.
         self.rotating_ids = rotating_ids
@@ -312,6 +319,12 @@ class RekapLedger:
             }
         requested = params["customerReportId"][0]
         requested = self.issued_ids.get(requested, requested)
+        if "cursor" in params:
+            self.later_pages.append(params["cursor"][0])
+        if self.detail_page_size is not None:
+            return self._detail_page(
+                rows, requested, int(params.get("cursor", ["0"])[0])
+            )
         by_id = [sale for sale in rows if sale.report_id == requested]
         transactions = [sale.transaction() for sale in by_id]
         # Synthetic pagination only. Neither the parameter nor cursor meaning has
@@ -328,6 +341,44 @@ class RekapLedger:
                 },
             }
         }
+
+    def _detail_page(
+        self, rows: list[Sale], requested: str, start: int
+    ) -> dict[str, object]:
+        numbers = {sale.number for sale in rows if sale.report_id == requested}
+        listed = [sale for sale in rows if sale.number in numbers]
+        end = start + (self.detail_page_size or 0)
+        return {
+            "data": {
+                "data": [sale.transaction() for sale in listed[start:end]],
+                "meta": {"endCursor": end < len(listed), "pageCursor": f"{end:094}"},
+            }
+        }
+
+
+class CounterSaleLedger(RekapLedger):
+    """The customer of every sale also buys at the counter, an hour apart on the same day.
+
+    An hour is more than the longest attempt that TaskBot accepts (15 minutes), so no
+    attempt owns the counter sale. Its time comes from the sale itself, so the start and
+    the length of a test do not matter, and neither does midnight.
+    """
+
+    def add(
+        self,
+        operator: str,
+        number: str,
+        name: str = CUSTOMER_NAME,
+        *,
+        when: datetime | None = None,
+        lag: float | None = None,
+    ) -> Sale:
+        sale = super().add(operator, number, name, when=when, lag=lag)
+        counter = sale.when - timedelta(hours=1)
+        if counter.date() != sale.when.date():
+            counter = sale.when + timedelta(hours=1)
+        super().add(operator, number, name, when=counter, lag=lag)
+        return sale
 
 
 SCRIPT = """
@@ -429,7 +480,10 @@ function recap() {
 function customer(id) {
   history.pushState({},'',detail);
   mount.innerHTML = '<h2>Identitas Pelanggan</h2><h2>Riwayat Transaksi</h2>';
-  read(detailAPI,{customerReportId:id}).catch(() => {});
+  // Ask for the next page unasked, as the shop's own page might. The guard must stop it.
+  const next = meta => meta.endCursor &&
+    read(detailAPI,{customerReportId:id,cursor:meta.pageCursor}).then(x => next(x.data.meta));
+  read(detailAPI,{customerReportId:id}).then(x => next(x.data.meta)).catch(() => {});
 }
 document.querySelector('#report-tile')?.addEventListener('click', overview);
 if (location.pathname === report) overview();

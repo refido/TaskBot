@@ -11,6 +11,7 @@ from src.business_workflow.operator_run.rekap_matching import (
     Attempt,
     RekapError,
     RekapRow,
+    SaleNotSelectable,
     Verdict,
     detail_matches,
     instant,
@@ -305,7 +306,8 @@ class Comparison:
             else:
                 set_result(result, verdict="ambiguous", reason="detail_conflict")
         except RekapError as exc:
-            if str(exc) == "detail_pagination_unverified":
+            unproven = str(exc) == "detail_pagination_unverified"
+            if unproven or isinstance(exc, SaleNotSelectable):
                 set_result(result, verdict="ambiguous", reason=str(exc))
             else:
                 set_result(result, verdict="error", reason=str(exc))

@@ -132,6 +132,7 @@ module = [
     "src.business_workflow.operator_run",
     "src.business_workflow.operator_run.account_runner",
     "src.business_workflow.operator_run.process_account",
+    "src.business_workflow.operator_run.rekap_detail_pages",
     "src.business_workflow.operator_run.rekap_history",
     "src.business_workflow.operator_run.rekap_in_run",
     "src.business_workflow.operator_run.rekap_observation",

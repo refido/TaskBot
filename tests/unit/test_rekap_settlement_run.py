@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,7 +25,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
-from rekap_fixture import WIB, RekapLedger
+from rekap_fixture import CUSTOMER_NAME, TYPES, WIB, CounterSaleLedger, RekapLedger
 from settlement_run import (
     OPERATOR,
     LedgerReader,
@@ -45,7 +45,12 @@ from src.business_workflow.operator_run.rekap_in_run import (
     SettlementResult,
     receipt_evidence,
 )
-from src.business_workflow.operator_run.rekap_matching import RekapError
+from src.business_workflow.operator_run.rekap_matching import (
+    Attempt,
+    RekapError,
+    RekapRow,
+    SaleNotSelectable,
+)
 from src.business_workflow.operator_run.rekap_receipt import (
     ReceiptCapture,
     ReceiptRecorder,
@@ -479,9 +484,10 @@ def test_one_shop_row_never_settles_two_attempts(world: World) -> None:
     assert world.batch == [(second, "unverified_hold")]
 
 
-def _settle(world: World, caller: str) -> None:
+def _settle(world: World, caller: str, *, held: bool = True) -> None:
     if caller == "command":
-        assert world.reconcile("--apply") == command.EXIT_HELD
+        code = command.EXIT_HELD if held else command.EXIT_OK
+        assert world.reconcile("--apply") == code
         return
     syncer = world.syncer()
     journal = syncer._require_journal()
@@ -532,6 +538,106 @@ def test_a_sale_from_before_the_click_is_not_this_attempt(
     _settle(world, caller)
     assert world.quota == [] and world.acknowledged == []
     assert world.batch == [(held, "unverified_hold")]
+
+
+@pytest.mark.parametrize("caller", ["command", "run"])
+def test_a_sale_that_the_page_cannot_select_leaves_the_others_to_settle(
+    world: World, caller: str
+) -> None:
+    """F845: before, the browser's own error ended the session and held every sale."""
+    listed_twice, sold = world.stopped((FIRST, True), (SECOND, True))
+    detail = LedgerReader.detail
+
+    def select(reader: LedgerReader, day: date, row: RekapRow) -> object:
+        if row.mask.endswith(FIRST[-3:]):
+            raise SaleNotSelectable("search_attribution_ambiguous")
+        return detail(reader, day, row)
+
+    world.monkeypatch.setattr(LedgerReader, "detail", select)
+    _settle(world, caller)
+    assert world.batch == [(listed_twice, "unverified_hold"), (sold, "sold")]
+    assert [row["nik"] for row in world.quota] == [SECOND]
+    assert world.acknowledged == [sold]
+    stored = read_effects(world.run.folder)
+    assert stored is not None
+    assert stored.records[listed_twice].effect.reason == "insufficient_evidence"
+
+
+@pytest.mark.parametrize(
+    "sold",
+    [
+        "2026-12-31T12:00:00",
+        "2026-12-31T23:59:59.999999",
+        "2027-01-01T00:00:00",
+        "2027-01-01T00:00:30",
+        "2027-01-01T00:59:59.999999",
+        "2027-01-01T01:00:00",
+    ],
+)
+def test_a_counter_sale_stays_on_the_day_of_the_sale(sold: str) -> None:
+    """The browser test of F845 needs both rows on one day and only one in the attempt,
+    whenever it runs. The sale is added as the dummy shop adds a browser sale."""
+    when = datetime.fromisoformat(sold).replace(tzinfo=WIB)
+    ledger = CounterSaleLedger()
+    sale = ledger.add(OPERATOR, FIRST, when=when)
+    reader = LedgerReader(ledger)
+    days = [when.date() + timedelta(days=n) for n in (-1, 0, 1)]
+    assert [len(reader.search(day, FIRST)) for day in days] == [0, 2, 0]
+    skew, limit = 60, 900  # The highest values that the settings accept.
+    longest = timedelta(seconds=limit)
+    for started, finished in ((when - longest, when), (when, when + longest)):
+        attempt = Attempt(
+            None, FIRST, CUSTOMER_NAME, TYPES[0], started, when, finished, False
+        )
+        (owned,) = attempt.candidates(reader.search(when.date(), FIRST), skew, limit)
+        assert owned.report_id == sale.report_id
+
+
+def _late_puzzle_result(world: World, number: str, *, second: int) -> datetime:
+    """F836: the report says the puzzle failed, but the shop has the sale."""
+    started = world.run.started + timedelta(seconds=second)
+    row = {
+        "nik": number,
+        "nama_pengguna": CUSTOMER_NAME,
+        "jenis_pengguna": TYPES[0],
+        "status": "failed_puzzle_solve",
+        "error_label": "",
+        "started_at": started.isoformat(timespec="seconds"),
+        "finished_at": (started + timedelta(seconds=20)).isoformat(timespec="seconds"),
+    }
+    with (world.run.folder / "items.jsonl").open("a", encoding="utf-8") as items:
+        items.write(json.dumps(row) + "\n")
+    return world.ledger.add(OPERATOR, number, when=started + timedelta(seconds=15)).when
+
+
+@pytest.mark.parametrize("caller", ["command", "run"])
+@pytest.mark.parametrize("sold", [True, False])
+def test_a_late_puzzle_result_of_the_same_customer_is_not_the_held_sale(
+    world: World, caller: str, sold: bool
+) -> None:
+    """The customer was tried again two minutes later, and that sale was held."""
+    (event,) = world.stopped((FIRST, sold))
+    unnoticed = _late_puzzle_result(world, FIRST, second=-120)
+    _settle(world, caller, held=not sold)
+    assert world.batch == [(event, "sold" if sold else "unverified_hold")]
+    taken = [datetime.fromisoformat(row["finished_at"]) for row in world.quota]
+    assert taken == ([world.run.sales[0].sold_at] if sold else [])
+    assert unnoticed not in taken
+
+
+@pytest.mark.parametrize("caller", ["command", "run"])
+@pytest.mark.parametrize("second", [180, 3], ids=["outside", "inside_a_window"])
+def test_a_late_puzzle_result_of_another_customer_settles_and_reports_nothing(
+    world: World, caller: str, second: int
+) -> None:
+    """Its shop sale stays unnoticed, or holds the day of the attempt that it touches."""
+    (held,) = world.stopped((FIRST, True))
+    _late_puzzle_result(world, SECOND, second=second)
+    inside = second == 3
+    _settle(world, caller, held=inside)
+    assert [row["nik"] for row in world.quota] == ([] if inside else [FIRST])
+    # Neither the settlement nor the owner's review list ever names the other customer.
+    assert {event for event, _ in world.batch} == {held}
 
 
 @pytest.mark.parametrize("caller", ["command", "run"])
