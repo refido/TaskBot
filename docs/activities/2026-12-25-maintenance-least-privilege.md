@@ -4,21 +4,21 @@
 `31a2a04`. Everything ran on private PostgreSQL 18 servers with synthetic rows. Nothing touched the real shop, a real
 database, its logins, a real dotenv file or the shared test server.
 
-**Status:** every maintenance task passes with its smallest rights, and both read-only logins are refused for every write.
-**Nothing is changed in the real database.** A worker login that is no superuser is ready as a proposal and waits for the
-owner ([Database Q31](../plans/2026-11-26-plan-owner-questions-and-answers.md#database-q31--login-worker-dengan-hak-terbatas)).
+**Status:** every maintenance task passes with its smallest rights, and both read-only logins are refused for every write
+to the database. **This work changed nothing in the real database.** A worker login that is no superuser is a proposal. It
+is not approved and waits for the owner ([Database Q31](../plans/2026-11-26-plan-owner-questions-and-answers.md#database-q31--login-worker-dengan-hak-terbatas)).
 
 ## Answer in short
 
 | Question | Answer |
 | --- | --- |
 | Do preview, apply and restore of a deduplication work under a dedicated maintenance login? | **Apply and restore: yes**, through the real API and worker. **Preview:** the SQL script previews and applies under one such login. The API's preview refuses it on purpose, because `DB_PREVIEW_USER` must not be able to write |
-| Is the read-only login refused for each write? | Yes, for all 24 writing tasks and all 34 owner steps, and nothing changed. The same holds for a login that may read every table |
+| Is the read-only login refused for each write? | Yes, for all 24 writing tasks and all 34 owner steps, and nothing in the database changed. The same holds for a login that may read every table. The quota journal on the PC is not part of the database, and [one refused command changed it](#what-unchanged-covers) |
 | Which other maintenance tasks exist, and what do they need? | [29 tasks](#the-tasks-and-their-smallest-rights) and [the owner's steps](#the-owners-own-steps) |
 | Are the guides' grants enough for a worker that is no superuser? | **No.** They are enough for 3 of its 19 tasks ([F842](#f842--verified--the-guides-grants-are-not-enough-for-a-worker-that-is-no-superuser)). With [the proposal](#the-proposed-worker-login) all 19 pass |
 
-This matters because the owner's `DB_USER` is a superuser (DEC-087). For a superuser every privilege check passes, so the
-real database never showed what is missing.
+This matters because the owner reported on 2026-12-15 that `DB_USER` was a superuser (DEC-087). Whether it still is was not
+checked here. For a superuser every privilege check passes, so such a database cannot show what is missing.
 
 ## Run it again
 
@@ -44,8 +44,8 @@ expected one and no superuser.
   goes on after a refusal, so its own message is not enough.
 - **Smallest:** when any single right is taken away, the server or TaskBot refuses something and names it. Time running
   out, or any other failure, is no proof.
-- **Refused:** the read-only login tries the same prepared work first. Every row, table, function and right is compared
-  before and after. Then the task's own login does that work.
+- **Refused:** the read-only login tries the same prepared work first. Every row, table, function and right in the
+  database is compared before and after. Then the task's own login does that work.
 
 ## The tasks and their smallest rights
 
@@ -88,9 +88,17 @@ worker, and the number counts everything.
 `Recovery: deliver`, `record as sold` and the other tasks for one operator were tried with Operator 1. Operator 2 needs the
 same on its own table.
 
-**One refusal still changes the PC:** with a login that may only read, `recover_quota … confirmed` marks the sale as sold
-in the quota journal on the PC, and the next `drain` delivers it. That is how the journal is meant to work. The database
-stayed the same.
+### What "unchanged" covers
+
+**Only the database.** The quota journal is a file on the PC, and no database right protects it. The entries of the
+journal were compared for every task too:
+
+- **One refused command changed them.** With the login that may read every table, `recover_quota … confirmed` marked the
+  sale as sold in the journal before the database refused the rest. The next `drain` with enough rights delivers it. That
+  is how the journal is meant to work.
+- **The other 57 attempts left them alone,** the same command with the preview login included.
+
+Other files on the PC, such as logs, were not compared.
 
 ### The owner's own steps
 
@@ -107,24 +115,35 @@ The owner of the tables needs no superuser right for any of these. Both read-onl
 
 ## The proposed worker login
 
-`DB_USER` stops being a superuser. The owner's login stays for installing, undoing, restoring and backups. **Not created
-anywhere yet.** These are the rehearsed statements, besides the grants that the guides already name:
+**Not approved, and created only on the test server.** `DB_USER` would become a login that is no superuser, and the
+owner's login would stay for installing, undoing, restoring and backups. No one should run these statements before the
+owner answers Database Q31 with yes.
+
+| | One task lacks a right | The full proposal |
+| --- | --- | --- |
+| Purpose | Repair that task | One login for all 19 tasks of `DB_USER` and for sales. [A real sale was not tried](#not-proven) |
+| Rights besides the guides' grants | Only what [its row](#the-tasks-and-their-smallest-rights) lists for `OPERATOR_1`, `OPERATOR_2`, `CREATE` and, for the import, `operator_credential`. Deduplication: `SELECT` and `DELETE` on the two tables | The statements below |
+| Before it | The DBA reviews the missing right | The owner approves Database Q31 |
+
+The full proposal, besides the grants that the guides already name:
 
 ```sql
+-- PROPOSAL (Database Q31). Do not run it before the owner has approved it.
 GRANT USAGE, CREATE ON SCHEMA public TO taskbot_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public."OPERATOR_1", public."OPERATOR_2" TO taskbot_worker;
 ```
 
-Only while importing the settings file:
+Only while importing the settings file, and under the same condition:
 
 ```sql
+-- PROPOSAL (Database Q31). Do not run it before the owner has approved it.
 GRANT INSERT, UPDATE ON taskbot_app.operator_credential TO taskbot_worker;
 REVOKE INSERT, UPDATE ON taskbot_app.operator_credential FROM taskbot_worker;
 ```
 
 **A separate login only for deduplication is possible, but I advise against it.** A worker with that login applied a
 deduplication here. TaskBot has one `DB_USER` for its worker, though. A second worker would also pick up queued runs, which
-its login may not store. Doing it safely needs a code change, and the login above already lacks everything that a superuser has.
+its login may not store. Doing it safely needs a code change, and the login above has no superuser rights either way.
 
 **What the login does not solve:** it can delete customer rows, because deduplication has to. A table that the worker
 creates belongs to the worker, so the owner must take it over before the next migration that changes it.
@@ -134,10 +153,11 @@ creates belongs to the worker, so the owner must take it over before the next mi
 ### F842 · VERIFIED · The guides' grants are not enough for a worker that is no superuser
 
 No grant in the guides or migrations gives the worker login a right on `OPERATOR_1` or `OPERATOR_2`. The deduplication guide
-asked to check `SELECT` and `DELETE`, but did not say how to give them. With the documented grants alone, 16 of the 19
-tasks of `DB_USER` were refused. Only the start of the worker, `recover_quota … sales` and `--release-unowned` worked.
-**Open** until the owner answers Database Q31. Today's superuser is not affected. The
-[API guide](../guides/operator-api-guide.md#rights-of-a-worker-login-that-is-no-superuser) now has the statements.
+checks `SELECT` and `DELETE` there and leaves a missing one to the DBA's review. With the documented grants alone, 16 of
+the 19 tasks of `DB_USER` were refused. Only the start of the worker, `recover_quota … sales` and `--release-unowned`
+worked. A login that is a superuser is not affected. **Open** until the owner answers Database Q31. The
+[API guide](../guides/operator-api-guide.md#rights-of-a-worker-login-that-is-no-superuser) keeps the DBA's review, names the
+few rights that one task can lack, and shows the full statements as a proposal.
 
 ### F843 · VERIFIED · A worker needs CREATE on the schema although every table exists
 
@@ -156,7 +176,8 @@ the right.
 ## Not proven
 
 - **A real sale with the proposed login.** Deliveries, corrections and voids were tried. A run from login to receipt was not.
-- **The real database.** Its owner, its rights and any object that TaskBot does not know were not looked at.
+- **The real database.** Its owner, its rights, whether `DB_USER` is still a superuser, and any object that TaskBot does
+  not know were not looked at.
 - **Tasks that sign in to the shop:** session export, Rekap capture and `rekap_reconcile.py`. Their jobs use the same queue
   table as the other maintenance jobs.
 - **Every stored case.** The lists are the smallest for the prepared rows. A right that only another case needs would be
@@ -168,6 +189,8 @@ the right.
 | --- | --- | --- |
 | Acceptance in a clean checkout, `clean: true` | `0ae27e9` | 493 claims hold and none fails, 8 min 23 s of checks |
 | Four deliberate faults in the affected checks: a preview login that may delete, a proposal without `CREATE`, a right too many and a right too few | `0ae27e9` plus the faults | The claims that name them failed, five in all. The other 130 held |
+| One-off check of the narrow rights, with a script that is not in the repository: the guides' grants plus only the task's own row | `0ae27e9` | All 19 tasks of `DB_USER` pass. Without their row, the 16 of F842 are refused |
+| One-off run of the SQL printed in the API guide and in this note, word for word, with the DBA's checks before and after | `0ae27e9` and these documents | Six claims hold: deduplication with the narrow and with the full rights, two recovery tasks, the import, and its refusal after the `REVOKE` |
 | [Rehearsal of #20](2026-12-24-queue-adoption-rehearsal.md), which uses the same private server | `0ae27e9` | 54 claims hold, with its 403 queue tests |
 | Unit and harness tests, in three parts | `0ae27e9` | 3,802 passed, 4 skipped because they need the Windows right to make symlinks |
 | Ruff and mypy on the whole repository | `0ae27e9` | Clean |

@@ -40,7 +40,7 @@
 - **Ditambahkan dan dijawab 2026-12-24, mode privasi nomor kustomer.** GUI Q10 (sampai kapan mode ini mati) dan GUI Q11 (nomor di Recovery), dijawab hari itu (DEC-108). [GUI Q10](#gui-q10--sampai-kapan-mode-privasi-mati) · [Perubahan](../activities/2026-12-24-gui-number-privacy-mode.md)
 - **Dijawab 2026-12-25.** Test migration Q4–Q11 (gerbang tes, Swagger offline, CI, tes lama, jam tetap, urutan jurnal dan tes 100 ms): pilihan 2, "Perkuat bukti lokal dan dukung Swagger offline" (DEC-109). Golden master eksternal tetap wajib. [Test migration Q4](#test-migration-q4--when-should-the-repo-harness-become-the-gate) · [Perubahan](../activities/2026-12-25-test-gate-evidence.md)
 - **Ditambahkan 2026-12-24, adopsi skema.** Database Q30 (adopsi skema dan penulis ternormalisasi, #20). Owner meminta gladinya lebih dulu (DEC-106), dan gladi itu selesai. Ya atau tidaknya belum dijawab dan tidak menahan apa pun. [Database Q30](#database-q30--adopsi-skema-dan-penulis-ternormalisasi) · [Gladi](../activities/2026-12-24-queue-adoption-rehearsal.md)
-- **Ditambahkan 2026-12-25, login worker.** Database Q31 (mengganti `DB_USER` superuser dengan login berhak terbatas, #23). Tidak menahan apa pun. [Database Q31](#database-q31--login-worker-dengan-hak-terbatas) · [Bukti](../activities/2026-12-25-maintenance-least-privilege.md)
+- **Ditambahkan 2026-12-25, login worker.** Database Q31 (login berhak terbatas untuk `DB_USER`, #23). Tidak menahan apa pun. [Database Q31](#database-q31--login-worker-dengan-hak-terbatas) · [Bukti](../activities/2026-12-25-maintenance-least-privilege.md)
 
 ### Confirmations
 
@@ -498,8 +498,8 @@ The previous scheme—involving pgAdmin queries, spreadsheets, or exports—is n
 
 #### Database Q31 · Login worker dengan hak terbatas
 
-**Q:** `DB_USER` sekarang superuser, jadi satu kesalahan di worker bisa mengubah seluruh server PostgreSQL. Bolehkah worker memakai login baru yang hanya punya hak yang diperlukan? Ditambahkan 2026-12-25 dari [#23](https://github.com/refido/TaskBot/issues/23).\
-**S:** Ya, satu login terbatas untuk semua tugas worker, setelah satu run yang Anda awasi. Login lama tetap dipakai untuk migrasi, undo, restore dan backup. Login terpisah khusus deduplikasi tidak saya sarankan, karena TaskBot hanya punya satu `DB_USER` untuk worker dan pemisahannya perlu perubahan kode. [Hak yang diusulkan](../activities/2026-12-25-maintenance-least-privilege.md#the-proposed-worker-login)\
+**Q:** Pada 15 Desember `DB_USER` tercatat sebagai superuser (DEC-087). Bila masih begitu, satu kesalahan di worker bisa mengubah seluruh server PostgreSQL. Bolehkah worker memakai login baru yang hanya punya hak yang diperlukan? Ditambahkan 2026-12-25 dari [#23](https://github.com/refido/TaskBot/issues/23).\
+**S:** Ya, satu login terbatas untuk semua tugas worker, setelah satu run yang Anda awasi. Login lama tetap dipakai untuk migrasi, undo, restore dan backup. Login terpisah khusus deduplikasi tidak saya sarankan, karena TaskBot hanya punya satu `DB_USER` untuk worker dan pemisahannya perlu perubahan kode. Haknya baru usulan dan tidak dijalankan sebelum Anda menjawab ya. [Hak yang diusulkan](../activities/2026-12-25-maintenance-least-privilege.md#the-proposed-worker-login)\
 **A:**
 
 ### Project structure plan questions
