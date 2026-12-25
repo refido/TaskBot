@@ -8,7 +8,6 @@ import json
 import sys
 import time
 from importlib.metadata import version
-from importlib.util import find_spec
 from typing import Any
 
 import cv2
@@ -18,7 +17,8 @@ from cryptography.fernet import Fernet
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-from src.puzzle_solving.image_matching.puzzle_solver import PuzzleSolver
+from scripts import rekap_capture
+from src.puzzle_solving.image_matching import puzzle_solver
 
 PIECE = 60
 LOCKED = (
@@ -52,11 +52,11 @@ def puzzle(seed: int) -> str:
     x, y = int(random.integers(80, 290)), int(random.integers(5, 135))
     shape = np.zeros((PIECE, PIECE), np.uint8)
     cv2.rectangle(shape, (8, 16), (43, 51), 255, -1)
-    cv2.circle(shape, (26, 14), 7, 255, -1)
+    cv2.circle(shape, (26, 14), 7, (255,), -1)
     around = np.s_[y : y + PIECE, x : x + PIECE]
     piece = np.dstack([picture[around], shape])
     picture[around][shape > 0] //= 2
-    solver = PuzzleSolver("", "", None, gap_image=piece, bg_image=picture)
+    solver = puzzle_solver.PuzzleSolver("", "", None, gap_image=piece, bg_image=picture)
     try:
         return repr(solver.discern_xy())
     except ValueError as error:
@@ -89,7 +89,7 @@ def main() -> None:
                 "python": sys.version.split()[0],
                 "executable": sys.executable,
                 "path": sys.path,
-                "source": getattr(find_spec("src"), "origin", None),
+                "sources": [puzzle_solver.__file__, rekap_capture.__file__],
                 "versions": {name: version(name) for name in LOCKED},
                 "opencv": cv2.__version__,
                 "libpq": psycopg2.__libpq_version__,

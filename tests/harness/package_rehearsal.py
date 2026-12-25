@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import file_digest
@@ -36,10 +36,17 @@ from isolation import PROJECT, check_dotenv, system_environment
 from limited_logins import Trial
 from loopback import bind_loopback
 from maintenance_acceptance import PORT, STANDING, prepare, served
-from process_watch import Watch, contain, members, wait_until_gone, watching
+from process_watch import (
+    WINDOWS,
+    Watch,
+    contain,
+    injected,
+    members,
+    wait_until_gone,
+    watching,
+)
 from shop import DummyShop
 
-WINDOWS = Path(os.environ["SYSTEMROOT"])
 COMMAND_PROMPT = WINDOWS / "System32/cmd.exe"
 OPERATOR = "operator_01"
 # Two customers that the dummy shop turns away before a sale, each for another reason.
@@ -67,6 +74,8 @@ class Pilot:
     trial: Trial
     shop: DummyShop
     port: int
+    postgres: Path
+    others: set[Path]  # Software that loads its DLLs into every program of this PC.
     token: str = field(default_factory=lambda: token_urlsafe(32))
 
     @property
@@ -325,38 +334,51 @@ def stop(pilot: Pilot, known: set[int], claim: str = "") -> None:
 def check_what_ran(pilot: Pilot, watch: Watch, version: str, firefox: bool) -> None:
     """Every program and DLL is the package's or Windows' own. Every address is this PC."""
     package = pilot.version(version).resolve()
-    allowed = (package, WINDOWS.resolve())
-    foreign = {
-        str(file): program
-        for file, program in watch.files.items()
-        if not any(file.resolve().is_relative_to(root) for root in allowed)
-    }
+
+    def outside_of(files: Iterable[Path], *more: Path) -> list[str]:
+        roots = (package, WINDOWS, *more)
+        return sorted(
+            str(file)
+            for file in files
+            if not any(file.resolve().is_relative_to(root.resolve()) for root in roots)
+        )
+
+    names = {program.name for program in watch.programs}
     own = sum(file.resolve().is_relative_to(package) for file in watch.files)
-    remote = {address for _, _, address in watch.connections}
-    outside = {
-        address
-        for address in remote
-        if address.rpartition(":")[0] not in {HOST, "0.0.0.0", "[::1]", "[::]"}
-    }
-    ports = {int(address.rpartition(":")[2]) for address in remote} - {0}
-    seen = {
-        "programs": watch.programs,
-        "package_files": own,
-        "windows_files": len(watch.files) - own - len(foreign),
-        "foreign_files": foreign,
-        "looks": watch.looks,
-        "not_readable": len(watch.unreadable),
-    }
+    outside = sorted(
+        connection
+        for connection in watch.connections
+        if connection[1] not in {HOST, "0.0.0.0", "::1", "::"}
+    )
+    # The control: this watch does see the short connections to the database and the shop.
+    expected = {("python.exe", HOST, PORT)}
+    if firefox:
+        expected.add(("firefox.exe", HOST, pilot.shop.server_port))
     pilot.seen.check(
-        f"only files of {version} and of Windows were loaded",
-        not foreign and own > 0 and ("firefox.exe" in watch.programs) == firefox,
-        **seen,
+        f"only programs of {version} and of Windows ran",
+        not outside_of(watch.programs)
+        and "python.exe" in names
+        and ("firefox.exe" in names) == firefox,
+        programs={program.name: count for program, count in watch.programs.items()},
+        foreign=outside_of(watch.programs),
+    )
+    pilot.seen.check(
+        "and they loaded only DLLs of the package, of Windows and of what loads itself"
+        " into every program here",
+        not outside_of(watch.files, *pilot.others) and own > 0,
+        package_files=own,
+        all_files=len(watch.files),
+        foreign=outside_of(watch.files, *pilot.others),
+        loaded_into_every_program=outside_of(watch.files),
+        ended_before_a_look=sorted(watch.unreadable.values()),
     )
     pilot.seen.check(
         f"{version} connected to this PC only",
-        not outside and {PORT, *([pilot.shop.server_port] if firefox else [])} <= ports,
-        remote_addresses=len(remote),
-        outside=sorted(outside),
+        not outside and expected <= watch.connections,
+        outside=outside,
+        programs=sorted({name for name, _, _ in watch.connections}),
+        different_remote_ends=len(watch.connections),
+        looks=watch.looks,
     )
     pilot.seen.check(
         "nothing that the PC's user had set was used",
@@ -451,7 +473,7 @@ def first_version(pilot: Pilot) -> dict[str, Any]:
     pilot.seen.check("and a failed start leaves no process behind", not left)
 
     pilot.write_settings()
-    with watching(pilot.job) as watch:
+    with watching(pilot.job, pilot.postgres) as watch:
         first = start(pilot, "the older version starts and passes the health check")
         pilot.seen.facts["first_start_seconds_to_health"] = seconds_to_health(first)
         denied = HTTPConnection(HOST, pilot.port, timeout=10)
@@ -519,7 +541,7 @@ def update(pilot: Pilot, earlier: dict[str, Any]) -> dict[str, Any]:
         arrived.set()
         leave.wait(120)
 
-    with watching(pilot.job) as watch:
+    with watching(pilot.job, pilot.postgres) as watch:
         start(pilot, "the newer version starts and passes the health check")
         pilot.seen.check(
             "it shows the run of the older version",
@@ -575,7 +597,7 @@ def go_back(pilot: Pilot, runs: list[dict[str, Any]]) -> None:
     rows, files = pilot.trial.contents(), pilot.kept()
     pilot.expect("rollback works in one command", pilot.type("rollback"), 0, older)
     pilot.seen.check("both versions are kept", pilot.selected() == [older, newer])
-    with watching(pilot.job) as watch:
+    with watching(pilot.job, pilot.postgres) as watch:
         start(pilot, "the older version is healthy again")
         shown = [pilot.get(f"/runs/{run['run_id']}")["status"] for run in runs]
     check_what_ran(pilot, watch, older, firefox=False)
@@ -675,7 +697,8 @@ def compare_native(pilot: Pilot) -> None:
     roots = [Path(entry).is_relative_to(package) for entry in packaged["path"]]
     pilot.seen.check(
         "the packaged Python imports from the package only",
-        all(roots) and Path(packaged["source"]).is_relative_to(package),
+        all(roots)
+        and all(Path(file).is_relative_to(package) for file in packaged["sources"]),
         python=packaged["python"],
     )
     same = ("python", "versions", "opencv", "libpq", "secret", "puzzles")
@@ -749,9 +772,22 @@ def main() -> int:
             _, template = prepare(bench)
             rights = {name: STANDING for name in ("api", "preview")}
             with bench.trial(template, rights) as trial:
-                pilot = Pilot(folder, names[0], names[1], seen, job, trial, shop, port)
-                rehearse(pilot, chosen.older.resolve(), chosen.newer.resolve())
-            shop.shutdown()
+                pilot = Pilot(
+                    folder,
+                    names[0],
+                    names[1],
+                    seen,
+                    job,
+                    trial,
+                    shop,
+                    port,
+                    chosen.postgres.resolve(),
+                    injected(),
+                )
+                try:
+                    rehearse(pilot, chosen.older.resolve(), chosen.newer.resolve())
+                finally:
+                    shop.shutdown()
         passed = True
     finally:
         summary = {**seen.summary(), "finished": passed}
