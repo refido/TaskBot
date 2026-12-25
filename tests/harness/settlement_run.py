@@ -44,23 +44,23 @@ class LedgerReader:
         self.ledger = ledger
         self.operator = operator
 
-    def _read(self, path: str, day: date, **extra: str) -> object:
+    def read(self, path: str, day: date, **extra: str) -> object:
         params = {"startDate": [day.isoformat()], "endDate": [day.isoformat()]}
         params.update({key: [value] for key, value in extra.items()})
         return self.ledger.payload(self.operator, path, params)
 
     def day_payloads(self, day: date) -> tuple[object, object, object]:
         return (
-            self._read(SUMMARY, day),
-            self._read(REPORT, day, search=""),
-            self._read(SUMMARY, day),
+            self.read(SUMMARY, day),
+            self.read(REPORT, day, search=""),
+            self.read(SUMMARY, day),
         )
 
     def search(self, day: date, number: str) -> list[RekapRow]:
-        return report(self._read(REPORT, day, search=number), day)[1]
+        return report(self.read(REPORT, day, search=number), day)[1]
 
     def detail(self, day: date, row: RekapRow) -> object:
-        return self._read(DETAIL, day, customerReportId=row.report_id)
+        return self.read(DETAIL, day, customerReportId=row.report_id)
 
     def wait(self, seconds: int) -> None:
         pass

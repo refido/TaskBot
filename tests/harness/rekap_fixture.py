@@ -190,6 +190,7 @@ class RekapLedger:
         dashboard_goto: str | None = None,
         rotating_ids: bool = False,
         sign_out: str | None = None,
+        detail_page_size: int | None = None,
     ) -> None:
         assert dashboard_goto in (None, *DASHBOARD_GOTO_CASES)
         self.dashboard_goto = dashboard_goto
@@ -221,6 +222,12 @@ class RekapLedger:
         self.lag = lag
         self.outcome = outcome
         self.paginated = paginated
+        # List every sale of the customer on the requested days, newest first and this
+        # many on a page. Invented like `paginated`: the shop's own later pages have
+        # never been seen (Rekap pilot Q11).
+        self.detail_page_size = detail_page_size
+        # The cursor of every request for a later page that reached the shop.
+        self.later_pages: list[str] = []
         # Give every report row a new `customerReportId` in each response, and answer
         # a detail read for any ID issued so far.
         self.rotating_ids = rotating_ids
@@ -312,6 +319,12 @@ class RekapLedger:
             }
         requested = params["customerReportId"][0]
         requested = self.issued_ids.get(requested, requested)
+        if "cursor" in params:
+            self.later_pages.append(params["cursor"][0])
+        if self.detail_page_size is not None:
+            return self._detail_page(
+                rows, requested, int(params.get("cursor", ["0"])[0])
+            )
         by_id = [sale for sale in rows if sale.report_id == requested]
         transactions = [sale.transaction() for sale in by_id]
         # Synthetic pagination only. Neither the parameter nor cursor meaning has
@@ -326,6 +339,19 @@ class RekapLedger:
                     "endCursor": bool(self.paginated and not second),
                     "pageCursor": "p" * 94,
                 },
+            }
+        }
+
+    def _detail_page(
+        self, rows: list[Sale], requested: str, start: int
+    ) -> dict[str, object]:
+        numbers = {sale.number for sale in rows if sale.report_id == requested}
+        listed = [sale for sale in rows if sale.number in numbers]
+        end = start + (self.detail_page_size or 0)
+        return {
+            "data": {
+                "data": [sale.transaction() for sale in listed[start:end]],
+                "meta": {"endCursor": end < len(listed), "pageCursor": f"{end:094}"},
             }
         }
 

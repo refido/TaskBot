@@ -25,7 +25,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 
-from rekap_fixture import WIB, RekapLedger
+from rekap_fixture import CUSTOMER_NAME, TYPES, WIB, RekapLedger
 from settlement_run import (
     OPERATOR,
     LedgerReader,
@@ -479,9 +479,10 @@ def test_one_shop_row_never_settles_two_attempts(world: World) -> None:
     assert world.batch == [(second, "unverified_hold")]
 
 
-def _settle(world: World, caller: str) -> None:
+def _settle(world: World, caller: str, *, held: bool = True) -> None:
     if caller == "command":
-        assert world.reconcile("--apply") == command.EXIT_HELD
+        code = command.EXIT_HELD if held else command.EXIT_OK
+        assert world.reconcile("--apply") == code
         return
     syncer = world.syncer()
     journal = syncer._require_journal()
@@ -532,6 +533,53 @@ def test_a_sale_from_before_the_click_is_not_this_attempt(
     _settle(world, caller)
     assert world.quota == [] and world.acknowledged == []
     assert world.batch == [(held, "unverified_hold")]
+
+
+def _late_puzzle_result(world: World, number: str, *, second: int) -> datetime:
+    """F836: the report says the puzzle failed, but the shop has the sale."""
+    started = world.run.started + timedelta(seconds=second)
+    row = {
+        "nik": number,
+        "nama_pengguna": CUSTOMER_NAME,
+        "jenis_pengguna": TYPES[0],
+        "status": "failed_puzzle_solve",
+        "error_label": "",
+        "started_at": started.isoformat(timespec="seconds"),
+        "finished_at": (started + timedelta(seconds=20)).isoformat(timespec="seconds"),
+    }
+    with (world.run.folder / "items.jsonl").open("a", encoding="utf-8") as items:
+        items.write(json.dumps(row) + "\n")
+    return world.ledger.add(OPERATOR, number, when=started + timedelta(seconds=15)).when
+
+
+@pytest.mark.parametrize("caller", ["command", "run"])
+@pytest.mark.parametrize("sold", [True, False])
+def test_a_late_puzzle_result_of_the_same_customer_is_not_the_held_sale(
+    world: World, caller: str, sold: bool
+) -> None:
+    """The customer was tried again two minutes later, and that sale was held."""
+    (event,) = world.stopped((FIRST, sold))
+    unnoticed = _late_puzzle_result(world, FIRST, second=-120)
+    _settle(world, caller, held=not sold)
+    assert world.batch == [(event, "sold" if sold else "unverified_hold")]
+    taken = [datetime.fromisoformat(row["finished_at"]) for row in world.quota]
+    assert taken == ([world.run.sales[0].sold_at] if sold else [])
+    assert unnoticed not in taken
+
+
+@pytest.mark.parametrize("caller", ["command", "run"])
+@pytest.mark.parametrize("second", [180, 3], ids=["outside", "inside_a_window"])
+def test_a_late_puzzle_result_of_another_customer_settles_and_reports_nothing(
+    world: World, caller: str, second: int
+) -> None:
+    """Its shop sale stays unnoticed, or holds the day of the attempt that it touches."""
+    (held,) = world.stopped((FIRST, True))
+    _late_puzzle_result(world, SECOND, second=second)
+    inside = second == 3
+    _settle(world, caller, held=inside)
+    assert [row["nik"] for row in world.quota] == ([] if inside else [FIRST])
+    # Neither the settlement nor the owner's review list ever names the other customer.
+    assert {event for event, _ in world.batch} == {held}
 
 
 @pytest.mark.parametrize("caller", ["command", "run"])

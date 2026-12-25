@@ -11,6 +11,11 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from src.business_workflow.operator_run.rekap_detail_pages import (
+    PageSource,
+    PagesUnproven,
+    sale_on_pages,
+)
 from src.business_workflow.operator_run.rekap_matching import (
     WIB,
     Attempt,
@@ -41,6 +46,25 @@ def _before_click(sale: Any, rows: Sequence[RekapRow]) -> bool:
     return click is not None and any(row.timestamp < click() for row in rows)
 
 
+def _on_later_pages(
+    source: PageSource | None,
+    first: object,
+    row: RekapRow,
+    found: Sequence[RekapRow],
+    day_rows: Sequence[RekapRow],
+) -> str | None:
+    """The ID of a sale whose detail goes on, or None while that is not proved.
+
+    An error of the page reader propagates, as for every other read.
+    """
+    if source is None or any(known not in day_rows for known in found):
+        return None
+    try:
+        return sale_on_pages(source(first, row), row, found)
+    except PagesUnproven:
+        return None
+
+
 def unavailable_observation(p1: Any) -> Any:
     """No usable evidence: P1 holds it, recording the report and batch hold."""
     return p1.Observation(
@@ -65,6 +89,7 @@ def gather_observation(
     matches: Callable[[object, RekapRow], bool] = detail_matches,
     customer_attempts: CustomerAttempts | None = None,
     receipt_of: Callable[[str | None], Any] | None = None,
+    detail_pages: PageSource | None = None,
 ) -> Any:
     """Build P1's `Observation` for one attempt whose days P4 found complete.
 
@@ -78,13 +103,17 @@ def gather_observation(
     `receipt_of` compares the canonical ID of the detail with the receipts this
     run recorded; a stopped run has none, so its receipt is `Absent`. Reader
     errors propagate: the caller discards the whole session.
+
+    `detail_pages` reads a detail beyond its first page. No caller passes one: the shop's
+    later pages have never been seen (Rekap pilot Q11), so such a sale stays held.
     """
     days = sale.days(gate.policy)
     searched_at = clock()
     owned: list[RekapRow] = []
+    found: dict[date, list[RekapRow]] = {}
     search = p1.Search.EMPTY
     for day in days:
-        rows = reader.search(day, number)
+        rows = found[day] = reader.search(day, number)
         try:
             owned.extend(row for row in rows if sale.owns(row, gate.policy))
         except RekapError:
@@ -110,7 +139,17 @@ def gather_observation(
         except RekapError as exc:
             detail = p1.Detail.UNAVAILABLE
             if str(exc) == "detail_pagination_unverified":
-                detail_reason = str(exc)
+                canonical = _on_later_pages(
+                    detail_pages,
+                    payload,
+                    row,
+                    found[row.day],
+                    gate.results[row.day].rows,
+                )
+                if canonical is None:
+                    detail_reason = str(exc)
+                else:
+                    detail, shop_row = p1.Detail.MATCH, row
         else:
             canonical = canonical_id(payload) if matched else None
             detail = p1.Detail.MATCH if canonical else p1.Detail.CONFLICT
