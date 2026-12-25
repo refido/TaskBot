@@ -14,15 +14,14 @@ gate that needs a person: [the first start after a restart of the PC](#what-only
 | Question | Answer |
 | --- | --- |
 | How much memory does the backend need? | In a short run **1.1 GiB** at most with one operator, **1.7 GiB** with two at the same time. At rest 178 MiB |
-| Does that stay so in a long run? | **No. It grows by about 5 MiB for each customer**, up to 2.7 GiB after 200 customers. The cause is a flaw in Python 3.14.2, fixed in 3.14.7. [Details](#f852--verified--memory-grows-with-every-customer-of-a-run) |
+| Does that stay so in a long run? | **No. It grows by about 5 MiB for each customer**, up to 2.7 GiB in a run of 200. Most of the growth in the Python process that sells comes from a flaw in Python 3.14.2, fixed in 3.14.7. [Details](#f852--verified--memory-grows-with-every-customer-of-a-run) |
 | How long does a run take? | 42 s for three sales and one skip. A second operator at the same time adds only 4 s |
 | Does the GUI keep its memory budgets? | Three of four. The **signed-out window misses its 100 MiB with 109.9 MiB** |
 | Does the GUI start in time? | A known file yes, in 0.3 to 0.5 s. **A new file misses 1 s with 1.5 s**, for example after an update |
 | Does a large report need pages (`limit`, `offset`)? | **No, not now.** 3,000 rows take 0.2 s. [Why, and when it would](#large-reports-a4) |
 | Can Narrator use the GUI? | All 13 pages can be opened and walked through with the keyboard. **Results are not spoken**, for example a rejected token. [What was checked](#windows-narrator) |
 
-Every number is a median of at least five runs, with the lowest and highest in brackets. The long run and the checks of its cause
-ran once each.
+Every number is a median of at least five runs, with the lowest and highest in brackets.
 
 ## Environment
 
@@ -60,35 +59,52 @@ slider puzzle with a made-up picture, so TaskBot's own solver works too. All sal
 
 ### F852 · VERIFIED · Memory grows with every customer of a run
 
-Two operators at the same time with 100 customers each, 150 sales and 50 skips in 12.7 minutes. This is one long run, not a median
-of five.
+Two operators at the same time with 100 customers each, 150 sales and 50 skips. Five such runs, each with a new database, a new
+backend and new browsers.
 
-| Private memory of the backend, median of the minute | MiB |
+| 200 customers | Median of five |
 | --- | --- |
-| Second minute | 1,087 |
-| Fifth minute | 1,370 |
-| Ninth minute | 1,699 |
-| Thirteenth and last minute | 1,929, highest 1,975 |
+| From queueing to finished | 761 s (759 to 769), so 12.7 minutes |
+| Private memory in the second minute | 1,065 MiB (1,033 to 1,103) |
+| In the fifth minute | 1,370 MiB (1,366 to 1,428) |
+| In the ninth minute | 1,715 MiB (1,687 to 1,756) |
+| In the twelfth, the last full minute | 1,896 MiB (1,857 to 1,963) |
+| Highest private memory | 1,976 MiB (1,943 to 2,049) |
+| Highest total working set | 2,777 MiB (2,734 to 2,848) |
+| **Growth for each customer**, from the second to the twelfth minute | **5.3 MiB** (5.2 to 5.4) |
 
-- **About 5 MiB for each customer**, evenly until the end. The total working set reached 2,777 MiB.
-- **It is mostly Python.** In the short runs Python had 326 MiB at the peak, here 1,106. Firefox went from 567 to 753.
+- **It grows until the end of every run,** in uneven steps. How it goes on after 200 customers was not measured, so this is no number
+  for a run of thousands.
+- **Who has it at the peak,** private: Python 1,106 MiB (1,096 to 1,118), Firefox 753 (717 to 790), Playwright's Node 117 (107 to 131).
+  In the short runs with two operators that was 326, 567 and 82.
 - **It is given back when the run ends,** because each run has a process of its own.
-- **What that means:** 200 customers are no problem on this PC. If it goes on evenly, a run of 3,000 customers would need about 15 GiB.
-  That is calculated, not measured.
+- **What that means:** 200 customers are no problem on this PC.
 
-**The cause is a flaw in Python 3.14.0 to 3.14.6, not in TaskBot.** TaskBot runs on 3.14.2.
+**Most of the growth in the Python process that sells comes from a flaw in Python, not from TaskBot.** It is in Python 3.14.0 to
+3.14.6, and TaskBot runs on 3.14.2.
 
 - Every call to Playwright waits for its answer and also for a second signal, which only comes when the connection breaks. These Python
   versions keep everything that ever waited for such a signal. So each call leaves its finished task in memory, with a copy of the
-  whole call stack: about 200 calls for each customer.
+  whole call stack.
 - It is known and fixed in Python 3.14.7 ([report](https://github.com/python/cpython/issues/152569)). Playwright's authors
   leave the fix to Python on purpose ([report](https://github.com/microsoft/playwright-python/issues/3148)).
 
-| Check | Result |
-| --- | --- |
-| The same waiting 1,000 times in ten lines without TaskBot | Python 3.14.2 keeps 1,000 finished tasks, 3.14.9 keeps 1 |
-| 14 customers, one operator, unchanged package | The selling process grows by 38 MiB between seconds 48 and 106 |
-| The same with only this step of Python switched off, in a copy that is thrown away | 3 MiB in the same time |
+**Five pairs of runs show it,** with one operator and 16 customers in each run. One run of a pair uses Python as it is. In the other that
+single step is switched off, in a copy that is thrown away. Which of the two goes first, and with which operator, changes from pair to
+pair.
+
+| The Python process that sells, median of five | As it is | With the step off |
+| --- | --- | --- |
+| Growth for each customer, after the first 45 s | **4.8 MiB (4.3 to 4.9)** | **0.5 MiB (0.4 to 0.7)** |
+| Finished tasks still in memory after two minutes | 3,076 (3,009 to 3,097) | 72 (47 to 144) |
+
+- In every pair the difference is 3.6 to 4.5 MiB for each customer.
+- **What the pairs do not show:** the reason for the small rest, and how much of the long run's growth is in Firefox and Node.
+- The same waiting 1,000 times in ten lines without TaskBot, five times each: Python 3.14.2 keeps all 1,000 finished tasks, 3.14.9
+  keeps 1.
+- **One pair was repeated.** A made-up puzzle was not accepted in the first run of the fifth pair, so both of its runs were done
+  again. The memory of that run grew by 4.4 MiB for each customer. The same happened once in an earlier trial with a probe. In the
+  unchanged package all 822 puzzles of the final runs were accepted. The reason is **UNVERIFIED**.
 
 TaskBot itself has **not** been run on a newer Python yet.
 
@@ -279,7 +295,8 @@ running. It needs the GUI's `bench` build ([how](../../gui/README.md#benchmark))
 | --- | --- | --- |
 | `starts` | `926e611` | Finished |
 | `runs`, `reports` | `78038ac` | Finished, 43 of 43 claims hold |
-| `day` | `78038ac` | Finished, every claim holds |
+| `day`, five times | `78038ac` once, then `b9fc265` four times. The part itself is the same | Finished, every claim holds |
+| `gui/bench/measure.ps1` | `b9fc265` | Finished |
 
-The result files, the logs of the load, the transcripts of the eight walks and the checks for F852 are on the owner's PC in
+The result files, the logs of the load, the transcripts of the eight walks and the pairs for F852 with their script are on the owner's PC in
 `%LOCALAPPDATA%\TaskBot-deployment-measurements`. They contain only made-up data and may be deleted at any time.
