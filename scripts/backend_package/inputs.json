@@ -1,0 +1,26 @@
+{
+  "python": {
+    "version": "3.14.2",
+    "folder": "runtime",
+    "url": "https://www.python.org/ftp/python/3.14.2/python-3.14.2-embeddable-amd64.zip",
+    "sha256": "6051567347379b6ebc6e384d6591f9799a58fa060f735731118e36f8c9525be2"
+  },
+  "firefox": {
+    "version": "1497",
+    "folder": "browsers/firefox-1497",
+    "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1497/firefox-win64.zip",
+    "sha256": "1e8cbb679ed348871ebb71635090f1722a6d461e541ee5e417ec28ab28ace766"
+  },
+  "ffmpeg": {
+    "version": "1011",
+    "folder": "browsers/ffmpeg-1011",
+    "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-win64.zip",
+    "sha256": "8d08827c019ad36e7b9d49d3648447d884534cb2acf200e71c715f6dd834cc50"
+  },
+  "winldd": {
+    "version": "1007",
+    "folder": "browsers/winldd-1007",
+    "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/winldd/1007/winldd-win64.zip",
+    "sha256": "0069f0d11d4ad6df068a068c003d22fe7dbec192a47bba64b2e115e9c8ce41d8"
+  }
+}

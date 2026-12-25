@@ -1,0 +1,535 @@
+"""Check, choose and run one TaskBot backend package on this PC.
+
+This file ships inside the package and runs with the package's own Python, through
+`taskbot.cmd`. A package lies in `<home>\\versions\\<id>` and never changes. What must
+survive an update lies beside the versions in `<home>`: `config`, `reports`, `profile` and
+`logs`. `selection.txt` names the active version, then the one before it.
+
+This is a pilot. It starts only against a disposable test database on this PC, and the
+backend gets a Windows profile folder of its own, so the installed TaskBot stays untouched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+from typing import Any
+
+if sys.platform == "win32":
+    import _winapi
+
+MANIFEST = "package.json"
+REPORTS_LINK = "app/reports"
+# Playwright writes this empty file once it has checked the browser's DLLs, every 30 days.
+CHECKED_BROWSER = re.compile(r"browsers/[^/]+/DEPENDENCIES_VALIDATED")
+PACKAGE_ID = re.compile(r"[0-9]+(?:\.[0-9]+)*-[0-9a-f]{12}")
+LOOPBACK = "127.0.0.1"
+TEST_DATABASE = re.compile(r"taskbot_quota_test_[a-z0-9_]{8,48}")
+# The ports of the PC's own PostgreSQL and of the installed TaskBot.
+LIVE_DATABASE_PORT, LIVE_API_PORT = 5432, 8765
+SETTING = re.compile(r"(?:DB|TASKBOT|LOG)_[A-Z_]+")
+SYSTEM_VARIABLES = (
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "COMSPEC",
+    "PATHEXT",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMDATA",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+)
+START_SECONDS = 60.0
+STOP_SECONDS = (
+    180.0  # As long as taskbot_serve.py gives a customer that is being sold to.
+)
+SHARING_VIOLATION = 32
+LONGEST_PATH = 259
+
+
+class Refused(Exception):
+    """Nothing was started or changed, and the message says why."""
+
+
+@dataclass(frozen=True)
+class Home:
+    """The folder that holds every version and everything that outlives one."""
+
+    path: Path
+
+    @property
+    def versions(self) -> Path:
+        return self.path / "versions"
+
+    @property
+    def config(self) -> Path:
+        return self.path / "config"
+
+    @property
+    def reports(self) -> Path:
+        return self.path / "reports"
+
+    @property
+    def profile(self) -> Path:
+        return self.path / "profile"
+
+    @property
+    def logs(self) -> Path:
+        return self.path / "logs"
+
+    @property
+    def lock(self) -> Path:
+        return self.path / "run.lock"
+
+    @property
+    def last_start(self) -> Path:
+        """Names the folder in `logs` that the last start uses for its stop file."""
+        return self.path / "last-start.txt"
+
+    def selection(self) -> list[str]:
+        """The active version and the one before it, as far as they are chosen."""
+        try:
+            chosen = (self.path / "selection.txt").read_text(encoding="ascii").split()
+        except FileNotFoundError:
+            return []
+        if len(chosen) > 2 or not all(map(PACKAGE_ID.fullmatch, chosen)):
+            raise Refused(f"{self.path / 'selection.txt'} is damaged.")
+        return chosen
+
+    def select(self, chosen: Sequence[str]) -> None:
+        _replace(self.path / "selection.txt", "".join(f"{name}\n" for name in chosen))
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write the whole file or leave the old one."""
+    new = path.with_name(path.name + ".new")
+    new.write_text(text, encoding="ascii", newline="\r\n")
+    new.replace(path)
+
+
+def home_of(package: Path) -> Home:
+    """The home of an extracted package. It is never a checkout or the installed TaskBot."""
+    if package.parent.name != "versions":
+        raise Refused(
+            "Extract the package into a folder named versions first, for example "
+            f"C:\\TaskBotPilot\\versions\\{package.name}."
+        )
+    path = package.parent.parent
+    if any((folder / ".git").exists() for folder in (path, *path.parents)):
+        raise Refused(f"{path} is inside a Git checkout. Choose another folder.")
+    local = os.environ.get("LOCALAPPDATA", "")
+    if local and path.is_relative_to(Path(local).resolve() / "TaskBot"):
+        raise Refused(f"{path} belongs to the installed TaskBot. Choose another one.")
+    return Home(path)
+
+
+# --- The files of the package ------------------------------------------------------------
+
+
+def files_of(package: Path) -> tuple[dict[str, Path], dict[str, Path]]:
+    """Every file, and every link, by its name in the package. No link is followed."""
+    files: dict[str, Path] = {}
+    links: dict[str, Path] = {}
+    folders = [package]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                name = path.relative_to(package).as_posix()
+                if entry.is_symlink() or entry.is_junction():
+                    links[name] = path
+                elif entry.is_dir():
+                    folders.append(path)
+                else:
+                    files[name] = path
+    return files, links
+
+
+def fingerprint(path: Path) -> list[Any]:
+    """The size and the SHA-256 of one file, as the manifest lists them."""
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        return [stream.tell(), digest]
+
+
+def fingerprints(files: Mapping[str, Path]) -> dict[str, list[Any]]:
+    with ThreadPoolExecutor(8) as pool:
+        return dict(zip(files, pool.map(fingerprint, files.values()), strict=True))
+
+
+def read_manifest(package: Path) -> dict[str, Any]:
+    try:
+        found = json.loads((package / MANIFEST).read_text(encoding="utf-8"))
+        if found["format"] == 1 and found["id"] == package.name:
+            return dict(found)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"{package / MANIFEST} is missing or damaged.") from error
+    raise Refused(f"{package / MANIFEST} describes another package.")
+
+
+def problems(package: Path, home: Home | None = None) -> list[str]:
+    """What differs from the manifest: a missing, changed or added file, or a link."""
+    listed: dict[str, list[Any]] = read_manifest(package)["files"]
+    files, links = files_of(package)
+    del files[MANIFEST]
+    for name in [name for name in files if CHECKED_BROWSER.fullmatch(name)]:
+        if name not in listed and not files[name].stat().st_size:
+            del files[name]
+    link = links.get(REPORTS_LINK)
+    if home is not None and link is not None and link.resolve() == home.reports:
+        del links[REPORTS_LINK]
+    present = {name: path for name, path in files.items() if name in listed}
+    found = fingerprints(present)
+    return sorted(
+        [f"missing: {name}" for name in listed if name not in files]
+        + [f"changed: {name}" for name in found if found[name] != listed[name]]
+        + [f"added: {name}" for name in files if name not in listed]
+        + [f"link: {name}" for name in links]
+    )
+
+
+def require_sound(package: Path, home: Home | None = None) -> None:
+    found = problems(package, home)
+    if found:
+        shown = "\n  ".join(found[:10])
+        raise Refused(
+            f"{package.name} differs from its manifest in {len(found)} places:\n  "
+            f"{shown}\nExtract the package again into an empty folder."
+        )
+
+
+# --- One user at a time ------------------------------------------------------------------
+
+
+@contextmanager
+def alone(home: Home) -> Iterator[int]:
+    """Open the lock file for this process only. Yields the Windows handle.
+
+    `start` hands the open file to the launcher, which keeps it until everything it
+    started has ended. So nobody changes the version while a sale is being finished,
+    also when the program that started it is gone.
+    """
+    if sys.platform != "win32":
+        raise Refused("The package runs on Windows only.")
+    home.path.mkdir(parents=True, exist_ok=True)
+    if not home.lock.exists():
+        home.lock.touch()
+    try:
+        handle = _winapi.CreateFile(
+            str(home.lock),
+            _winapi.GENERIC_READ,
+            0,  # Shared with nobody.
+            _winapi.NULL,
+            _winapi.OPEN_EXISTING,
+            0,
+            _winapi.NULL,
+        )
+    except OSError as error:
+        if error.winerror != SHARING_VIOLATION:
+            raise
+        raise Refused(
+            "TaskBot is running, or another command is at work. Nothing was changed. "
+            "To stop TaskBot: taskbot.cmd stop"
+        ) from None
+    try:
+        yield handle
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+def is_busy(home: Home) -> bool:
+    try:
+        with alone(home):
+            return False
+    except Refused:
+        return True
+
+
+# --- The backend's settings --------------------------------------------------------------
+
+
+def _is_test_port(value: str, live: int) -> bool:
+    return bool(re.fullmatch(r"[0-9]{4,5}", value)) and (
+        1024 <= int(value) <= 65535 and int(value) != live
+    )
+
+
+def require_test_target(settings: Mapping[str, str]) -> None:
+    """Only a disposable database and a port of its own, both on this PC.
+
+    The shop's address is no setting here: it is stored in that database.
+    """
+    allowed = {
+        "DB_HOST": settings.get("DB_HOST") == LOOPBACK,
+        "DB_PORT": _is_test_port(settings.get("DB_PORT", ""), LIVE_DATABASE_PORT),
+        "DB_NAME": bool(TEST_DATABASE.fullmatch(settings.get("DB_NAME", ""))),
+        "TASKBOT_API_HOST": settings.get("TASKBOT_API_HOST", LOOPBACK) == LOOPBACK,
+        "TASKBOT_API_PORT": _is_test_port(
+            settings.get("TASKBOT_API_PORT", ""), LIVE_API_PORT
+        ),
+    }
+    wrong = [name for name, ok in allowed.items() if not ok]
+    if wrong:
+        raise Refused(
+            "This pilot starts only against a disposable test database on this PC. "
+            f"Correct in config\\taskbot.env: {', '.join(wrong)}"
+        )
+
+
+def read_settings(home: Home) -> dict[str, str]:
+    from dotenv import dotenv_values
+
+    path = home.config / "taskbot.env"
+    if not path.is_file():
+        raise Refused(f"{path} is missing. INSTRUCTIONS.md shows an example.")
+    found = dotenv_values(path, interpolate=False, encoding="utf-8")
+    unknown = [name for name in found if not SETTING.fullmatch(name)]
+    if unknown:
+        # Operators, customer lists and the shop's address belong in the database.
+        raise Refused(f"config\\taskbot.env must not contain: {', '.join(unknown)}")
+    settings = {name: value for name, value in found.items() if value is not None}
+    require_test_target(settings)
+    return settings
+
+
+def environment(
+    package: Path, home: Home, settings: Mapping[str, str]
+) -> dict[str, str]:
+    """A closed environment. Nothing of this PC's Python, dotenv or browsers gets in."""
+    windows = os.environ["SYSTEMROOT"]
+    return {
+        **{name: os.environ[name] for name in SYSTEM_VARIABLES if name in os.environ},
+        **settings,
+        "PATH": f"{windows}\\System32;{windows}",
+        "USERPROFILE": str(home.profile),
+        "LOCALAPPDATA": str(home.profile / "Local"),
+        "APPDATA": str(home.profile / "Roaming"),
+        "TEMP": str(home.profile / "Temp"),
+        "TMP": str(home.profile / "Temp"),
+        "PGPASSFILE": str(home.config / "pgpass.conf"),
+        "PLAYWRIGHT_BROWSERS_PATH": str(package / "browsers"),
+        "PYTHON_DOTENV_DISABLED": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+# --- Commands ----------------------------------------------------------------------------
+
+
+def make_folders(home: Home) -> None:
+    profile = [home.profile / name for name in ("Local", "Roaming", "Temp")]
+    for folder in (home.config, home.reports, home.logs, *profile):
+        folder.mkdir(parents=True, exist_ok=True)
+
+
+def activate(package: Path) -> int:
+    """Make this package the active version. The old one stays, for a rollback."""
+    home = home_of(package)
+    with alone(home):
+        manifest = read_manifest(package)
+        longest = max(map(len, manifest["files"]))
+        if len(str(package)) + 1 + longest > LONGEST_PATH:
+            raise Refused(f"{home.path} is too long. Choose a shorter folder.")
+        require_sound(package, home)
+        make_folders(home)
+        shortcut = home.path / "taskbot.cmd"
+        if not shortcut.exists():
+            shutil.copyfile(package / "home.cmd", shortcut)
+        chosen = home.selection()
+        if chosen[:1] != [package.name]:
+            home.select([package.name, *chosen[:1]])
+    print(f"Active: {package.name}")
+    return 0
+
+
+def rollback(package: Path) -> int:
+    """Let the version before this one make itself active again."""
+    home = home_of(package)
+    chosen = home.selection()
+    if len(chosen) < 2:
+        raise Refused("There is no version to go back to.")
+    before = home.versions / chosen[1]
+    if not before.is_dir():
+        raise Refused(f"{before} is gone.")
+    return subprocess.call(
+        [before / "runtime/python.exe", before / Path(__file__).name, "activate"]
+    )
+
+
+def _link_reports(package: Path, home: Home) -> None:
+    """TaskBot writes reports beside its code, so that folder leads out of the package."""
+    link = package / REPORTS_LINK
+    if sys.platform == "win32" and not link.is_junction():
+        _winapi.CreateJunction(str(home.reports), str(link))
+
+
+def _launch(
+    package: Path, control: Path, variables: dict[str, str], lock: int
+) -> subprocess.Popen[bytes]:
+    """Start TaskBot's own launcher without a window. It inherits the lock file."""
+    if sys.platform != "win32":
+        raise Refused("The package runs on Windows only.")
+    os.set_handle_inheritable(lock, True)
+    with (control / "startup.log").open("wb") as log:
+        return subprocess.Popen(
+            [
+                str(package / "runtime/python.exe"),
+                str(package / "app/taskbot_serve.py"),
+                "--gui-control",
+                str(control),
+            ],
+            cwd=package / "app",
+            env=variables,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            startupinfo=subprocess.STARTUPINFO(lpAttributeList={"handle_list": [lock]}),
+        )
+
+
+def is_healthy(port: int) -> bool:
+    """Whether the API answers and reaches its database."""
+    connection = HTTPConnection(LOOPBACK, port, timeout=5)
+    try:
+        connection.request("GET", "/v1/health")
+        answer = connection.getresponse()
+        return answer.status == 200 and json.loads(answer.read()) == {"status": "ok"}
+    except OSError, HTTPException, ValueError:
+        return False
+    finally:
+        connection.close()
+
+
+def _port_in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1)
+        return probe.connect_ex((LOOPBACK, port)) == 0
+
+
+def start(package: Path) -> int:
+    """Check the package, start the backend and wait until it is healthy."""
+    home = home_of(package)
+    if home.selection()[:1] != [package.name]:
+        raise Refused(f"{package.name} is not the active version.")
+    with alone(home) as lock:
+        settings = read_settings(home)
+        port = int(settings["TASKBOT_API_PORT"])
+        if _port_in_use(port):
+            raise Refused(f"Another program already listens on port {port}.")
+        require_sound(package, home)
+        make_folders(home)
+        _link_reports(package, home)
+        control = home.logs / f"{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
+        control.mkdir()
+        _replace(home.last_start, f"{control.name}\n")
+        variables = environment(package, home, settings)
+        began = time.monotonic()
+        launcher = _launch(package, control, variables, lock)
+    while launcher.poll() is None:
+        if is_healthy(port):
+            seconds = time.monotonic() - began
+            print(f"Healthy after {seconds:.1f} s: http://{LOOPBACK}:{port}")
+            return 0
+        if time.monotonic() - began > START_SECONDS:
+            (control / "stop").touch()
+            print(f"Not healthy in time, stopping. Read {control}", file=sys.stderr)
+            return 1
+        time.sleep(0.1)
+    print(f"The backend ended by itself. Read {control}", file=sys.stderr)
+    return 1
+
+
+def stop(package: Path, *, force: bool = False) -> int:
+    """Ask the backend to stop. A customer that is being sold to is finished first."""
+    home = home_of(package)
+    if not is_busy(home):
+        print("TaskBot is not running.")
+        return 0
+    control = home.logs / home.last_start.read_text(encoding="ascii").strip()
+    (control / "stop").touch()
+    if force:
+        (control / "force").touch()
+    deadline = time.monotonic() + STOP_SECONDS
+    while is_busy(home):
+        if time.monotonic() > deadline:
+            print(
+                "TaskBot is still finishing a customer. Run stop again to keep waiting. "
+                "stop --force cuts it short, and that sale then needs your review.",
+                file=sys.stderr,
+            )
+            return 1
+        time.sleep(0.2)
+    try:
+        ending = (control / "finished").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        print(f"TaskBot ended without confirming it. Read {control}", file=sys.stderr)
+        return 1
+    print("Stopped." if ending == "stopped" else "Stopped by force.")
+    return 0
+
+
+def status(package: Path) -> int:
+    home = home_of(package)
+    names = [*home.selection(), None, None]
+    for label, name in zip(("Active", "Previous"), names, strict=False):
+        commit = ""
+        if name is not None and (home.versions / name).is_dir():
+            commit = f" (commit {read_manifest(home.versions / name)['commit']})"
+        print(f"{label}: {name or 'none'}{commit}")
+    busy = is_busy(home)
+    healthy = busy and is_healthy(int(read_settings(home)["TASKBOT_API_PORT"]))
+    print(f"Running: {'yes' if busy else 'no'}. Healthy: {'yes' if healthy else 'no'}.")
+    return 0 if healthy or not busy else 1
+
+
+def verify(package: Path) -> int:
+    home = home_of(package) if package.parent.name == "versions" else None
+    require_sound(package, home)
+    print(f"{package.name} is complete and unchanged.")
+    return 0
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="taskbot.cmd", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    simple = {
+        "verify": verify,
+        "activate": activate,
+        "rollback": rollback,
+        "start": start,
+        "status": status,
+    }
+    for name, command in simple.items():
+        commands.add_parser(name, help=(command.__doc__ or "").partition("\n")[0])
+    stopping = commands.add_parser("stop", help=(stop.__doc__ or "").partition("\n")[0])
+    stopping.add_argument("--force", action="store_true")
+    chosen = parser.parse_args(arguments)
+    package = Path(__file__).resolve().parent
+    try:
+        if chosen.command == "stop":
+            return stop(package, force=chosen.force)
+        return simple[chosen.command](package)
+    except Refused as refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
