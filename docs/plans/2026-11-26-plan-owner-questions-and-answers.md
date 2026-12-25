@@ -1415,6 +1415,10 @@ Baris kedua dan ketiga belum pernah terlihat di toko nyata, jadi bentuk aslinya 
 
 Jangan mengirim nomor kustomer, alamat halaman, atau screenshot yang memuat nama. Keterangan itu belum cukup untuk membuat pembacanya. Untuk itu capture perlu diubah agar membuka kustomer yang dicari, sebagai paket terpisah, dan baru dikerjakan bila kasusnya benar-benar muncul.
 
+**Catatan 2026-12-25:** Aturan bukti untuk beberapa halaman sudah dibuat dan diuji dengan halaman karangan, tetapi **tidak disambungkan** ke toko. TaskBot tetap hanya membaca halaman pertama dan menahan penjualannya. Jadi pertanyaan ini tetap terbuka, dan tidak ada yang perlu Anda lakukan sekarang. [Yang masih diperlukan](../activities/2026-12-25-rekap-detail-pages.md#before-it-can-be-connected)
+
+Bila satu kustomer tampil di **dua baris** pada hari yang sama, misalnya karena juga membeli di konter, TaskBot tidak membuka satu pun dan hanya penjualan itu yang ditahan (F845). Bila Anda melihatnya, keterangan tambahan ini berguna: apa yang membedakan kedua baris itu di layar, misalnya jam.
+
 ### Status mapping questions
 
 From the [status mapping plan](2026-12-16-plan-status-mapping.md) of 2026-12-16. The owner

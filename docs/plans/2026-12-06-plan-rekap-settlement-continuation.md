@@ -1,6 +1,12 @@
 # Rekap settlement and continuation implementation plan
 
-**Status 2026-12-24.** The dummy-shop rehearsal of [owner gate 5](#owner-gates-and-supervised-pilots) is done:
+**Status 2026-12-25.** The rules for a detail with more than one page are built and tested with synthetic pages, and
+**not connected**: TaskBot still reads only the first page and holds such a sale. The owner's Stop, and a killed worker,
+while a run's own settlement reads Rekap are rehearsed on the dummy shop. That found and closed F845
+([note](../activities/2026-12-25-rekap-detail-pages.md)). Still open, and gating #26: the first real held sale (W09), a real example of such a detail (Q11) and
+the supervised release.
+
+**Status 2026-12-24 (history).** The dummy-shop rehearsal of [owner gate 5](#owner-gates-and-supervised-pilots) is done:
 the stop at the second hold in a row, the owner's Stop and a restart, with the real API, worker, browser and
 PostgreSQL ([note](../activities/2026-12-24-hold-rehearsal.md)). It found and closed F831. Nothing is left in this
 plan that an agent can do without the real shop or an answer. Missing are the first real held sale (W09), which
