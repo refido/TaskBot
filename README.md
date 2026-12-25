@@ -18,6 +18,7 @@ It comes with an operator API, a terminal client and a Windows desktop GUI, so r
 | Terminal client | `scripts/taskbot_api.py` | Every API operation from PowerShell. |
 | Desktop GUI | `gui/` (Rust, egui) | Dashboard, operators, batches, runs, customer search, recovery and deduplication over the API. |
 | Database SQL | `db_query/` | Schema migrations, the runtime queue query and reviewed maintenance scripts. |
+| Backend package (pilot) | `scripts/backend_package/` | Builds the backend as an offline Windows folder with its own Python and Firefox. It runs only against a test database. |
 
 ## Install
 
