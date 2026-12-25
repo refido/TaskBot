@@ -289,11 +289,25 @@ maximum paste goes through the same egui paste event path as the desktop.
 Transfer from the Windows clipboard is outside the measurement. Results and
 size totals are written to JSON and Markdown under a temporary directory.
 The optional large-report mode loads 50,000 rows from the `large` fixture.
+Each launch gets an empty profile under the output directory, so the saved
+settings and the backend folder of this Windows account are not read.
 Private working-set maxima use the highest native process page-list sample
 in each action and settle window. These are lower bounds and may miss
 transient peaks. Memory thresholds remain under owner review.
 
-The **cold-launch gate is UNVERIFIED**. For a manual cold measurement, build
+Three other starts are measured by
+[`deployment_measurements.py`](../tests/harness/deployment_measurements.py): a new
+file, a known file that Windows reads from the disk, and a relaunch. None of
+them is a restart of the PC. Run it from the repository root, with the backend's
+[package](../scripts/backend_package/INSTRUCTIONS.md) and a folder that does not exist yet:
+
+```powershell
+uv run --locked python tests/harness/deployment_measurements.py <new folder> <package ZIP> --parts starts
+```
+
+[Results and limits, 2026-12-25](../docs/activities/2026-12-25-deployment-measurements.md)
+
+The **first start after a restart of the PC is UNVERIFIED**. For a manual measurement, build
 the benchmark and fixture in advance. Reboot Windows and use the first
 TaskBot GUI process after boot. Start the existing fixture first for a
 dashboard sample, use a new marker path and record
