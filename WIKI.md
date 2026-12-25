@@ -37,6 +37,7 @@ Every Markdown document in the repository, grouped by what you want to do.
 | [GUI developer README](gui/README.md) | Building, testing, fixtures, packaging and rehearsing the Rust desktop client. |
 | [Portable GUI README](gui/package/PORTABLE-README.md) | The README shipped inside the portable ZIP. |
 | [Backend package instructions](scripts/backend_package/INSTRUCTIONS.md) · [how it was tested](docs/activities/2026-12-25-packaged-backend-pilot.md) | Installing, updating and going back with the offline pilot package of the backend. |
+| [Memory, run times, start times and Narrator](docs/activities/2026-12-25-deployment-measurements.md) | What the backend and the GUI need on this PC, and how to measure it again. |
 | [Database SQL](db_query/README.md) | Each migration, query and maintenance script, and what may be published. |
 | [Product](PRODUCT.md) and [design system](DESIGN.md) | Who the GUI is for and its visual rules. |
 | [AGENTS.md](AGENTS.md) | Rules for automated contributors (safety, Git, verification). |

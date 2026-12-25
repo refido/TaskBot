@@ -8,7 +8,7 @@ and TaskBot itself is not changed. Nothing else should be busy on the PC meanwhi
 
 - `runs`: start, rest, one run, two operators at the same time, stop. Five times.
 - `day`: two operators at the same time with 100 customers each, to see whether memory
-  grows. About 17 minutes.
+  grows. About 15 minutes.
 - `reports`: `GET /v1/runs/{id}/items` for three sizes, and the GUI with the largest one.
 - `starts`: how long the GUI needs to its first window and to its dashboard, in four cases.
   None of them is the first start after a restart of the PC. That needs a person.
@@ -62,7 +62,7 @@ ROUNDS = 5
 SETTLE = 5  # Seconds, as in gui/bench/measure.ps1.
 SALES, OVER_QUOTA = 3, 1  # Customers of one operator in a measured run.
 DAY = 100  # Customers of each operator, as many as in Rekap pilot 6.
-# A usual run, 7.5 hours of work for one operator, and the largest batch.
+# A usual run, more than six hours of work for one operator, and the largest batch.
 ROWS = (300, 3_000, 50_000)
 RELEASE = PROJECT / "gui/target/release"
 # The fixed values of the GUI's `bench` feature: gui/src/synthetic.rs and gui/src/bench.rs.

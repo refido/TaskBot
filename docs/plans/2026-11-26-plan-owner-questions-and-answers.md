@@ -42,6 +42,7 @@
 - **Ditambahkan 2026-12-24, adopsi skema.** Database Q30 (adopsi skema dan penulis ternormalisasi, #20). Owner meminta gladinya lebih dulu (DEC-106), dan gladi itu selesai. Ya atau tidaknya belum dijawab dan tidak menahan apa pun. [Database Q30](#database-q30--adopsi-skema-dan-penulis-ternormalisasi) · [Gladi](../activities/2026-12-24-queue-adoption-rehearsal.md)
 - **Ditambahkan 2026-12-25, login worker.** Database Q31 (login berhak terbatas untuk `DB_USER`, #23). Tidak menahan apa pun. [Database Q31](#database-q31--login-worker-dengan-hak-terbatas) · [Bukti](../activities/2026-12-25-maintenance-least-privilege.md)
 - **Dijawab 2026-12-25, paket backend.** Packaging Q1, Q2 dan Q4 untuk pilot, dan Q3 untuk sekarang: paket uji lokal di PC ini, tanpa sertifikat dan tanpa dibagikan. Q5 ditunda dan rancangannya ada di plan (DEC-110). Yang masih terbuka: batas ukuran (Q2), dan jalur serta sertifikat untuk rilis (Q1, Q3). [Pertanyaan](#packaged-backend-plan-questions) · [Pilot](../activities/2026-12-25-packaged-backend-pilot.md)
+- **Ditambahkan 2026-12-25, ukuran setup dan Narrator.** Operator API Q30 (Python 3.14.9, karena memori run panjang), GUI Q12 (batas waktu start pertama) dan GUI Q13 (perbaikan untuk Narrator), dan angka baru untuk GUI Q1 (#22). Tidak menahan apa pun. [Operator API Q30](#operator-api-q30--python-diperbarui-ke-3149) · [GUI Q12](#gui-q12--batas-waktu-start-pertama) · [Hasil pengukuran](../activities/2026-12-25-deployment-measurements.md)
 
 ### Confirmations
 
@@ -159,7 +160,7 @@ Last checked on 2026-12-21, with the order of urgency and three corrections from
 - **Bulk queueing** — **Done** on 2026-12-04: the owner approved queueing for one or all operators after a review and a deliberate confirmation (DEC-052). [GUI launcher](../activities/2026-12-04-gui-runs-backend.md)
 - **Browser build and hosting** — Decide after desktop proof. If approved, prefer same-origin loopback serving with local assets. Separate loopback origins require a reviewed CORS allowlist and preflight, token and accessibility checks. [GUI owner decisions](2026-11-29-plan-gui.md#owner-decisions-needed) · [GUI API changes](2026-11-29-plan-gui.md#api-changes-needing-owner-approval)
 - **Signed distribution and updates** — Start with an owner-installed signed release. Approve an App Installer channel separately and verify updates and rollback. [GUI owner decisions](2026-11-29-plan-gui.md#owner-decisions-needed) · [GUI phases](2026-11-29-plan-gui.md#phases-proof-and-rollback)
-- **Large report pagination** — Measure first. If a full report exceeds the memory budget, seek approval for additive pagination with stable ordering, cursors and existing masking. [GUI API changes](2026-11-29-plan-gui.md#api-changes-needing-owner-approval)
+- **Large report pagination** — Measured on 2026-12-25: not needed now. 3,000 rows answer in 0.2 s and 50,000 in 2.8 s, and the GUI stays within its memory limits. It becomes the right step before the batch limit goes above 50,000. [Measurement](../activities/2026-12-25-deployment-measurements.md#large-reports-a4) [GUI API changes](2026-11-29-plan-gui.md#api-changes-needing-owner-approval)
 - **Historical report identifiers** — Keep identifiers masked in the GUI, including in reports produced before masking changed. Reveal them only if the owner approves that option. [GUI report view](2026-11-29-plan-gui.md#screens-and-design-system) · [Historical report risk](2026-11-29-plan-gui.md#risks) · [API Q6](#operator-api-plan-questions)
 
 ## Questions and answers
@@ -786,6 +787,12 @@ The owner also decided how run-all works in input mode (2026-11-30, D3). An opti
 **S:** Yes, once an agent confirms that `.env.example` and the README list the bootstrap values and mark the moved ones, and you share the run evidence totals of one normal day. The same answer can close the GUI acceptance pilot.\
 **A:**
 
+#### Operator API Q30 · Python diperbarui ke 3.14.9
+
+**Q:** Memori sebuah run bertambah sekitar 5 MiB per kustomer. Penyebabnya cacat di Python 3.14.0 sampai 3.14.6, dan TaskBot memakai 3.14.2. Python 3.14.7 dan sesudahnya sudah memperbaikinya. Bolehkah TaskBot pindah ke Python 3.14.9? Ditambahkan 2026-12-25. [F852](../activities/2026-12-25-deployment-measurements.md#f852--verified--memory-grows-with-every-customer-of-a-run)\
+**S:** Ya. Kode TaskBot tidak berubah. Agen menguji dulu semuanya dengan Python baru: suite penuh, golden master dan run panjang. Setelah itu Anda memasangnya saat tidak ada run aktif. Tidak mendesak selama satu run berisi beberapa ratus kustomer.\
+**A:**
+
 ### GUI plan questions
 
 From the [GUI plan](2026-11-29-plan-gui.md#owner-decisions-needed) and the [2026-12-02 delivery](../activities/2026-12-02-gui-phases-1-3.md).
@@ -794,6 +801,7 @@ From the [GUI plan](2026-11-29-plan-gui.md#owner-decisions-needed) and the [2026
 
 **Q:** The idle signed-out shell measures about 100.2 MiB total working set against the plan's 100 MiB budget, and repeated runs fall on both sides of it. Its private working set is about 27.7 MiB. The rest is mostly shared graphics-driver pages. Options: (1) gate on the app's private working set, (2) raise the total budget to 110 MiB, or (3) keep 100 MiB and optimize. [F300](../activities/2026-12-02-gui-phases-1-3.md#f300--partial--startup-and-memory-measurements)\
 **S:** Agent D recommends option 1. Gate private working set at 40 MiB for the shell, 50 MiB for the dashboard, and 75 MiB for the maximum-paste and large-report peaks, which are sampled lower bounds. Report total working set, with 110, 150 and 250 MiB as triggers for investigation rather than gates. The final medians pass: private 27.73, 33.81, 34.25 and 54.64 MiB, and total 100.17, 107.56, 109.31 and 131.22 MiB.\
+**S (updated 2026-12-25):** Still option 1. Measured again, the medians are: private 35.3, 46.7, 47.9 and 71.1 MiB, all within 40, 50 and 75, and total 109.8, 122.0, 125.4 and 148.0 MiB. Option 2 would pass by only 0.2 MiB, and option 3 means saving about 10 MiB. The room under option 1 is small too: 3 to 4 MiB for the dashboard and the report. [F847](../activities/2026-12-25-deployment-measurements.md#f847--verified--the-signed-out-window-is-over-its-proposed-limit)\
 **A:**
 
 #### GUI Q2 · Show full customer numbers on the customer screens
@@ -854,6 +862,18 @@ Update 2026-12-22: the plan now also lists tokens for button fills, hover, table
 
 **Q:** Apakah nomor di halaman Recovery ikut mode privasi? Kata-kata pertanyaannya juga tidak diteruskan. Ditambahkan 2026-12-24.\
 **A:** "Ikut mode global bila API mengizinkan. Jika masking backend aktif, tetap butuh reveal manual per kejadian." (2026-12-24, DEC-108). Dengan masking API menyala, **Show number** tetap berlaku sepuluh detik per kejadian seperti sebelumnya.
+
+#### GUI Q12 · Batas waktu start pertama
+
+**Q:** Batas usulan adalah 1 detik sampai jendela GUI siap. Berkas GUI yang baru, misalnya setelah pembaruan, memerlukan 1,5 detik pada start pertamanya. Setiap start berikutnya 0,3 sampai 0,5 detik. Sekitar 1 detik dari itu dipakai Windows sebelum kode TaskBot berjalan. Bolehkah start pertama berkas baru sampai 2 detik? Ditambahkan 2026-12-25. [F848](../activities/2026-12-25-deployment-measurements.md#f848--verified--the-first-start-of-a-new-gui-file-takes-longer-than-1-s)\
+**S:** Ya. Itu hanya terjadi sekali per pembaruan, dan batas 1 detik tetap berlaku untuk start biasa. Tidak mendesak.\
+**A:**
+
+#### GUI Q13 · GUI dengan Narrator
+
+**Q:** Dengan Narrator, semua halaman bisa dicapai, tetapi hasil sebuah tindakan tidak diucapkan, beberapa tombol tidak punya nama yang jelas, dan tabel dibaca kata per kata. Apakah ini diperbaiki sekarang? Ditambahkan 2026-12-25. [F849 sampai F851](../activities/2026-12-25-deployment-measurements.md#windows-narrator)\
+**S:** Kerjakan dua bagian yang kecil: [hasil yang diucapkan](../../.scratch/deployment-measurements/issues/03-narrator-results-not-spoken.md) serta [nama dan pilihan](../../.scratch/deployment-measurements/issues/04-narrator-names-and-state.md). Nama yang jelas juga membantu tes otomatis. [Tabel](../../.scratch/deployment-measurements/issues/05-narrator-tables.md) ditunda sampai ada yang memakai TaskBot dengan pembaca layar.\
+**A:**
 
 ### Packaged backend plan questions
 

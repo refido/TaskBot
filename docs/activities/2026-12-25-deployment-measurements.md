@@ -1,0 +1,277 @@
+# The deployed setup in numbers, and the GUI with Windows Narrator, 2026-12-25
+
+[Issue #22](https://github.com/refido/TaskBot/issues/22), and package A4 of the
+[handoff](../handoff/2026-12-24-handoff.md#urutan-agen). Branch `test/deployment-measurements` from `forge` `8fa1f5a`.
+Everything ran on this PC with synthetic rows, a private PostgreSQL 18 server and a dummy shop. The real shop, the real
+database, dotenv files, the installed TaskBot and its settings were not used, except for
+[one line that the GUI read](#limits).
+
+**Status:** measured. Two budgets are missed, and the memory of a long run grows. Each has a ticket. The issue stays open for one
+gate that needs a person: [the first start after a restart of the PC](#what-only-a-person-can-measure).
+
+## Answer in short
+
+| Question | Answer |
+| --- | --- |
+| How much memory does the backend need? | In a short run **1.1 GiB** at most with one operator, **1.7 GiB** with two at the same time. At rest 178 MiB |
+| Does that stay so in a long run? | **No. It grows by about 5 MiB for each customer**, up to 2.7 GiB after 200 customers. The cause is a flaw in Python 3.14.2, fixed in 3.14.7. [Details](#f852--verified--memory-grows-with-every-customer-of-a-run) |
+| How long does a run take? | 42 s for three sales and one skip. A second operator at the same time adds only 4 s |
+| Does the GUI keep its memory budgets? | Three of four. The **signed-out window misses its 100 MiB with 109.8 MiB** |
+| Does the GUI start in time? | A known file yes, in 0.3 to 0.5 s. **A new file misses 1 s with 1.5 s**, for example after an update |
+| Does a large report need pages (`limit`, `offset`)? | **No, not now.** 3,000 rows take 0.2 s. [Why, and when it would](#large-reports-a4) |
+| Can Narrator use the GUI? | Every page is reachable by keyboard. **Results are not spoken**, for example a rejected token. [Details](#windows-narrator) |
+
+Every number is a median of at least five runs, with the lowest and highest in brackets. The long run and the checks of its cause
+ran once each.
+
+## Environment
+
+| | |
+| --- | --- |
+| PC | Lenovo Legion Pro 5 16IRX8 (82WK), Intel Core i7-13700HX, 32 GB RAM, about 20 GB of it free, on AC power, Balanced plan |
+| Graphics | Intel UHD (driver 32.0.101.7095) and NVIDIA RTX 4060 Laptop (32.0.16.2147), 2560 × 1600 at 150 % |
+| Windows | 11 Home, build 26300, running since 24 December 14:56 |
+| Backend | The kept package `1.0.0-3f72e604af2c`, unchanged. Its application files are those of `forge` `8fa1f5a` |
+| GUI | Release build of `forge` `8fa1f5a` with the locked `Cargo.lock`, rustc 1.100.1. Measured with the `bench` feature, walked with Narrator without it |
+| Pinned stack | Python 3.14.2, Playwright's Firefox 1497, PostgreSQL 18, eframe 0.33.3 |
+| Other load | 7 to 17 % CPU before each part, from programs that were open anyway |
+
+## Backend
+
+One operator has four customers in a run: three sales and one skip for a full quota. Every sale at the dummy shop asks for a
+slider puzzle with a made-up picture, so TaskBot's own solver works too. All sales and skips were right in all ten runs.
+
+| Median of five | At rest | One operator | Two operators at once |
+| --- | --- | --- | --- |
+| Total working set, MiB | 178 | 1,084 (1,078 to 1,093) | 1,752 (1,733 to 1,767) |
+| Private working set, MiB | 105 | 634 (626 to 642) | 990 (971 to 995) |
+| Commit, MiB | 115 | 1,765 (1,758 to 1,776) | 2,354 (2,336 to 2,366) |
+| Processes | 6 | 16 | 23 |
+| From queueing to finished, s | | 42.3 (42.1 to 42.8) | 46.6 (46.0 to 47.4) |
+
+- **Which number to use.** The total counts memory that several processes share once for each of them, so it is too high for a
+  group. The private number is too low by those shared parts. The truth lies between them.
+- **Who uses it,** private, with two operators: Firefox 567 MiB, Python 326, Playwright's Node 82.
+- **Start:** 5.0 s to healthy in all five (5.0 to 5.1).
+- **After the runs** the backend keeps 138 MiB private instead of 105.
+- **PostgreSQL** is not in these numbers: 258 MiB total and 35 MiB private at its peak.
+- **No budget exists for the backend.** 32 GB are far more than enough for runs of this size.
+- **These are short runs.** In a long one the memory keeps growing, see F852.
+
+### F852 · VERIFIED · Memory grows with every customer of a run
+
+Two operators at the same time with 100 customers each, 150 sales and 50 skips in 12.7 minutes. This is one long run, not a median
+of five.
+
+| Private memory of the backend, median of the minute | MiB |
+| --- | --- |
+| Second minute | 1,087 |
+| Fifth minute | 1,370 |
+| Ninth minute | 1,699 |
+| Thirteenth and last minute | 1,929, highest 1,975 |
+
+- **About 5 MiB for each customer**, evenly until the end. The total working set reached 2,777 MiB.
+- **It is mostly Python.** In the short runs Python had 326 MiB at the peak, here 1,106. Firefox went from 567 to 753.
+- **It is given back when the run ends,** because each run has a process of its own.
+- **What that means:** 200 customers are no problem on this PC. If it goes on evenly, a run of 3,000 customers would need about 15 GiB.
+  That is calculated, not measured.
+
+**The cause is a flaw in Python 3.14.0 to 3.14.6, not in TaskBot.** TaskBot runs on 3.14.2.
+
+- Every call to Playwright waits for its answer and also for a second signal, which only comes when the connection breaks. These Python
+  versions keep everything that ever waited for such a signal. So each call leaves its finished task in memory, with a copy of the
+  whole call stack: about 200 calls for each customer.
+- It is known and fixed in Python 3.14.7 ([report](https://github.com/python/cpython/issues/152569)). Playwright's authors
+  leave the fix to Python on purpose ([report](https://github.com/microsoft/playwright-python/issues/3148)).
+
+| Check | Result |
+| --- | --- |
+| The same waiting 1,000 times in ten lines without TaskBot | Python 3.14.2 keeps 1,000 finished tasks, 3.14.9 keeps 1 |
+| 14 customers, one operator, unchanged package | The selling process grows by 38 MiB between seconds 48 and 106 |
+| The same with only this step of Python switched off, in a copy that is thrown away | 3 MiB in the same time |
+
+TaskBot itself has **not** been run on a newer Python yet.
+
+Open: [ticket 06](../../.scratch/deployment-measurements/issues/06-memory-grows-with-each-customer.md)
+
+## GUI against its budgets
+
+`gui/bench/measure.ps1 -Launches 10 -SettleSeconds 5 -IncludeLargeReport`, ten launches each. The limits are the
+[proposed ones](../plans/2026-11-29-plan-gui.md#requirements), and the private ones are the alternative in
+[GUI Q1](../plans/2026-11-26-plan-owner-questions-and-answers.md#gui-q1--memory-acceptance-gate).
+
+| MiB | Total | Limit | Private | Limit | 2 December (F300), total / private |
+| --- | --- | --- | --- | --- | --- |
+| Signed-out window, idle | **109.8** (108.4 to 111.8) | **100, missed** | 35.3 (33.9 to 37.2) | 40 | 100.2 / 27.7 |
+| Dashboard with data, idle | 122.0 (117.8 to 123.6) | 150 | 46.7 (42.5 to 50.5) | 50 | 107.6 / 33.8 |
+| Largest paste, peak | 125.4 (123.1 to 127.9) | 250 | 47.9 (45.1 to 51.4) | 75 | 109.3 / 34.3 |
+| Report with 50,000 rows, peak | 148.0 (146.8 to 152.7) | 250 | 71.1 (70.6 to 77.1) | 75 | 131.2 / 54.6 |
+| The same rows from the real backend, peak | 148.3 (148.0 to 151.9) | 250 | 72.6 (71.9 to 76.2) | 75 | not measured |
+
+- **The GUI grew** since 2 December: the signed-out window by 10 MiB, the dashboard by 14 and the report by 17.
+- **Private peaks are samples,** so a very short one can be missed. The totals of the peaks come from Windows itself.
+- **Graphics memory,** separate: 59 to 62 MiB shared, none dedicated.
+
+### F847 · VERIFIED · The signed-out window is over its proposed limit
+
+All ten launches were over 100 MiB. Most of the total belongs to Windows and the graphics driver, and the private part stays
+within the alternative limit of 40 MiB. The owner has not chosen between the two yet. Open:
+[ticket 01](../../.scratch/deployment-measurements/issues/01-signed-out-shell-memory.md)
+
+### How long a start takes
+
+From the start of the process until the window is ready, and until the dashboard shows its data. Five starts each, in turns. The
+proposed limits are 1 s and 2 s.
+
+| Case | Window | Dashboard | Read from the disks |
+| --- | --- | --- | --- |
+| New file, as after an update, not in memory | **1.54 s** (1.43 to 1.89), **missed** | 1.59 s (1.46 to 1.92) | 13.5 MiB |
+| New file, already in memory | **1.39 s** (1.32 to 1.43), **missed** | 1.42 s (1.35 to 1.47) | 0.2 MiB |
+| Known file, not in memory | 0.49 s (0.30 to 0.80) | 0.52 s (0.33 to 0.83) | 3.8 MiB |
+| Known file, started a moment ago | 0.31 s (0.25 to 0.40) | 0.35 s (0.29 to 0.43) | 0 |
+
+- **What a new file is:** a copy that Windows has never started. That happens once after each update or build.
+- **"Not in memory"** means that Windows had to read the program again. The harness asks Windows to forget the files, and the last
+  column shows that it did. This is **not** a restart of the PC.
+- **Windows takes the time, not TaskBot.** For a new file Windows needs 1.01 s (0.87 to 1.08) only to create the process, before
+  any code of TaskBot runs. For a known file that takes 0.007 s. Measured in a separate check, five starts each.
+- **Why Windows needs it** is not proven. A check of new programs by Windows Defender is likely: its engine used 2.0 s of CPU time
+  around such a start and 0.9 s around a relaunch. But it was also busy now and then without any start.
+- **The disk is not the reason.** Without it a new file is only 0.15 s faster.
+- **With the real backend** instead of the fixture, the dashboard has its data after 1.2 s (1.2 to 1.3). That is within 2 s.
+- The benchmark script, which starts a known file ten times, gives 0.26 s (0.24 to 0.61) and 0.31 s (0.26 to 0.79).
+
+### F848 · VERIFIED · The first start of a new GUI file takes longer than 1 s
+
+All ten first starts took 1.3 to 1.9 s. Every later start stays below 1 s. Open:
+[ticket 02](../../.scratch/deployment-measurements/issues/02-first-start-of-a-new-file.md)
+
+## Large reports (A4)
+
+`GET /v1/runs/{id}/items` from the packaged backend. A row has all 18 report fields and about 496 bytes. Each size had a
+backend of its own.
+
+| Rows | Answer | Time | Backend at its peak, private | GUI until it shows the report |
+| --- | --- | --- | --- | --- |
+| 300, a usual run | 0.1 MiB | 0.13 s (0.12 to 0.28) | 108 MiB | not measured |
+| 3,000, more than 6 hours of work for one operator | 1.4 MiB | 0.19 s (0.16 to 0.24) | 112 MiB | not measured |
+| 50,000, the largest batch | 23.6 MiB | 2.8 s (2.5 to 2.8) | 290 MiB | 3.1 s (3.0 to 3.3) |
+
+**Proposal: no `limit` and `offset` now.**
+
+- The sizes that really occur answer in 0.2 s and add less than 10 MiB.
+- A customer takes about 7.6 s at the dummy shop. So 50,000 rows are more than four days of work for one operator, without a pause.
+- The GUI stays below its limits with 50,000 rows too, because it draws only the visible rows.
+- **When it would be needed:** the GUI waits four seconds for an answer (`gui/src/client.rs`). At this speed that is
+  reached at about 70,000 rows, if the time grows evenly, and earlier on a slower PC. Before anyone raises the batch limit above
+  50,000, pages are the right step.
+
+## Windows Narrator
+
+The normal executable, with made-up customers and addresses that only this PC can reach. Eight walks, three of them for the
+privacy mode.
+
+**How it was done.** Narrator ran on a Windows desktop of its own, so no other window was visible or read out. Real key presses
+moved through the GUI. Two sources are kept apart:
+
+- **What the GUI offers:** the accessibility tree that Windows passes on (UI Automation).
+- **What Narrator says:** its own list of the last spoken phrases, Speech recap. No sound was recorded.
+
+A walk would have ended at the first key or mouse movement of a person. That never happened.
+
+| Checked | Result |
+| --- | --- |
+| Reach everything by keyboard | **Yes.** 134 Tab stops on 13 pages, and the end is reached on every page |
+| Unlock form | Every field and button is named and spoken, except the handle of the side menu. A typed token is spoken as "Hidden" for each character |
+| A rejected token | **Not spoken.** "Token rejected" is on screen, but after Enter Narrator says only "TaskBot window" ([F849](#f849--verified--narrator-does-not-speak-results)) |
+| Opening a page | **Not spoken** |
+| Names of the controls | Some Tab stops have no name, some names are equal, and nobody hears which choice is active ([F850](#f850--verified--controls-without-a-name-or-a-state)) |
+| Text and tables | Readable in scan mode, one text after the other ([F851](#f851--verified--tables-are-read-as-loose-words)) |
+
+### Privacy mode with Narrator
+
+**Queue preview** showed eight made-up numbers.
+
+| Situation | Full numbers in the tree | Spoken by Narrator |
+| --- | --- | --- |
+| Privacy mode off, numbers shown on purpose | 8 | Yes, as expected |
+| Privacy mode on | 0 | No |
+| After **Hide numbers** | 0 | No |
+| After minimizing and coming back | 0 | Not listened to |
+| After **Lock** | 0 | Not listened to |
+
+### F849 · VERIFIED · Narrator does not speak results
+
+After Enter with a wrong token, after opening a page, after **Hide numbers** and after **Lock**, Narrator says at most
+"TaskBot window". The result is on screen and in the tree, but nothing marks it as a message. egui 0.33.3 has no function for
+that. A blind user must look for the result in scan mode. Open:
+[ticket 03](../../.scratch/deployment-measurements/issues/03-narrator-results-not-spoken.md)
+
+### F850 · VERIFIED · Controls without a name or a state
+
+- The handle of the side menu is a Tab stop without a name on every page. 8 of the 13 pages have 18 more, most likely their scroll
+  areas. Narrator says only "custom".
+- "View details" and "Run batch…" exist four times each and "Cancel…" twice, all without the operator, batch or run.
+- Narrator does not say which option or which page is the chosen one.
+
+Open: [ticket 04](../../.scratch/deployment-measurements/issues/04-narrator-names-and-state.md)
+
+### F851 · VERIFIED · Tables are read as loose words
+
+The tree has no table, rows or cells. In scan mode every text is a stop of its own, with a "blank" after it, and a value comes
+without the name of its column. A hidden number is silent, so nobody hears that something is hidden. Open:
+[ticket 05](../../.scratch/deployment-measurements/issues/05-narrator-tables.md)
+
+## What only a person can measure
+
+**The first start after a restart of the PC is UNVERIFIED.** An agent cannot restart the PC in the middle of its own work. It is
+expected to be slower than the table above, because Windows itself is still busy then. Issue #22 stays open for it.
+
+The steps are in the [GUI README](../../gui/README.md#benchmark): one restart for each sample, five samples, and the backend or the
+fixture running before the GUI starts.
+
+## Limits
+
+- **One PC.** A slower PC, another graphics driver or a slower disk gives other numbers. Other programs were open, as on a normal day.
+- **The dummy shop answers at once.** The real shop is slower, so a real run takes longer. Memory should not depend on that, but it was
+  not measured with the real shop.
+- **The package is a pilot.** The TaskBot that the owner uses runs from a checkout, with the same application code. Its memory was not
+  measured.
+- **Short peaks can be missed.** The backend is sampled every 25 ms or so, and the private numbers of the GUI are samples too.
+- **Narrator:** one voice, English, one zoom level. Narrator's own table commands, Braille and other screen readers were not tried.
+- **One line of the owner's settings was read by the GUI.** Most GUI launches of the first round and of `measure.ps1` read the saved
+  folder of the backend from the normal profile. It holds only the path of this repository. Nothing was written. The harness now
+  gives the GUI a profile of its own. `measure.ps1` still has this gap.
+- **One set was thrown away.** Another program updated itself on this PC from 16:31 to 16:39, and one round took a third longer than the
+  others. All five rounds of that set were measured again later, with a log of the PC's load beside them. The memory of the runs
+  differed by 1 % at most.
+
+## Two mistakes of the first round
+
+Both were in the test, not in TaskBot, and all backend numbers above were measured again afterwards:
+
+- The two operators got their runs in two requests. If the worker looks in between, the second run waits until the first has ended.
+  The harness now queues both in one request, as the GUI does for ticked batches, and checks that the runs overlap.
+- The dummy shop wrote "GANTI PELANGGAN" in capitals. TaskBot looks for "Ganti Pelanggan", so it waited about 23 s after every
+  skip. Whether the real shop writes it exactly like that is **UNVERIFIED**. A long pause after a skipped customer in a real report
+  would be the sign.
+
+## How to repeat it, and the evidence
+
+```powershell
+uv run --locked python tests/harness/deployment_measurements.py <new folder> <package ZIP> --parts runs reports
+uv run --locked python tests/harness/deployment_measurements.py <new folder> <package ZIP> --parts day
+uv run --locked python tests/harness/deployment_measurements.py <new folder> <package ZIP> --parts starts
+```
+
+The harness starts its own PostgreSQL server, dummy shop and backend on free ports, refuses ports 5432 and 8765, and leaves nothing
+running. It needs the GUI's `bench` build ([how](../../gui/README.md#benchmark)).
+
+| Part | Revision of the harness, without local changes | Result |
+| --- | --- | --- |
+| `starts` | `926e611` | Finished |
+| `runs`, `reports` | `78038ac` | Finished, 43 of 43 claims hold |
+| `day` | `78038ac` | Finished, every claim holds |
+
+The result files, the logs of the load, the transcripts of the eight walks and the checks for F852 are on the owner's PC in
+`%LOCALAPPDATA%\TaskBot-deployment-measurements`. They contain only made-up data and may be deleted at any time.
