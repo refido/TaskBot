@@ -681,6 +681,22 @@ def test_start_reports_a_backend_that_ends_by_itself(
     assert tool._has_ended(home)
 
 
+def test_the_record_names_the_run_before_its_backend_exists(
+    ready: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else a `start` that is killed right after the launch leaves an earlier run's record."""
+    earlier_run(home)
+
+    def launch(package: Path, control: Path, *_: object) -> None:
+        run = home.last_run()
+        assert (run.control, run.version) == (control.name, package.name)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tool, "_launch", launch)
+    with pytest.raises(KeyboardInterrupt):
+        tool.start(ready)
+
+
 def test_start_does_not_take_an_answer_for_its_run_that_has_just_ended(
     ready: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch
 ) -> None:
