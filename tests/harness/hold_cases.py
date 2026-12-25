@@ -559,7 +559,11 @@ def settle_stop(owner: Rehearsal) -> None:
     expect("The details", owner.shop.details, [*SETTLING, "paged"])
     expect(
         "The stopped run",
-        (stopped["status"], stopped["status_reason"], stopped["counts"]["review"]),
+        (
+            stopped["status"],
+            stopped["status_reason"],
+            stopped["counts"].get("review"),
+        ),
         ("needs_review", "sale_unconfirmed", review(1, "queue_completed")),
     )
     at_stop = owner.state("1-stopped")
