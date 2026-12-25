@@ -44,8 +44,10 @@ CHECKED_BROWSER = re.compile(r"browsers/[^/]+/DEPENDENCIES_VALIDATED")
 PACKAGE_ID = re.compile(r"[0-9]+(?:\.[0-9]+)*-[0-9a-f]{12}")
 LOOPBACK = "127.0.0.1"
 TEST_DATABASE = re.compile(r"taskbot_quota_test_[a-z0-9_]{8,48}")
-# The ports of the PC's own PostgreSQL and of the installed TaskBot.
-LIVE_DATABASE_PORT, LIVE_API_PORT = 5432, 8765
+# The PC's own PostgreSQL and the installed TaskBot. This tool never connects to them.
+RESERVED_PORTS = frozenset({5432, 8765})
+# The folder of one start in `logs`: when it was, and the process that started it.
+CONTROL = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{1,10}")
 SETTING = re.compile(r"(?:DB|TASKBOT|LOG)_[A-Z_]+")
 SYSTEM_VARIABLES = (
     "SYSTEMROOT",
@@ -112,10 +114,20 @@ class Home:
         """The last start. Whether it still runs is only known from `run.lock`."""
         path = self.path / "last-run.txt"
         try:
-            control, version, port = _read(path)
-            return Run(control, version, int(port))
+            control, version, written = _read(path)
         except (OSError, ValueError) as error:
             raise Refused(f"{path} is missing or damaged.") from error
+        # `stop` writes into this folder and `status` asks this port, so trust neither.
+        port, folder = usable_port(written), self.logs / control
+        if (
+            port is None
+            or not CONTROL.fullmatch(control)
+            or not PACKAGE_ID.fullmatch(version)
+            or not folder.is_dir()
+            or folder.resolve() != self.logs.resolve() / control
+        ):
+            raise Refused(f"{path} is missing or damaged.")
+        return Run(control, version, port)
 
     def record(self, run: Run) -> None:
         text = f"{run.control}\n{run.version}\n{run.port}\n"
@@ -133,6 +145,20 @@ class Home:
 
     def select(self, chosen: Sequence[str]) -> None:
         _replace(self.path / "selection.txt", "".join(f"{name}\n" for name in chosen))
+
+
+def usable_port(text: str) -> int | None:
+    """The port that a setting or a record names, if this pilot may use it at all."""
+    if not re.fullmatch(r"[1-9][0-9]{3,4}", text):  # One way to write it, so no 05432.
+        return None
+    port = int(text)
+    return port if 1024 <= port <= 65535 and port not in RESERVED_PORTS else None
+
+
+def _never_reserved(port: int) -> None:
+    """The last check before a socket exists, whatever was checked before."""
+    if port in RESERVED_PORTS:
+        raise Refused(f"Port {port} is not for this pilot.")
 
 
 def _patiently[T](action: Callable[[], T]) -> T:
@@ -329,25 +355,21 @@ def running(home: Home) -> Run | None:
 # --- The backend's settings --------------------------------------------------------------
 
 
-def _is_test_port(value: str, live: int) -> bool:
-    return bool(re.fullmatch(r"[0-9]{4,5}", value)) and (
-        1024 <= int(value) <= 65535 and int(value) != live
-    )
-
-
 def require_test_target(settings: Mapping[str, str]) -> None:
     """Only a disposable database and a port of its own, both on this PC.
 
-    The shop's address is no setting here: it is stored in that database.
+    It only reads, so it comes before anything that connects. The shop's address is no
+    setting here: it is stored in that database.
     """
+    database = usable_port(settings.get("DB_PORT", ""))
+    api = usable_port(settings.get("TASKBOT_API_PORT", ""))
+    same = database is not None and database == api
     allowed = {
         "DB_HOST": settings.get("DB_HOST") == LOOPBACK,
-        "DB_PORT": _is_test_port(settings.get("DB_PORT", ""), LIVE_DATABASE_PORT),
+        "DB_PORT": database is not None and not same,
         "DB_NAME": bool(TEST_DATABASE.fullmatch(settings.get("DB_NAME", ""))),
         "TASKBOT_API_HOST": settings.get("TASKBOT_API_HOST", LOOPBACK) == LOOPBACK,
-        "TASKBOT_API_PORT": _is_test_port(
-            settings.get("TASKBOT_API_PORT", ""), LIVE_API_PORT
-        ),
+        "TASKBOT_API_PORT": api is not None and not same,
     }
     wrong = [name for name, ok in allowed.items() if not ok]
     if wrong:
@@ -489,6 +511,7 @@ def _launch(
 
 def is_healthy(port: int) -> bool:
     """Whether the API answers and reaches its database."""
+    _never_reserved(port)
     # Windows takes two seconds to say that nobody listens yet, so do not wait for it.
     connection = HTTPConnection(LOOPBACK, port, timeout=0.5)
     try:
@@ -504,6 +527,7 @@ def is_healthy(port: int) -> bool:
 
 
 def _port_in_use(port: int) -> bool:
+    _never_reserved(port)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(1)
         return probe.connect_ex((LOOPBACK, port)) == 0

@@ -1,9 +1,10 @@
 # TaskBot backend package: offline pilot
 
 **This is a trial, not a release.** It starts only against a disposable test database on
-this PC. It refuses port 5432 (this PC's own PostgreSQL), port 8765 (the installed TaskBot)
-and every database that is not named `taskbot_quota_test_...`. It is not signed. Do not
-share it, and do not put real shop accounts in it.
+this PC. It refuses every database that is not named `taskbot_quota_test_...`. It also refuses
+port 5432 (this PC's own PostgreSQL) and port 8765 (the installed TaskBot), for the database
+and for the API, before it connects to anything. It is not signed. Do not share it, and do
+not put real shop accounts in it.
 
 The package brings its own Python and Firefox. It needs no checkout, uv or network. It
 needs 64-bit Windows 10 or 11 with Media Feature Pack (only the Windows N editions lack
@@ -49,6 +50,8 @@ ZIP>`. It makes a private database server and a dummy shop, and deletes them aft
    TASKBOT_SECRET_KEY=<a new Fernet key>
    ```
 
+   The two ports must differ, and a port is written without a zero in front.
+
    Put the passwords of `DB_API_USER` and `DB_PREVIEW_USER` in
    `C:\TaskBotPilot\config\pgpass.conf`, one line each:
    `127.0.0.1:55432:taskbot_quota_test_example0:<login>:<password>`
@@ -93,3 +96,6 @@ too) and `logs`.
 ## If it does not start
 
 Read the newest folder in `C:\TaskBotPilot\logs`: `startup.log`, then `backend.log`.
+
+If `stop` says that `last-run.txt` is missing or damaged, it does not guess which run you mean.
+Create an empty file named `stop` in that newest folder. TaskBot then stops as usual.

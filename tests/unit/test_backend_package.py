@@ -14,6 +14,8 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from functools import partial
 from pathlib import Path
 from threading import Thread, Timer
 from typing import NoReturn
@@ -28,13 +30,16 @@ from scripts.backend_package import taskbot_package as tool
 
 ROOT = Path(__file__).resolve().parents[2]
 OLDER, NEWER, THIRD = (f"1.0.0-{digit * 12}" for digit in "abc")
+EARLIER, NOW, NEXT = (f"20261225-09000{second}-4321" for second in range(3))
 GOOD = {
     "DB_HOST": "127.0.0.1",
     "DB_PORT": "55432",
     "DB_NAME": "taskbot_quota_test_cafe0000",
     "TASKBOT_API_PORT": "10901",
 }
-in_checkout = tool.in_checkout
+# The ports that this PC really uses, also as TaskBot itself would still read them.
+RESERVED = ("5432", "05432", "005432", "8765", "08765", "008765")
+in_checkout, port_in_use = tool.in_checkout, tool._port_in_use
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +84,52 @@ def ready(package: Path, home: tool.Home, monkeypatch: pytest.MonkeyPatch) -> Pa
     tool.activate(package)
     write_settings(home)
     return package
+
+
+@pytest.fixture
+def untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[], AbstractContextManager[None]]:
+    """Within it nobody may make a socket or start a program, nor leave or change a file."""
+
+    def files() -> dict[Path, tuple[int, bytes]]:
+        return {
+            path: (path.stat().st_mtime_ns, path.read_bytes())
+            for path in tmp_path.rglob("*")
+            if path.is_file() and path.suffix != ".lock"
+        } | {path: (0, b"") for path in tmp_path.rglob("*") if path.is_dir()}
+
+    @contextmanager
+    def watch() -> Iterator[None]:
+        tried: list[str] = []
+
+        def never(what: str) -> Callable[..., NoReturn]:
+            def refuse(*_: object, **__: object) -> NoReturn:
+                tried.append(what)
+                raise AssertionError(f"This needed a {what}")
+
+            return refuse
+
+        before = files()
+        with monkeypatch.context() as patch:
+            patch.setattr(socket, "socket", never("socket"))
+            patch.setattr(subprocess, "Popen", never("program"))
+            patch.setattr(tool, "_port_in_use", port_in_use)
+            yield
+        assert not tried
+        assert files() == before
+
+    return watch
+
+
+def free_port() -> int:
+    """Windows can hand out any port from 1024 on, so also one that this PC really uses."""
+    while True:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = int(listener.getsockname()[1])
+        if port not in tool.RESERVED_PORTS:
+            return port
 
 
 def write_settings(home: tool.Home, **changed: str) -> None:
@@ -319,10 +370,10 @@ def held(home: tool.Home) -> Iterator[Callable[[tool.Run], Callable[[], None]]]:
 
 def earlier_run(home: tool.Home) -> Path:
     """What a run that was stopped long ago has left."""
-    control = home.logs / "earlier"
+    control = home.logs / EARLIER
     control.mkdir(parents=True)
     (control / "finished").write_text("stopped", encoding="ascii")
-    home.record(tool.Run("earlier", OLDER, 10901))
+    home.record(tool.Run(EARLIER, OLDER, 10901))
     return control
 
 
@@ -397,7 +448,7 @@ def test_nothing_changes_the_version_while_the_backend_runs(
     held: Callable[[tool.Run], Callable[[], None]],
 ) -> None:
     newer = make(NEWER)
-    end = held(tool.Run("now", OLDER, 10901))
+    end = held(tool.Run(NOW, OLDER, 10901))
     for command, version in (
         (tool.activate, newer),
         (tool.rollback, ready),
@@ -418,16 +469,16 @@ def test_stop_speaks_only_about_the_run_that_it_asked(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """That run ends, and somebody starts the next one before `stop` looks again."""
-    end = held(tool.Run("first", OLDER, 10901))
+    end = held(tool.Run(NOW, OLDER, 10901))
 
     def go_on() -> None:
         # A start needs the command lock, so it can only come after the request.
-        while not (home.logs / "first/stop").exists():
+        while not (home.logs / NOW / "stop").exists():
             time.sleep(0.01)
         with tool.one_command(home):
-            (home.logs / "first/finished").write_text("stopped", encoding="ascii")
+            (home.logs / NOW / "finished").write_text("stopped", encoding="ascii")
             end()
-            held(tool.Run("second", OLDER, 10901))
+            held(tool.Run(NEXT, OLDER, 10901))
 
     following = Thread(target=go_on)
     following.start()
@@ -435,8 +486,8 @@ def test_stop_speaks_only_about_the_run_that_it_asked(
     following.join()
 
     assert capsys.readouterr().out.endswith("Stopped.\n")
-    assert (home.logs / "first/stop").exists()
-    assert not any((home.logs / "second").iterdir())
+    assert (home.logs / NOW / "stop").exists()
+    assert not any((home.logs / NEXT).iterdir())
     assert not tool._has_ended(home)
 
 
@@ -448,12 +499,12 @@ def test_every_version_can_stop_the_one_that_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The way out when the running version is damaged and cannot run a command."""
-    held(tool.Run("now", OLDER, 10901))
+    held(tool.Run(NOW, OLDER, 10901))
     monkeypatch.setattr(tool, "STOP_SECONDS", 0)
 
     tool.stop(make(NEWER), force=True)
 
-    assert {path.name for path in (home.logs / "now").iterdir()} == {"stop", "force"}
+    assert {path.name for path in (home.logs / NOW).iterdir()} == {"stop", "force"}
 
 
 def test_an_answer_that_came_as_the_run_ended_is_not_healthy(
@@ -463,7 +514,7 @@ def test_an_answer_that_came_as_the_run_ended_is_not_healthy(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    end = held(tool.Run("now", OLDER, 10901))
+    end = held(tool.Run(NOW, OLDER, 10901))
     asked: list[int] = []
 
     def answer(port: int) -> bool:
@@ -487,7 +538,7 @@ def test_an_answer_that_came_as_the_run_ended_is_not_healthy(
 def test_a_running_backend_without_its_record_is_a_refusal(
     ready: Path, home: tool.Home, held: Callable[[tool.Run], Callable[[], None]]
 ) -> None:
-    held(tool.Run("now", OLDER, 10901))
+    held(tool.Run(NOW, OLDER, 10901))
     (home.path / "last-run.txt").write_text("damaged", encoding="ascii")
 
     for command in (tool.stop, tool.status):
@@ -495,17 +546,85 @@ def test_a_running_backend_without_its_record_is_a_refusal(
             command(ready)
 
 
+@pytest.mark.parametrize(
+    ("control", "version", "port"),
+    [
+        *((NOW, OLDER, port) for port in (*RESERVED, "80", "70000", "x", "10_901")),
+        *(
+            (control, OLDER, "10901")
+            for control in (
+                "../../../elsewhere",
+                "..\\..\\..\\elsewhere",
+                "{elsewhere}",
+                "..",
+                ".",
+                "earlier",
+                f"{NOW}/../../../../elsewhere",
+                f"{NOW}:stream",
+                NEXT,  # A good name, but there is no such folder.
+            )
+        ),
+        (NOW, "../elsewhere", "10901"),
+        (NOW, "", "10901"),
+    ],
+)
+def test_a_damaged_record_is_never_followed(
+    ready: Path,
+    home: tool.Home,
+    held: Callable[[tool.Run], Callable[[], None]],
+    untouched: Callable[[], AbstractContextManager[None]],
+    tmp_path: Path,
+    control: str,
+    version: str,
+    port: str,
+) -> None:
+    """`stop` would write into that folder, and `status` would ask that port."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (home.logs / "earlier").mkdir()
+    held(tool.Run(NOW, OLDER, 10901))
+    text = f"{control.format(elsewhere=elsewhere)}\n{version}\n{port}\n"
+    (home.path / "last-run.txt").write_text(text, encoding="ascii")
+
+    for command in (tool.stop, partial(tool.stop, force=True), tool.status):
+        with untouched(), pytest.raises(tool.Refused, match="missing or damaged"):
+            command(ready)
+
+
+def test_a_record_is_not_followed_through_a_link(
+    ready: Path,
+    home: tool.Home,
+    held: Callable[[tool.Run], Callable[[], None]],
+    untouched: Callable[[], AbstractContextManager[None]],
+    tmp_path: Path,
+) -> None:
+    import _winapi
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    held(tool.Run(NOW, OLDER, 10901))
+    (home.logs / NOW).rmdir()
+    _winapi.CreateJunction(str(elsewhere), str(home.logs / NOW))
+
+    for command in (tool.stop, tool.status):
+        with untouched(), pytest.raises(tool.Refused, match="missing or damaged"):
+            command(ready)
+    assert not any(elsewhere.iterdir())
+
+
 def test_a_file_that_somebody_reads_right_now_is_replaced_a_moment_later(
     home: tool.Home, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(tool, "PATIENCE_SECONDS", 5)
-    home.record(tool.Run("first", OLDER, 10901))
+    for control in (NOW, NEXT):
+        (home.logs / control).mkdir(parents=True)
+    home.record(tool.Run(NOW, OLDER, 10901))
     reader = (home.path / "last-run.txt").open(encoding="ascii")
     Timer(0.2, reader.close).start()
 
-    home.record(tool.Run("second", NEWER, 10902))
+    home.record(tool.Run(NEXT, NEWER, 10902))
 
-    assert home.last_run() == tool.Run("second", NEWER, 10902)
+    assert home.last_run() == tool.Run(NEXT, NEWER, 10902)
 
 
 # --- Settings ------------------------------------------------------------------------------
@@ -519,8 +638,6 @@ def test_a_file_that_somebody_reads_right_now_is_replaced_a_moment_later(
         ("DB_HOST", "127.0.0.1,192.0.2.1"),
         ("DB_HOST", "192.0.2.1"),
         ("DB_PORT", ""),
-        ("DB_PORT", "5432"),
-        ("DB_PORT", "05432"),
         ("DB_PORT", "55432,5432"),
         ("DB_PORT", "80000"),
         ("DB_NAME", "taskbot"),
@@ -528,8 +645,6 @@ def test_a_file_that_somebody_reads_right_now_is_replaced_a_moment_later(
         ("DB_NAME", "taskbot_quota_test_cafe0000 host=192.0.2.1"),
         ("TASKBOT_API_HOST", "0.0.0.0"),
         ("TASKBOT_API_PORT", ""),
-        ("TASKBOT_API_PORT", "8765"),
-        ("TASKBOT_API_PORT", "08765"),
         ("TASKBOT_API_PORT", "80"),
     ],
 )
@@ -540,15 +655,69 @@ def test_only_a_disposable_target_on_this_pc_is_accepted(name: str, value: str) 
         tool.require_test_target({**GOOD, name: value})
 
 
+@pytest.mark.parametrize("name", ["DB_PORT", "TASKBOT_API_PORT"])
 @pytest.mark.parametrize(
-    "wrong", [{"DB_HOST": "192.0.2.1"}, {"DB_NAME": "taskbot"}, {"DB_PORT": "5432"}]
+    "value",
+    [*RESERVED, "+5432", "5_432", " 8765", "8765\n", "\uff18\uff17\uff16\uff15"],
 )
-def test_start_checks_its_target_itself(
-    ready: Path, home: tool.Home, wrong: dict[str, str]
+def test_neither_port_may_be_one_that_this_pc_really_uses(
+    untouched: Callable[[], AbstractContextManager[None]], name: str, value: str
+) -> None:
+    """Each of the two is refused for the database and for the API, however it is written."""
+    with untouched(), pytest.raises(tool.Refused, match=f": {name}$"):
+        tool.require_test_target({**GOOD, name: value})
+
+
+@pytest.mark.parametrize(
+    ("database", "api"),
+    [("55432", "55432"), ("10901", "10901"), ("5432", "8765"), ("8765", "5432")]
+    + [("5432", "5432"), ("8765", "8765"), ("055432", "55432"), ("10901", "010901")],
+)
+def test_the_two_ports_are_never_the_same(
+    untouched: Callable[[], AbstractContextManager[None]], database: str, api: str
+) -> None:
+    with untouched(), pytest.raises(tool.Refused, match="PORT"):
+        tool.require_test_target({**GOOD, "DB_PORT": database, "TASKBOT_API_PORT": api})
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"DB_HOST": "192.0.2.1"},
+        {"DB_NAME": "taskbot"},
+        {"DB_PORT": "10901"},
+        {"TASKBOT_API_PORT": "55432"},
+        *({"DB_PORT": port} for port in RESERVED),
+        *({"TASKBOT_API_PORT": port} for port in RESERVED),
+    ],
+    ids=str,
+)
+def test_start_refuses_a_wrong_target_before_it_connects_or_changes_anything(
+    ready: Path,
+    home: tool.Home,
+    untouched: Callable[[], AbstractContextManager[None]],
+    wrong: dict[str, str],
 ) -> None:
     write_settings(home, **wrong)
 
-    with pytest.raises(tool.Refused, match="only against a disposable test database"):
+    with untouched(), pytest.raises(tool.Refused, match="disposable test database"):
+        tool.start(ready)
+
+
+@pytest.mark.parametrize("port", sorted(tool.RESERVED_PORTS))
+def test_whatever_was_checked_before_no_socket_is_made_for_a_reserved_port(
+    untouched: Callable[[], AbstractContextManager[None]], port: int
+) -> None:
+    for ask in (tool.is_healthy, port_in_use):
+        with untouched(), pytest.raises(tool.Refused, match=f"Port {port} is not"):
+            ask(port)
+
+
+def test_the_guard_of_these_tests_sees_a_socket(
+    ready: Path, untouched: Callable[[], AbstractContextManager[None]]
+) -> None:
+    """With good settings the same start does reach its first socket."""
+    with pytest.raises(AssertionError, match="needed a socket"), untouched():
         tool.start(ready)
 
 
@@ -735,8 +904,8 @@ def test_stop_does_not_claim_an_end_that_it_did_not_see(
     held: Callable[[tool.Run], Callable[[], None]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    end = held(tool.Run("now", OLDER, 10901))
-    control = home.logs / "now"
+    end = held(tool.Run(NOW, OLDER, 10901))
+    control = home.logs / NOW
     monkeypatch.setattr(tool, "STOP_SECONDS", 0.3)
     assert tool.stop(ready) == 1
     assert (control / "stop").exists() and not (control / "force").exists()
@@ -780,7 +949,7 @@ def test_healthy_is_only_taskbots_own_answer(
 
         def log_message(self, *_: object) -> None: ...
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with HTTPServer(("127.0.0.1", free_port()), Handler) as server:
         answering = Thread(target=server.handle_request)
         answering.start()
         assert tool.is_healthy(server.server_port) is healthy
@@ -789,7 +958,7 @@ def test_healthy_is_only_taskbots_own_answer(
 
 def test_a_port_without_a_listener_is_not_healthy_and_costs_no_time() -> None:
     with socket.socket() as unused:  # Bound, so nobody else gets it, but not listening.
-        unused.bind(("127.0.0.1", 0))
+        unused.bind(("127.0.0.1", free_port()))
         began = time.monotonic()
         assert not tool.is_healthy(unused.getsockname()[1])
     assert time.monotonic() - began < 1.5

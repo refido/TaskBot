@@ -8,6 +8,9 @@ is a private PostgreSQL server that this program makes and deletes, the shop is 
 this PC, and every row is synthetic. Port 55432 must be free. Nothing in the packages is
 replaced or patched, and the installed TaskBot is not touched.
 
+Nothing here connects to a port of `RESERVED_PORTS`, not even to see it refused. A command
+that is given one runs under `NO_NETWORK`, which ends it before it could make a socket.
+
 The folder keeps `summary.json` with every claim, and the backend's logs.
 """
 
@@ -48,13 +51,34 @@ from process_watch import (
 )
 from shop import DummyShop
 
+from scripts.backend_package.taskbot_package import RESERVED_PORTS
+
 COMMAND_PROMPT = WINDOWS / "System32/cmd.exe"
 OPERATOR = "operator_01"
 # Two customers that the dummy shop turns away before a sale, each for another reason.
 NEEDS_DATA, OUT_OF_STOCK = "3573050101000112", "3573050101000005"
 STARTS = 5  # Runs for a median.
 SLOW_PAGE = 0.2  # Seconds.
-REFUSED, FAILED = 2, 1
+REFUSED, FAILED, GUARDED = 2, 1, 97
+# Runs a program of the package, and ends it at once when it asks for a socket or a program.
+NO_NETWORK = f"""
+import os, runpy, sys
+def guard(event, _):
+    if event.startswith("socket.") or event in ("subprocess.Popen", "_winapi.CreateProcess"):
+        os._exit({GUARDED})
+sys.addaudithook(guard)
+del sys.argv[0]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def free_port() -> int:
+    """Windows can hand out any port from 1024 on, so also one that this PC really uses."""
+    while True:
+        with bind_loopback(0) as listener:
+            port = int(listener.getsockname()[1])
+        if port not in RESERVED_PORTS:
+            return port
 
 
 @dataclass(frozen=True)
@@ -108,15 +132,24 @@ class Pilot:
             "PLAYWRIGHT_BROWSERS_PATH": trap,
             "DB_HOST": "192.0.2.1",  # Reserved for documentation: nobody answers there.
             "DB_NAME": "taskbot",
-            "TASKBOT_API_PORT": "8765",
+            "TASKBOT_API_PORT": "1",
         }
 
     def type(self, *arguments: str, version: str = "") -> Answer:
         """Run `taskbot.cmd` of the home, or of one version, from Command Prompt."""
         program = (self.version(version) if version else self.home) / "taskbot.cmd"
+        return self._run(str(COMMAND_PROMPT), "/d", "/c", str(program), *arguments)
+
+    def type_guarded(self, *arguments: str) -> Answer:
+        """The same command of the active version, but it cannot connect or start anything."""
+        package = self.version(self.selected()[0])
+        python, tool = package / "runtime/python.exe", package / "taskbot_package.py"
+        return self._run(str(python), "-c", NO_NETWORK, str(tool), *arguments)
+
+    def _run(self, *command: str) -> Answer:
         began = time.monotonic()
         done = subprocess.run(
-            [str(COMMAND_PROMPT), "/d", "/c", str(program), *arguments],
+            command,
             cwd=self.folder,
             env=self.stranger(),
             stdin=subprocess.DEVNULL,
@@ -284,23 +317,74 @@ def set_trap(pilot: Pilot) -> None:
 
 
 def refused_targets(pilot: Pilot) -> None:
-    """A wrong target stops the start before anything runs."""
-    live = {
-        "another computer": {"DB_HOST": "192.0.2.1"},
-        "a name instead of the loopback address": {"DB_HOST": "localhost"},
-        "this PC's own PostgreSQL": {"DB_PORT": "5432"},
-        "a database that is no disposable one": {"DB_NAME": "taskbot"},
-        "the installed TaskBot's port": {"TASKBOT_API_PORT": "8765"},
-        "an operator's login": {"EMAIL_1": "operator1@example.invalid"},
-    }
+    """A wrong target stops the start before it connects to anything or runs anything."""
+    reserved = [
+        (f"port {written} for the {user}", {name: written})
+        for port in sorted(RESERVED_PORTS)
+        for written in (str(port), f"0{port}")
+        for user, name in (("database", "DB_PORT"), ("API", "TASKBOT_API_PORT"))
+    ]
+    targets: list[tuple[str, dict[str, str]]] = [
+        ("another computer", {"DB_HOST": "192.0.2.1"}),
+        ("a name instead of the loopback address", {"DB_HOST": "localhost"}),
+        ("a database that is no disposable one", {"DB_NAME": "taskbot"}),
+        ("an operator's login", {"EMAIL_1": "operator1@example.invalid"}),
+        ("one port for both", {"DB_PORT": str(pilot.port)}),
+        *reserved,
+    ]
     before = members(pilot.job)
-    for target, setting in live.items():
+    for target, setting in targets:
         pilot.write_settings(**setting)
-        answer = pilot.type("start")
+        answer = pilot.type_guarded("start")
         pilot.expect(f"start refuses {target}", answer, REFUSED, next(iter(setting)))
+    pilot.write_settings()
+    pilot.expect(
+        "and none asked for a socket: with good settings the guard ends the same start",
+        pilot.type_guarded("start"),
+        GUARDED,
+    )
     pilot.seen.check(
         "no refused start began anything",
         members(pilot.job) == before and not any((pilot.home / "logs").iterdir()),
+    )
+
+
+def refused_records(pilot: Pilot) -> None:
+    """While the backend runs, `status` and `stop` do not follow a damaged record of it."""
+    record, outside = pilot.home / "last-run.txt", pilot.folder / "outside"
+    outside.mkdir()
+    good = record.read_text(encoding="ascii")
+    control, version, port = good.split()
+    answers = {}
+    try:
+        for damage, lines in {
+            **{str(port): (control, version, port) for port in sorted(RESERVED_PORTS)},
+            "a folder outside": (str(outside), version, port),
+            "a way outside": ("..\\..\\outside", version, port),
+        }.items():
+            text = "".join(f"{line}\n" for line in lines)
+            record.write_text(text, encoding="ascii")
+            for command in (("status",), ("stop",), ("stop", "--force")):
+                answers[f"{' '.join(command)}: {damage}"] = pilot.type_guarded(*command)
+    finally:
+        record.write_text(good, encoding="ascii")
+    left = [path.name for path in outside.iterdir()]
+    asked = {"stop", "force"} & {path.name for path in pilot.last_log().iterdir()}
+    pilot.seen.check(
+        "status and stop refuse a record with a reserved port or a folder outside",
+        all(
+            answer.code == REFUSED and "damaged" in answer.text
+            for answer in answers.values()
+        )
+        and not left
+        and not asked,
+        said=sorted({answer.text for answer in answers.values()}),
+        tried=list(answers),
+    )
+    pilot.expect(
+        "and none asked for a socket: the guard ends a status with the good record",
+        pilot.type_guarded("status"),
+        GUARDED,
     )
 
 
@@ -366,6 +450,9 @@ def check_what_ran(
         for connection in watch.connections
         if connection[1] not in {HOST, "0.0.0.0", "::1", "::"}
     )
+    # Windows also gives such numbers to the near end of a connection. That is rare, and
+    # then this stops for nothing, which is better than to miss a real one.
+    reserved = sorted(end for end in watch.connections if end[2] in RESERVED_PORTS)
     # The control: this watch does see the database, and a page that takes a moment.
     expected = {("python.exe", HOST, PORT)}
     if firefox:
@@ -390,9 +477,10 @@ def check_what_ran(
         ended_before_a_look=sorted(watch.unreadable.values()),
     )
     pilot.seen.check(
-        f"{version} connected to this PC only",
-        not outside and expected <= watch.connections,
+        f"{version} connected to this PC only, and to no port that it really uses",
+        not outside and not reserved and expected <= watch.connections,
         outside=outside,
+        reserved=reserved,
         not_seen=sorted(expected - watch.connections),
         programs=sorted({name for name, _, _ in watch.connections}),
         different_remote_ends=len(watch.connections),
@@ -482,9 +570,7 @@ def first_version(pilot: Pilot) -> dict[str, Any]:
     pilot.expect("start needs settings", pilot.type("start"), REFUSED, "is missing")
     refused_targets(pilot)
 
-    with bind_loopback(0) as unused:
-        silent = unused.getsockname()[1]
-    pilot.write_settings(DB_PORT=str(silent))
+    pilot.write_settings(DB_PORT=str(free_port()))
     answer = pilot.type("start")
     pilot.expect("without its database the backend is not healthy", answer, FAILED)
     left = wait_until_gone(pilot.job, known, 30)
@@ -502,6 +588,7 @@ def first_version(pilot: Pilot) -> dict[str, Any]:
         denied.close()
         again = pilot.type("start")
         pilot.expect("a second start is refused", again, REFUSED, "is running")
+        refused_records(pilot)
         set_up_shop(pilot)
         # The shop answers in a millisecond or two, too fast for the watch to be sure.
         pilot.shop.on_lookup = lambda _: time.sleep(SLOW_PAGE)
@@ -842,12 +929,10 @@ def main() -> int:
     seen.facts.update(older=names[0], newer=names[1], **revision())
     passed = False
     try:
-        with bind_loopback(0) as listener:
-            port = listener.getsockname()[1]
         (folder / "bench").mkdir()
         with (
             DummyShop(
-                0, customers={"close": NEEDS_DATA, "stock": OUT_OF_STOCK}
+                free_port(), customers={"close": NEEDS_DATA, "stock": OUT_OF_STOCK}
             ) as shop,
             served(folder / "bench", chosen.postgres) as bench,
         ):
@@ -864,7 +949,7 @@ def main() -> int:
                     job,
                     trial,
                     shop,
-                    port,
+                    free_port(),
                     chosen.postgres.resolve(),
                     injected(),
                 )
