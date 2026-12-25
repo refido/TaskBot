@@ -3,7 +3,7 @@
 import subprocess
 import sys
 
-from deployment_measurements import DAY, customers, summarize
+from deployment_measurements import DAY, customers, growth, summarize
 from limited_logins import OPERATORS
 from memory_watch import Group, Usage, watching
 
@@ -64,6 +64,17 @@ def test_watch_sees_memory_that_a_child_soon_gives_back() -> None:
         child.communicate("\n")
     group = watch.groups["python"]
     assert group.peak["private"] - group.course[0][1] * 1024**2 >= 0.95 * BLOCK
+
+
+def test_growth_leaves_out_the_start_and_the_end_of_a_run() -> None:
+    # 10 MiB more in each minute, 20 customers in 5 minutes: 2.5 MiB for each of them.
+    course = [(float(second), 100.0 + second // 60 * 10) for second in range(300)]
+    course = [(0.0, 1.0), *course[1:], (300.0, 5.0)]
+    assert growth(course, 20) == {
+        "second_minute_mib": 110.0,
+        "last_full_minute_mib": 140.0,
+        "mib_for_each_customer": 2.5,
+    }
 
 
 def test_measured_customers_are_never_used_twice() -> None:

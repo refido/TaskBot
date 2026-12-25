@@ -8,7 +8,7 @@ and TaskBot itself is not changed. Nothing else should be busy on the PC meanwhi
 
 - `runs`: start, rest, one run, two operators at the same time, stop. Five times.
 - `day`: two operators at the same time with 100 customers each, to see whether memory
-  grows. About 15 minutes.
+  grows. About 15 minutes; for a median, five times with a new folder each.
 - `reports`: `GET /v1/runs/{id}/items` for three sizes, and the GUI with the largest one.
 - `starts`: how long the GUI needs to its first window and to its dashboard, in four cases.
   None of them is the first start after a restart of the PC. That needs a person.
@@ -264,12 +264,34 @@ def runs(pilot: Pilot, shop: PuzzleShop) -> dict[str, Any]:
     return {"summary": summarize(rows), "rounds": rows}
 
 
+def growth(course: list[tuple[float, float]], customers: int) -> dict[str, float]:
+    """How much memory a long run adds, from its second minute to its last full one.
+
+    The first minute is left out because the browsers still start in it, and the rest of the
+    last one because they end in it.
+    """
+    end = course[-1][0]
+    last = int(end // 60) - 1
+
+    def level(minute: int) -> float:
+        return median(mib for at, mib in course if minute <= at / 60 < minute + 1)
+
+    added = level(last) - level(1)
+    handled = customers * (last - 1) * 60 / end
+    return {
+        "second_minute_mib": round(level(1), 1),
+        "last_full_minute_mib": round(level(last), 1),
+        "mib_for_each_customer": round(added / handled, 2),
+    }
+
+
 def day(pilot: Pilot, shop: PuzzleShop) -> dict[str, Any]:
     lists = {operator: customers(operator, 1000, DAY) for operator in OPERATORS}
     with running(pilot) as (known, _):
         result, course = measured_run(pilot, shop, known, lists)
     return {
         "customers_of_each_operator": DAY,
+        "growth": growth(course, DAY * len(OPERATORS)),
         **result,
         "private_mib_by_second": course,
     }
@@ -386,8 +408,8 @@ def launch(
 ) -> dict[str, Any]:
     """One start of the GUI up to its dashboard, and with `report` also the largest report.
 
-    The address in the environment keeps it off the user's preferences and saved token, and
-    its own profile folder off the rest: `gui/src/backend/view.rs` reads a folder name there.
+    The address in the environment keeps it off the user's saved token, and a profile folder
+    of its own off every other setting.
     """
     folder.mkdir()
     markers, signal = folder / "markers", folder / "signal"
@@ -399,6 +421,7 @@ def launch(
     variables |= {
         "TASKBOT_GUI_API_ORIGIN": origin,
         "LOCALAPPDATA": str(folder),
+        "APPDATA": str(folder),
         "TASKBOT_GUI_BENCH_MARKERS": str(markers),
         "TASKBOT_GUI_BENCH_TOKEN": TOKEN,
         "TASKBOT_GUI_BENCH_ACTION": "report",

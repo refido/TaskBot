@@ -119,6 +119,9 @@ function Launch([string]$Mode, [string]$Origin, [int]$Number) {
     $info = [Diagnostics.ProcessStartInfo]::new($gui)
     $info.UseShellExecute = $false
     $info.WorkingDirectory = $OutputDirectory
+    # The origin keeps the GUI off the saved token. Its other settings are in these two folders,
+    # so every launch gets the same empty ones: nothing of the user's profile is read.
+    foreach ($name in 'LOCALAPPDATA', 'APPDATA') { $info.EnvironmentVariables[$name] = Join-Path $profileFolder $name }
     $info.EnvironmentVariables['TASKBOT_GUI_API_ORIGIN'] = $Origin
     $info.EnvironmentVariables['TASKBOT_GUI_BENCH_MARKERS'] = $marker
     $info.EnvironmentVariables.Remove('TASKBOT_GUI_BENCH_TOKEN')
@@ -219,6 +222,8 @@ $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Get-ChildItem -LiteralPath $OutputDirectory -Force | Select-Object -First 1) {
     throw 'Use an empty scratch output directory.'
 }
+$profileFolder = Join-Path $OutputDirectory 'profile'
+foreach ($name in 'LOCALAPPDATA', 'APPDATA') { [IO.Directory]::CreateDirectory((Join-Path $profileFolder $name)) | Out-Null }
 
 Push-Location $crate
 try {
